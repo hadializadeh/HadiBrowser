@@ -1,6 +1,6 @@
 # Builds the Windows installer on GitHub's servers and publishes it as a Release.
-# It runs on every push. If the version number in package.json is NEW, it builds and publishes;
-# if that version was already released it does nothing (so pushing small fixes without changing the version is safe).
+# It runs on every push. If the version number in package.json is NEW (or its release is incomplete),
+# it builds and publishes; if that version is already fully released it does nothing.
 name: Build and release
 
 on:
@@ -25,11 +25,12 @@ jobs:
         shell: bash
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Was this version already released?
+      - name: Is this version already fully released?
         id: exists
         shell: bash
         run: |
-          if gh release view "v${{ steps.v.outputs.version }}" >/dev/null 2>&1; then
+          # "complete" = the release exists AND contains latest.yml (the file the update check reads)
+          if gh release view "v${{ steps.v.outputs.version }}" --json assets --jq '[.assets[].name] | index("latest.yml")' 2>/dev/null | grep -qE '^[0-9]+$'; then
             echo "yes=true" >> "$GITHUB_OUTPUT"
           else
             echo "yes=false" >> "$GITHUB_OUTPUT"
@@ -55,18 +56,28 @@ jobs:
         if: steps.exists.outputs.yes == 'false'
         run: npm install --no-audit --no-fund
 
-      - name: Create the tag for this version (GitHub needs it to publish the release)
-        if: steps.exists.outputs.yes == 'false'
-        shell: bash
-        run: |
-          git tag "v${{ steps.v.outputs.version }}" || true
-          git push origin "v${{ steps.v.outputs.version }}"
-
-      - name: Build the installer and publish the release
+      - name: Build the installer
         if: steps.exists.outputs.yes == 'false'
         run: >
-          npx electron-builder --win nsis --publish always
+          npx electron-builder --win nsis --publish never
           --config.publish.provider=github
           --config.publish.owner=${{ github.repository_owner }}
           --config.publish.repo=${{ github.event.repository.name }}
           --config.publish.releaseType=release
+
+      - name: Publish the release (installer + blockmap + latest.yml)
+        if: steps.exists.outputs.yes == 'false'
+        shell: bash
+        run: |
+          V="${{ steps.v.outputs.version }}"
+          ls -la dist
+          test -f "dist/HadiBrowser-Setup-$V.exe"
+          test -f "dist/HadiBrowser-Setup-$V.exe.blockmap"
+          test -f "dist/latest.yml"
+          # remove an older, incomplete release of this same version (and its tag), if any
+          gh release delete "v$V" --cleanup-tag --yes || true
+          gh release create "v$V" \
+            "dist/HadiBrowser-Setup-$V.exe" \
+            "dist/HadiBrowser-Setup-$V.exe.blockmap" \
+            "dist/latest.yml" \
+            --title "v$V" --notes "HadiBrowser $V" --target "${{ github.sha }}" --latest
