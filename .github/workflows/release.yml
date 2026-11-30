@@ -55,6 +55,13 @@ jobs:
         if: steps.exists.outputs.yes == 'false'
         run: npm install --no-audit --no-fund
 
+      - name: Create the tag for this version (GitHub needs it to publish the release)
+        if: steps.exists.outputs.yes == 'false'
+        shell: bash
+        run: |
+          git tag "v${{ steps.v.outputs.version }}" || true
+          git push origin "v${{ steps.v.outputs.version }}"
+
       - name: Build the installer and publish the release
         if: steps.exists.outputs.yes == 'false'
         run: >
