@@ -3964,7 +3964,7 @@ function backupStartDir() {
   }
   return app.getPath('documents');
 }
-ipcMain.handle('bk:export', async (e) => {
+ipcMain.handle('sb:export', async (e) => {
   if (!fromSettings(e)) return null;
   const r = await dialog.showSaveDialog(win, {
     title: T('ذخیرهٔ پشتیبان تنظیمات'),
@@ -3987,7 +3987,7 @@ ipcMain.handle('bk:export', async (e) => {
     return { ok: false, error: 'ذخیره نشد: ' + String(err.message || err).slice(0, 120) };
   }
 });
-ipcMain.handle('bk:import', async (e) => {
+ipcMain.handle('sb:import', async (e) => {
   if (!fromSettings(e)) return null;
   const r = await dialog.showOpenDialog(win, {
     title: T('بازگردانی تنظیمات'),

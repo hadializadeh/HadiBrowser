@@ -80,7 +80,7 @@ function iconize() {
     upAdd: 'plus', svAdd: 'plus', workSave: 'save', saveVpn: 'save', saveDl: 'save', openBookmarks: 'open', openHistory: 'open',
     openDownloads: 'open', dataDirOpen: 'folder', logOpen: 'folder', dlPick: 'folder', fdmPick: 'folder', v2pick: 'folder',
     fdmDetect: 'search', test: 'check', fdmTest: 'play', v2run: 'play', refresh: 'refresh', updCheck: 'refresh',
-    dataDirCopy: 'copy', logCopy: 'copy', logShow: 'list', permClear: 'trash', blkClear: 'trash', bkExport: 'export', bkImport: 'import'
+    dataDirCopy: 'copy', logCopy: 'copy', logShow: 'list', permClear: 'trash', blkClear: 'trash', sbExport: 'export', sbImport: 'import'
   };
   for (const id of Object.keys(map)) {
     const el = document.getElementById(id);
@@ -93,15 +93,15 @@ function iconize() {
 document.addEventListener('DOMContentLoaded', () => {
   iconize();
   // v44: settings backup
-  const ex = document.getElementById('bkExport');
-  const im = document.getElementById('bkImport');
+  const ex = document.getElementById('sbExport');
+  const im = document.getElementById('sbImport');
   if (ex) ex.addEventListener('click', async () => {
-    const r = await bapi.bkExport();
+    const r = await bapi.sbExport();
     if (r && r.ok) toast(true, 'پشتیبان ذخیره شد');
     else if (r && r.error) toast(false, r.error);
   });
   if (im) im.addEventListener('click', async () => {
-    const r = await bapi.bkImport();
+    const r = await bapi.sbImport();
     if (r && r.ok) toast(true, 'تنظیمات بازگردانی شد');
     else if (r && r.error) toast(false, r.error);
   });

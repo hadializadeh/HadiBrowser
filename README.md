@@ -1,3 +1,10 @@
+# HadiBrowser 45.0
+
+## تغییرات نسخهٔ ۴۵
+- **اصلاح خطای شروع نسخهٔ ۴۴:** «Attempted to register a second handler for 'bk:export'». پشتیبان تنظیمات هم‌نام پشتیبان بوکمارک‌ها بود؛ حالا نام جدا دارد (`sb:export` / `sb:import`).
+
+---
+
 # HadiBrowser 44.0
 
 ## تغییرات نسخهٔ ۴۴
