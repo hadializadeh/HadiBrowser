@@ -59,7 +59,7 @@ jobs:
         if: steps.exists.outputs.yes == 'false'
         run: >
           npx electron-builder --win nsis --publish always
-          -c.publish.provider=github
-          -c.publish.owner=${{ github.repository_owner }}
-          -c.publish.repo=${{ github.event.repository.name }}
-          -c.publish.releaseType=release
+          --config.publish.provider=github
+          --config.publish.owner=${{ github.repository_owner }}
+          --config.publish.repo=${{ github.event.repository.name }}
+          --config.publish.releaseType=release
