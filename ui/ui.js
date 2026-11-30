@@ -415,7 +415,17 @@ function paintRoute(route, pending, mode) {
   const kind = route === 'local' ? pending || 'auto' : route;
   const vpn = kind === 'proxy';
   b.hidden = false;
-  b.textContent = sys ? 'سیستم' : vpn ? 'VPN' : kind === 'direct' ? 'مستقیم' : 'خودکار';
+  // v44: an icon instead of the words (the colour and the tooltip tell the state)
+  const word = sys ? 'سیستم' : vpn ? 'VPN' : kind === 'direct' ? 'مستقیم' : 'خودکار';
+  const shape = vpn
+    ? '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="m9 12 2 2 4-4"/>'
+    : kind === 'direct'
+      ? '<path d="M4 12h14M13 6l6 6-6 6"/>'
+      : sys
+        ? '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'
+        : '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>';
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + shape + '</svg>';
+  b.setAttribute('aria-label', word);
   b.className = 'route ' + (sys ? 'sys' : vpn ? 'vpn' : kind === 'direct' ? 'direct' : 'auto');
   b.disabled = false;
   b.title = sys
@@ -425,6 +435,7 @@ function paintRoute(route, pending, mode) {
       : route === 'local' && !pending
         ? 'مسیر را از همین حالا انتخاب کن: مستقیم یا VPN'
         : 'برای انتخاب مسیر این سایت (مستقیم / VPN) کلیک کن';
+  b.title = word + ' — ' + b.title;
 }
 function renderRoute(s) {
   lastRouteState = s;

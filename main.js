@@ -151,6 +151,7 @@ const DEFAULTS = {
   permPolicy: { camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'ask', 'clipboard-read': 'ask', openExternal: 'ask' },
   permissions: [], // remembered answers: { profile, origin, kind, decision }
   downloads: { dir: '', ask: false },
+  backupDir: '', // v44: folder last used for the settings backup (this PC only, not part of the backup)
   fdm: { enabled: false, path: '', minMB: 0, excludeSites: ['chatgpt.com', 'claude.ai', 'instagram.com'] },
   history: { enabled: true, max: 20000 },
   suggest: { history: true, google: true }, // address-bar suggestions
@@ -3953,6 +3954,71 @@ ipcMain.handle('s:save', async (e, data) => {
   broadcast();
   return true;
 });
+// v44: settings backup / restore (one JSON file; no passwords, no open tabs, nothing that belongs to this PC only)
+const BACKUP_SKIP = ['session', 'activeIndex', 'crash', 'v2ray', 'servers', 'version', 'backupDir'];
+function backupStartDir() {
+  if (cfg.backupDir && fs.existsSync(cfg.backupDir)) return cfg.backupDir;
+  const home = app.getPath('home');
+  for (const d of [path.join(home, 'pCloudDrive'), path.join(home, 'pCloud Drive'), 'P:\\']) {
+    try { if (fs.existsSync(d)) return d; } catch { /* next */ }
+  }
+  return app.getPath('documents');
+}
+ipcMain.handle('bk:export', async (e) => {
+  if (!fromSettings(e)) return null;
+  const r = await dialog.showSaveDialog(win, {
+    title: T('ذخیرهٔ پشتیبان تنظیمات'),
+    defaultPath: path.join(backupStartDir(), 'hadibrowser-settings.json'),
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePath) return { ok: false };
+  const s = JSON.parse(JSON.stringify(cfg));
+  for (const k of BACKUP_SKIP) delete s[k];
+  s.upstreams = (s.upstreams || []).map((u) => { const c2 = { ...u }; delete c2.passEnc; return c2; });
+  if (s.downloads) s.downloads.dir = '';
+  if (s.fdm) s.fdm.path = '';
+  if (s.newtabBg && s.newtabBg.mode === 'custom') s.newtabBg = { mode: 'default', file: '' };
+  try {
+    fs.writeFileSync(r.filePath, JSON.stringify({ format: 'hadibrowser-settings', version: app.getVersion(), exported: new Date().toISOString(), settings: s }, null, 2));
+    cfg.backupDir = path.dirname(r.filePath);
+    writeCfg();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: 'ذخیره نشد: ' + String(err.message || err).slice(0, 120) };
+  }
+});
+ipcMain.handle('bk:import', async (e) => {
+  if (!fromSettings(e)) return null;
+  const r = await dialog.showOpenDialog(win, {
+    title: T('بازگردانی تنظیمات'),
+    defaultPath: backupStartDir(),
+    properties: ['openFile'],
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePaths[0]) return { ok: false };
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
+  } catch {
+    return { ok: false, error: 'فایل خوانده نشد' };
+  }
+  if (!raw || raw.format !== 'hadibrowser-settings' || !raw.settings || typeof raw.settings !== 'object') return { ok: false, error: 'این فایل پشتیبان HadiBrowser نیست' };
+  const inc = raw.settings;
+  const keep = {};
+  for (const k of BACKUP_SKIP) keep[k] = cfg[k];
+  inc.upstreams = (Array.isArray(inc.upstreams) ? inc.upstreams : []).map((u) => ({ ...u, passEnc: ((cfg.upstreams || []).find((x) => x.id === u.id) || {}).passEnc || '' }));
+  inc.downloads = { ...(inc.downloads || {}), dir: (cfg.downloads && cfg.downloads.dir) || '' };
+  inc.fdm = { ...(inc.fdm || {}), path: (cfg.fdm && cfg.fdm.path) || '' };
+  if (!inc.newtabBg || inc.newtabBg.mode === 'custom') inc.newtabBg = cfg.newtabBg;
+  const dir = path.dirname(r.filePaths[0]);
+  cfg = mergeCfg({ ...inc, ...keep });
+  cfg.backupDir = dir;
+  writeCfg();
+  const a = await dialog.showMessageBox(win, { type: 'question', title: 'HadiBrowser', noLink: true, defaultId: 0, cancelId: 1, message: T('تنظیمات بازگردانی شد. برای اعمال کامل، مرورگر دوباره باز شود؟'), buttons: [T('راه‌اندازی مجدد'), T('بعداً')] });
+  if (a.response === 0) { app.relaunch(); app.quit(); }
+  return { ok: true };
+});
+
 // v42: updates: the About page shows the state and has a "check now" button
 function broadcastUpdate() {
   for (const wc of allWebContents.getAllWebContents()) {

@@ -1,7 +1,7 @@
 {
   "name": "hadibrowser",
   "productName": "HadiBrowser",
-  "version": "43.0.0",
+  "version": "44.0.0",
   "description": "HadiBrowser",
   "main": "main.js",
   "scripts": {
@@ -58,6 +58,9 @@
     },
     "electronFuses": {
       "enableCookieEncryption": true
+    },
+    "releaseInfo": {
+      "releaseNotesFile": "release-notes.md"
     }
   },
   "devDependencies": {

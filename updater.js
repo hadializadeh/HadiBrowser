@@ -21,6 +21,7 @@ const S = {
   fa: {
     title: 'به‌روزرسانی HadiBrowser',
     avail: (v) => `نسخهٔ ${v} آمده است.\nمی‌خواهی همین حالا به‌روز شود؟ فقط تغییرها دانلود می‌شود.`,
+    whats: 'چه چیزی تازه است:',
     now: 'به‌روزرسانی',
     later: 'بعداً',
     ready: (v) => `نسخهٔ ${v} دانلود شد.\nبرای نصب، مرورگر بسته و دوباره باز می‌شود (تب‌ها برمی‌گردند).`,
@@ -33,6 +34,7 @@ const S = {
   en: {
     title: 'HadiBrowser update',
     avail: (v) => `Version ${v} is available.\nUpdate now? Only the changes are downloaded.`,
+    whats: "What's new:",
     now: 'Update',
     later: 'Later',
     ready: (v) => `Version ${v} was downloaded.\nThe browser will close and open again to install it (your tabs come back).`,
@@ -45,6 +47,19 @@ const S = {
 };
 const t = () => S[ctx.lang() === 'en' ? 'en' : 'fa'];
 
+// release notes (from latest.yml / the GitHub release): plain text for the popup, short
+function notesText(info) {
+  let n = info && info.releaseNotes;
+  if (Array.isArray(n)) n = n.map((x) => (x && x.note) || '').join('\n');
+  n = String(n || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|li|h\d|ul|ol)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/^\s*#+\s*/gm, '').replace(/\*\*/g, '')
+    .replace(/\n{3,}/g, '\n\n').trim();
+  return n.length > 700 ? n.slice(0, 700).replace(/\s+\S*$/, '') + '…' : n;
+}
 function enabled() {
   return !!autoUpdater && app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR;
 }
@@ -78,7 +93,8 @@ function init(c) {
     manual = false;
     if (!ask) return;
     promptedFor = v;
-    const r = await box({ message: t().avail(v), buttons: [t().now, t().later] });
+    const notes = notesText(info);
+    const r = await box({ message: t().avail(v), detail: notes ? t().whats + '\n' + notes : undefined, buttons: [t().now, t().later] });
     if (r.response === 0) download();
   });
   autoUpdater.on('download-progress', (p) => {

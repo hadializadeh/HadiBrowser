@@ -36,6 +36,17 @@ function mk(tag, cls, text) {
 
 // v37: icon buttons (no text) for every row action. ibtn(name, title, cls) -> <button class="ibtn cls" title=...>
 const ICONS = {
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  folderplus: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v5M9.5 12.5h5"/>',
+  bookmarkplus: '<path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/><path d="M12 8v5M9.5 10.5h5"/>',
+  save: '<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>',
+  list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+  export: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 15v4h14v-4"/>',
+  import: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 15v4h14v-4"/>',
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m3.5 17.5 5-5 4 4 3-3 5 5"/>',
@@ -61,6 +72,42 @@ function ibtn(name, title, cls) {
   setIcon(b, name, title);
   return b;
 }
+// v44: the page buttons that were words are icons now (the old words stay as the tooltip). Buttons that sit in a row of
+// similar ones (clear today / week / all, cookies / cache / storage) keep their words so that nobody clicks the wrong one.
+function iconize() {
+  const map = {
+    bgPick: 'image', addAp: 'plus', addPf: 'plus', addPw: 'plus', bmAddFolder: 'folderplus', bmAddBookmark: 'bookmarkplus',
+    upAdd: 'plus', svAdd: 'plus', workSave: 'save', saveVpn: 'save', saveDl: 'save', openBookmarks: 'open', openHistory: 'open',
+    openDownloads: 'open', dataDirOpen: 'folder', logOpen: 'folder', dlPick: 'folder', fdmPick: 'folder', v2pick: 'folder',
+    fdmDetect: 'search', test: 'check', fdmTest: 'play', v2run: 'play', refresh: 'refresh', updCheck: 'refresh',
+    dataDirCopy: 'copy', logCopy: 'copy', logShow: 'list', permClear: 'trash', blkClear: 'trash', bkExport: 'export', bkImport: 'import'
+  };
+  for (const id of Object.keys(map)) {
+    const el = document.getElementById(id);
+    if (!el || el.classList.contains('ibtn')) continue;
+    const label = el.textContent.replace(/^\s*\+\s*/, '').trim();
+    setIcon(el, map[id], label);
+    el.classList.add('ibtn');
+  }
+}
+document.addEventListener('DOMContentLoaded', () => {
+  iconize();
+  // v44: settings backup
+  const ex = document.getElementById('bkExport');
+  const im = document.getElementById('bkImport');
+  if (ex) ex.addEventListener('click', async () => {
+    const r = await bapi.bkExport();
+    if (r && r.ok) toast(true, 'پشتیبان ذخیره شد');
+    else if (r && r.error) toast(false, r.error);
+  });
+  if (im) im.addEventListener('click', async () => {
+    const r = await bapi.bkImport();
+    if (r && r.ok) toast(true, 'تنظیمات بازگردانی شد');
+    else if (r && r.error) toast(false, r.error);
+  });
+});
+if (document.readyState !== 'loading') iconize();
+
 // v34: ONE pattern for every kind of "add" (app, space, password, local server, proxy, project site, bookmark):
 // a blue button at the top-left of the page -> a pop-up -> after it is added the page list refreshes.
 // build(close) returns the nodes of the pop-up; with opts.onSubmit the pop-up gets the Add / Cancel buttons itself.

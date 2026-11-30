@@ -18,7 +18,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Read the version from package.json
         id: v
@@ -38,19 +38,10 @@ jobs:
 
       - name: Use Node.js
         if: steps.exists.outputs.yes == 'false'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
-
-      - name: Remember the downloaded Electron (faster next time)
-        if: steps.exists.outputs.yes == 'false'
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~\AppData\Local\electron\Cache
-            ~\AppData\Local\electron-builder\Cache
-          key: electron-${{ hashFiles('package-lock.json') }}
 
       - name: Install
         if: steps.exists.outputs.yes == 'false'
@@ -80,4 +71,4 @@ jobs:
             "dist/HadiBrowser-Setup-$V.exe" \
             "dist/HadiBrowser-Setup-$V.exe.blockmap" \
             "dist/latest.yml" \
-            --title "v$V" --notes "HadiBrowser $V" --target "${{ github.sha }}" --latest
+            --title "v$V" --notes-file release-notes.md --target "${{ github.sha }}" --latest

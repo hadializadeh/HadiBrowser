@@ -347,3 +347,7 @@ body[data-density="comfortable"] .tab { flex-basis: 230px; max-width: 290px; pad
 #findbar button { display: grid; place-items: center; padding: 0; color: var(--muted); }
 #findbar button:hover { color: var(--text); }
 #findbar button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; pointer-events: none; }
+
+/* v44: the route chip is a round icon button */
+.route { width: 28px !important; min-width: 28px; height: 28px !important; padding: 0 !important; border-radius: 50% !important; display: inline-grid; place-items: center; }
+.route svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
