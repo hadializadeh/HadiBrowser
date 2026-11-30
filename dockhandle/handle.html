@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="fa">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; }
+  #h { position: absolute; inset: 0; background: rgba(128, 128, 128, .28); transition: background .12s; }
+  #h:hover, #h.drag { background: rgba(14,148,136, .75); }
+  body.right #h, body.left #h { cursor: col-resize; }
+  body.bottom #h { cursor: row-resize; }
+</style>
+</head>
+<body class="right"><div id="h"></div><script src="handle.js"></script></body>
+</html>

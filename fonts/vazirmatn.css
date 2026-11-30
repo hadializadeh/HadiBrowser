@@ -1,0 +1,11 @@
+/* Vazirmatn (وزیرمتن) — free font (OFL) for Persian / Arabic letters in the bookmarks.
+   Put the font files in this folder (see README-FA.txt). Until then, if Vazirmatn is installed on Windows it is used,
+   otherwise the normal Segoe UI / Tahoma is shown. Only Persian/Arabic characters use it; Latin letters stay as they are. */
+@font-face {
+  font-family: "Vazirmatn BM";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("Vazirmatn-Variable.woff2") format("woff2"), url("Vazirmatn-Regular.woff2") format("woff2"), local("Vazirmatn"), local("Vazirmatn UI"), local("Vazirmatn RD");
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200D, U+060C, U+061B, U+061F;
+}
+:root { --bm-font: "Vazirmatn BM", "Segoe UI", Tahoma, system-ui, sans-serif; }

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<style>
+  :root { --bg: #1f2125; --fg: #d7dae0; --muted: #8b919c; --hover: rgba(255,255,255,.10); --on: #0e9488; --line: rgba(255,255,255,.12); color-scheme: dark; }
+  @media (prefers-color-scheme: light) { :root { --bg: #f1f3f4; --fg: #2b2f36; --muted: #6b7280; --hover: rgba(0,0,0,.08); --line: rgba(0,0,0,.14); color-scheme: light; } }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); user-select: none;
+    font: 12px "Vazirmatn BM", "Segoe UI", Tahoma, sans-serif; }
+  #bar { height: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+  #title { flex: 1; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button { width: 28px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--fg); cursor: pointer; }
+  button:hover { background: var(--hover); }
+  button.on { background: var(--on); color: #fff; }
+  button.x:hover { background: #d23f36; color: #fff; }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .sep { width: 1px; height: 14px; background: var(--line); margin: 0 4px; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span id="title">ابزار توسعه</span>
+  <button data-a="left" title="کنار صفحه، سمت چپ"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6.5 3v10"/></svg></button>
+  <button data-a="bottom" title="زیر صفحه"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 9h12"/></svg></button>
+  <button data-a="right" title="کنار صفحه، سمت راست"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M9.5 3v10"/></svg></button>
+  <button data-a="undocked" title="پنجرهٔ جدا"><svg viewBox="0 0 16 16"><rect x="2" y="5" width="9" height="8" rx="1.5"/><path d="M6 3h8v8M14 3 8.5 8.5"/></svg></button>
+  <span class="sep"></span>
+  <button class="x" data-a="close" title="بستن ابزار توسعه"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+</div>
+<script src="bar.js"></script>
+</body>
+</html>

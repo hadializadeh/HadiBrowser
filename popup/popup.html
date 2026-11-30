@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>HadiBrowser</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="../i18n/en.js"></script>
+  <script src="../i18n/core.js"></script>
+  <script src="../i18n/i18n.js"></script>
+</head>
+<body>
+  <div id="bar">
+    <button id="back" title="عقب (Alt+←)">←</button>
+    <button id="fwd" title="جلو (Alt+→)">→</button>
+    <button id="reload" title="بارگذاری مجدد (F5)">⟳</button>
+    <div id="addr" dir="ltr"></div>
+    <button id="toTab" class="primary" title="همین صفحه (با همهٔ وضعیتش) به یک تب در پنجرهٔ اصلی منتقل شود">تبدیل به تب</button>
+    <button id="close" title="بستن (Ctrl+W)">✕</button>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

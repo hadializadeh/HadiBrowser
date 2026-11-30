@@ -1,0 +1,30 @@
+:root { --bg: #1c1f25; --field: #14161a; --hover: #2a303b; --text: #e6e8ee; --muted: #8b92a3; --border: #2c3240; --accent: #2fb3a6; --bad: #e5645a; color-scheme: dark; }
+@media (prefers-color-scheme: light) {
+  :root { --bg: #ffffff; --field: #f1f3f7; --hover: #eaeef5; --text: #1c1f26; --muted: #6b7385; --border: #d5dae3; --accent: #0e9488; --bad: #cf4338; color-scheme: light; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: transparent; font: 13px "Segoe UI", Tahoma, system-ui, sans-serif; color: var(--text); }
+#box { height: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, .4); }
+h3 { margin: 0 0 4px; font-size: 15px; }
+label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
+input[type=text] { height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--field); color: var(--text); font: inherit; font-size: 13px; outline: none; }
+input[type=text]:focus { border-color: var(--accent); }
+.lbl { color: var(--muted); font-size: 12px; margin-top: 2px; }
+#folders { flex: 1; min-height: 70px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--field); padding: 3px; }
+.f { padding: 5px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.f:hover { background: var(--hover); }
+.f.sel { background: var(--accent); color: #fff; }
+#profiles { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px 3px 5px; border: 1px solid var(--border); border-radius: 14px; cursor: pointer; background: var(--field); }
+.chip img { width: 18px; height: 18px; border-radius: 50%; }
+.chip.sel { border-color: var(--accent); color: var(--accent); }
+label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 13px; cursor: pointer; }
+label.check input { margin: 0; accent-color: var(--accent); }
+#err { color: var(--bad); min-height: 16px; font-size: 12px; }
+.btns { display: flex; gap: 8px; }
+button { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.danger { color: var(--bad); }
+
+html, body, input, select, button { font-family: var(--bm-font, "Segoe UI", Tahoma, system-ui, sans-serif); }

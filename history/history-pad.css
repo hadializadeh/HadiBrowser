@@ -1,0 +1,4 @@
+/* v23: the site list had no inner space (the shared #list box style of fluent.css wraps it): keep the rows away from the right and left edge */
+.listcol #list { padding: 10px 16px 12px; }
+.listcol #list .day:first-child { margin-top: 8px; }
+.listcol #list .item { margin-inline: 0; }

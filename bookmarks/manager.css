@@ -1,0 +1,60 @@
+/* shared by bookmarks.html and the settings tab; colours come from the page (--bg --card --border --text --muted --accent --hover --bad) */
+.bm-root { position: relative; }
+.bm-tools { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+.bm-search { flex: 1; min-width: 200px; height: 34px; padding: 0 14px; border-radius: 4px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; outline: none; }
+.bm-search:focus { border-color: var(--accent); }
+.bm-root button { height: 32px; padding: 0 14px; border-radius: 4px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.bm-root button:hover { border-color: var(--accent); }
+.bm-root button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); font-weight: 600; }
+.bm-root button.danger { color: var(--bad); }
+.bm-body { display: grid; grid-template-columns: 230px 1fr; gap: 16px; align-items: start; }
+.bm-tree { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+.bm-folder { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 4px; cursor: pointer; }
+.bm-folder:hover { background: var(--hover); }
+.bm-folder.sel { background: var(--accent); color: var(--on-accent, #fff); }
+.bm-folder .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-folder .n { font-size: 11px; opacity: .7; }
+.bm-main { min-width: 0; }
+.bm-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; color: var(--muted); }
+.bm-head .ht { flex: 1; font-weight: 700; color: var(--text); font-size: 15px; }
+.bm-row { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 6px; }
+.bm-row:hover { background: var(--hover); }
+.bm-row .ico { flex: none; }
+.bm-row .txt { flex: 1; min-width: 0; }
+.bm-row .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.bm-row .uu, .bm-row .pp { color: var(--muted); font-size: 12px; direction: ltr; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-row .pf { width: 20px; height: 20px; border-radius: 50%; flex: none; }
+.bm-row .acts { display: flex; gap: 5px; flex: none; }
+.bm-row .acts button { height: 26px; padding: 0 10px; font-size: 12px; }
+.bm-empty { color: var(--muted); text-align: center; margin: 30px 0; }
+.bm-modal { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); display: flex; align-items: center; justify-content: center; z-index: 50; }
+.bm-box { width: min(440px, 92vw); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+.bm-box h3 { margin: 0 0 4px; }
+.bm-box label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
+.bm-box input, .bm-box select { height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; outline: none; }
+.bm-box input:focus, .bm-box select:focus { border-color: var(--accent); }
+.bm-err { color: var(--bad); min-height: 16px; font-size: 12px; }
+.bm-foot { display: flex; gap: 8px; }
+@media (max-width: 760px) { .bm-body { grid-template-columns: 1fr; } }
+
+/* v16: Vazirmatn for Persian text, per-profile lists, right-click menu */
+.bm-root, .bm-root input, .bm-root select, .bm-root button, .bm-box, .bm-box input, .bm-box select { font-family: var(--bm-font, "Segoe UI", Tahoma, system-ui, sans-serif); }
+.bm-mode { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
+.bm-mode-t { font-weight: 700; margin-bottom: 8px; }
+.bm-mode-r { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.bm-radio { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.bm-mode-l { color: var(--muted); font-size: 12px; }
+.bm-sel { height: 30px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
+.bm-sel:disabled { opacity: .45; }
+.bm-mode-n { color: var(--muted); font-size: 12px; margin-top: 8px; min-height: 16px; }
+.bm-lists { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.bm-root .bm-listbtn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 10px; }
+.bm-listbtn img { width: 18px; height: 18px; border-radius: 50%; }
+.bm-listbtn .n { font-size: 11px; opacity: .7; }
+.bm-root .bm-listbtn.sel { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+.bm-ctx { position: absolute; z-index: 60; min-width: 150px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, .3); display: flex; flex-direction: column; }
+.bm-root .bm-ctx button { height: 30px; border: 0; border-radius: 6px; text-align: start; padding: 0 12px; }
+.bm-root .bm-ctx button:hover { background: var(--hover); }
+
+.bm-move { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 14px; }
+.bm-move .bm-mode-n { margin: 0; flex-basis: 100%; }

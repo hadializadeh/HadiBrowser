@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>خطا در صفحه</title>
+  <link rel="stylesheet" href="crash.css">
+  <link rel="stylesheet" href="../fluent/fluent.css">
+  <script src="../i18n/en.js"></script>
+  <script src="../i18n/core.js"></script>
+  <script src="../i18n/i18n.js"></script>
+</head>
+<body>
+  <main>
+    <div class="face">☹</div>
+    <h1>این صفحه بسته شد</h1>
+    <p id="why"></p>
+    <p class="url" id="url" dir="ltr"></p>
+    <div class="btns">
+      <button id="reload" class="primary" type="button">بارگذاری دوباره</button>
+      <button id="home" type="button">صفحهٔ شروع</button>
+    </div>
+    <p class="hint">این اتفاق در گزارش‌ها (تنظیمات > درباره ما) ثبت شد. اگر تکرار شد، آدرس صفحه را برای من بفرست.</p>
+  </main>
+  <script src="crash.js"></script>
+</body>
+</html>

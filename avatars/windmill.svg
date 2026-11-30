@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60" width="256" height="256">
+  <defs>
+    <clipPath id="c"><circle cx="30" cy="30" r="30"/></clipPath>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#93f1ee"/>
+      <stop offset=".55" stop-color="#a3f4ef"/>
+      <stop offset="1" stop-color="#d3f6ee"/>
+    </linearGradient>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c4efa6"/>
+      <stop offset="1" stop-color="#9fe06c"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#c)">
+    <rect width="60" height="60" fill="url(#sky)"/>
+    <!-- clouds -->
+    <g fill="#fff" opacity=".78">
+      <ellipse cx="15" cy="17.2" rx="7.2" ry="2.1"/><ellipse cx="14.2" cy="15.2" rx="3.4" ry="2.1"/>
+      <ellipse cx="41" cy="15.8" rx="6.4" ry="1.5"/>
+      <ellipse cx="37" cy="6.7" rx="4.4" ry="1.5"/><ellipse cx="38" cy="5.6" rx="2.2" ry="1.2"/>
+      <ellipse cx="49.5" cy="22.3" rx="5.2" ry="1.1"/>
+    </g>
+    <!-- far meadow -->
+    <path d="M0 32.5 C10 31 20 31 30 31 C42 31 52 31.5 60 33 L60 60 L0 60 Z" fill="url(#far)"/>
+    <!-- windmill (behind the hill) -->
+    <path d="M31.2 14 L34.8 14 L36.4 27.5 L29.6 27.5 Z" fill="#b99d77"/>
+    <path d="M29.2 26.2 L36.8 26.2 L37.4 31 L28.6 31 Z" fill="#7f5e56"/>
+    <rect x="31.6" y="27.4" width="2.8" height="3.6" rx=".4" fill="#6a4b45"/>
+    <g stroke="#8b645a" stroke-width="3.6" stroke-linecap="butt">
+      <path d="M33 15.5 L26.6 8.4"/><path d="M33 15.5 L40.6 8.2"/>
+      <path d="M33 15.5 L26.4 22.6"/><path d="M33 15.5 L40.8 22.8"/>
+    </g>
+    <g stroke="#a27a6e" stroke-width="1" stroke-linecap="butt" opacity=".75">
+      <path d="M33 15.5 L27.4 9.3"/><path d="M33 15.5 L39.8 9.2"/>
+      <path d="M33 15.5 L27.2 21.7"/><path d="M33 15.5 L39.9 21.8"/>
+    </g>
+    <circle cx="33" cy="15.6" r="1.9" fill="#7c564d"/>
+    <!-- trees -->
+    <rect x="17.9" y="27" width="1.6" height="5.4" fill="#78705a"/>
+    <rect x="10.2" y="32" width="1.1" height="4" fill="#4f8a55"/>
+    <rect x="50.6" y="36.5" width="1" height="2.6" fill="#4f8a55"/>
+    <ellipse cx="17.6" cy="22.2" rx="4.2" ry="6.4" fill="#45ab5f"/>
+    <ellipse cx="9.6" cy="26.2" rx="2.7" ry="7.2" fill="#4daf60"/>
+    <ellipse cx="51.2" cy="34" rx="2.9" ry="5.2" fill="#4fb160"/>
+    <!-- main hill -->
+    <path d="M-2 43 C5 36 16 30.8 29 30.2 C42 30.4 52 36 62 43 L62 62 L-2 62 Z" fill="#72bf63"/>
+    <path d="M44 37 C50 38 56 41 62 44 L62 56 L48 52 C45 47 44 42 44 37 Z" fill="#94d95c" opacity=".9"/>
+    <!-- paths -->
+    <path d="M44.4 34.3 C45.6 36.6 43.2 39 40 41 C36.6 43 32.5 44.4 29.6 46.2 L29.2 44.9 C33 43.2 36.6 41.6 39.6 39.6 C42 37.8 44 35.8 44.4 34.3 Z" fill="#bda979"/>
+    <path d="M5.5 54 C7 48 12.5 43.6 22.5 43 L22.8 46 C17.5 46.2 14.2 48.8 14.4 54 C14.6 57 15.6 59 17 61 L9 60 Z" fill="#ad9470"/>
+    <!-- foreground hills -->
+    <path d="M17 62 C17 53 24 45 33 45 C43 45 51 50 60 56 L60 62 Z" fill="#47ad60"/>
+    <path d="M17 62 C18 56 25 50 33 52 C40 53 46 57 50 62 Z" fill="#3b9b61"/>
+    <path d="M-2 47 C4 44 10 43 14 43.6 C10 47 7 51 6 56 L-2 54 Z" fill="#4cab5f"/>
+  </g>
+</svg>

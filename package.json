@@ -1,0 +1,72 @@
+{
+  "name": "hadibrowser",
+  "productName": "HadiBrowser",
+  "version": "43.0.0",
+  "description": "HadiBrowser",
+  "main": "main.js",
+  "scripts": {
+    "prestart": "node tools/enable-cookie-encryption.js",
+    "start": "electron .",
+    "dist": "electron-builder --win portable",
+    "dist:setup": "electron-builder --win nsis",
+    "dist:zip": "electron-builder --win zip"
+  },
+  "build": {
+    "appId": "local.hadibrowser.app",
+    "productName": "HadiBrowser",
+    "files": [
+      "*.js",
+      "*.json",
+      "!package-lock.json",
+      "icon.png",
+      "icon-round.png",
+      "icon.ico",
+      "ui/**",
+      "dockhandle/**",
+      "dtbar/**",
+      "newtab/**",
+      "settings/**",
+      "picker/**",
+      "history/**",
+      "downloads/**",
+      "suggest/**",
+      "bookmarks/**",
+      "bmpop/**",
+      "popup/**",
+      "crash/**",
+      "i18n/**",
+      "pwpop/**",
+      "avatars/**",
+      "fonts/**",
+      "fluent/**",
+      "neterror/**",
+      "apps/**",
+      "App/**",
+      "package.json"
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "HadiBrowser-Setup-${version}.exe"
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "electronFuses": {
+      "enableCookieEncryption": true
+    }
+  },
+  "devDependencies": {
+    "@electron/fuses": "2.1.3",
+    "electron": "45.1.0",
+    "electron-builder": "26.18.0"
+  },
+  "author": "Hadi",
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  }
+}

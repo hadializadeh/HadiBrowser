@@ -1,0 +1,14 @@
+:root { --bar: #1c1f25; --field: #14161a; --hover: #2a303b; --text: #e6e8ee; --muted: #8b92a3; --border: #2c3240; --accent: #2fb3a6; --disabled: #4a5060; color-scheme: dark; }
+@media (prefers-color-scheme: light) {
+  :root { --bar: #f6f7f9; --field: #ffffff; --hover: #e6e9ef; --text: #1c1f26; --muted: #6b7385; --border: #d5dae3; --accent: #0e9488; --disabled: #b3bac7; color-scheme: light; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 40px; overflow: hidden; background: var(--bar); color: var(--text); font: 13px "Segoe UI", Tahoma, system-ui, sans-serif; user-select: none; }
+#bar { height: 40px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-bottom: 1px solid var(--border); }
+button { height: 28px; min-width: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: 14px; background: transparent; color: var(--text); font: inherit; font-size: 15px; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--hover); }
+button:disabled { color: var(--disabled); cursor: default; }
+button.primary { background: var(--accent); color: #fff; font-size: 12.5px; font-weight: 600; padding: 0 14px; }
+button.primary:hover { background: var(--accent); filter: brightness(1.08); }
+#addr { flex: 1; min-width: 0; height: 28px; line-height: 26px; padding: 0 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--field); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
+#reload.loading { color: var(--accent); }

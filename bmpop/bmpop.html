@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <link rel="stylesheet" href="../fonts/vazirmatn.css">
+  <link rel="stylesheet" href="bmpop.css">
+  <link rel="stylesheet" href="../fluent/fluent.css">
+  <script src="../i18n/en.js"></script>
+  <script src="../i18n/core.js"></script>
+  <script src="../i18n/i18n.js"></script>
+</head>
+<body>
+  <div id="box">
+    <h3 id="head"></h3>
+    <label>نام <input id="title" type="text" maxlength="200" spellcheck="false"></label>
+    <label id="urlRow">آدرس <input id="url" type="text" dir="ltr" spellcheck="false"></label>
+    <div class="lbl">پوشه</div>
+    <div id="folders"></div>
+    <div id="profRow">
+      <div class="lbl">باز شدن با پروفایل</div>
+      <div id="profiles"></div>
+    </div>
+    <label class="check" id="sdRow"><input type="checkbox" id="sd"> افزودن به اسپیددایال (صفحهٔ تب جدید)</label>
+    <div id="err"></div>
+    <div class="btns">
+      <button id="save" class="primary" type="button">ذخیره</button>
+      <button id="remove" class="danger" type="button">حذف</button>
+      <button id="cancel" type="button">بستن</button>
+    </div>
+  </div>
+  <script src="bmpop.js"></script>
+</body>
+</html>

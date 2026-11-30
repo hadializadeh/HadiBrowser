@@ -1,0 +1,28 @@
+:root {
+  --bg: #14161a; --card: #20242c; --hover: #2a303b; --border: #2c3240;
+  --text: #e6e8ee; --muted: #8b92a3; --accent: #2fb3a6; --ok: #4cc27f; --bad: #e5645a; color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #eef0f4; --card: #ffffff; --hover: #f1f4f9; --border: #d5dae3; --text: #1c1f26; --muted: #6b7385; --accent: #0e9488; --ok: #2c9a5f; --bad: #cf4338; color-scheme: light; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px "Segoe UI", Tahoma, system-ui, sans-serif; }
+main { max-width: 900px; margin: 0 auto; padding: 28px 24px 60px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-bottom: 18px; }
+h1 { margin: 0; font-size: 24px; flex: 1; }
+.tools { display: flex; gap: 10px; }
+button { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.danger { color: var(--bad); }
+.dl { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; }
+.top { display: flex; align-items: center; gap: 10px; }
+.name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; text-align: left; }
+.pf { width: 18px; height: 18px; border-radius: 50%; }
+.meta { color: var(--muted); font-size: 12px; margin-top: 4px; direction: ltr; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; margin: 8px 0 2px; }
+.bar > i { display: block; height: 100%; background: var(--accent); }
+.state { font-size: 12px; margin-top: 6px; color: var(--muted); }
+.state.ok { color: var(--ok); } .state.bad { color: var(--bad); }
+.acts { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.acts button { height: 26px; font-size: 12px; padding: 0 11px; }
+.empty { text-align: center; color: var(--muted); margin-top: 40px; }

@@ -1,0 +1,88 @@
+/* HadiBrowser v20: shared Fluent Design layer (flat, Windows 11 style) for the pages of the browser itself:
+   history, downloads, bookmarks, the small pop-ups (bookmark, suggestions, saved logins) and the in-page menus.
+   Loaded AFTER the page's own css, so these tokens replace the older rounded / blue look.
+   The accent colour can be changed in Settings > Appearance (it is injected as "html:root { --accent }"). */
+@import url("../fonts/vazirmatn.css");
+
+:root {
+  --bg: #202020; --bar: #1b1b1b; --card: #2b2b2b; --field: #2b2b2b; --hover: #333333; --border: #3b3b3b;
+  --text: #f3f3f3; --muted: #a6a6a6;
+  --accent: #2fb3a6; --accent-strong: #5cc9be; --on-accent: #0b0b0b;
+  --ok: #6ccb5f; --bad: #ff99a4;
+  --r-ctl: 4px; --r-card: 8px;
+  --fl-font: "Vazirmatn BM", "Segoe UI Variable Text", "Segoe UI", Tahoma, system-ui, sans-serif;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f3f3f3; --bar: #eeeeee; --card: #ffffff; --field: #ffffff; --hover: #f0f0f0; --border: #e1e1e1;
+    --text: #1a1a1a; --muted: #616161;
+    --accent: #0e9488; --accent-strong: #0b7a70; --on-accent: #ffffff;
+    --ok: #107c10; --bad: #c42b1c;
+    color-scheme: light;
+  }
+}
+html, body, input, select, button, textarea { font-family: var(--fl-font); }
+
+/* ---- controls */
+button {
+  border-radius: var(--r-ctl); border: 1px solid var(--border); background: var(--card); color: var(--text);
+}
+button:hover:not(:disabled) { background: var(--hover); border-color: var(--border); }
+button:active:not(:disabled) { opacity: .85; }
+button.primary, .bm-root button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); filter: none; }
+button.danger { color: var(--bad); }
+button.danger:hover:not(:disabled) { border-color: var(--bad); background: var(--hover); }
+input[type=text], input[type=search], input[type=password], input:not([type]), select {
+  border-radius: var(--r-ctl); border: 1px solid var(--border); border-bottom-color: var(--muted); background: var(--field); color: var(--text);
+}
+input:focus, select:focus { border-color: var(--border); border-bottom: 2px solid var(--accent); }
+input[type=checkbox] {
+  -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 40px; height: 20px; margin: 0;
+  border-radius: 10px; background: transparent; border: 1px solid var(--muted); cursor: pointer; transition: background .15s, border-color .15s;
+}
+input[type=checkbox]::before {
+  content: ''; position: absolute; top: 3px; inset-inline-start: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted);
+  transition: inset-inline-start .15s, background .15s;
+}
+input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+input[type=checkbox]:checked::before { background: var(--on-accent); inset-inline-start: 23px; }
+input[type=radio] {
+  -webkit-appearance: none; appearance: none; flex: none; position: relative; width: 20px; height: 20px; margin: 0;
+  border-radius: 50%; border: 1px solid var(--muted); background: transparent; cursor: pointer;
+}
+input[type=radio]:checked { border-color: var(--accent); }
+input[type=radio]:checked::before { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: var(--accent); }
+::selection { background: var(--accent); color: var(--on-accent); }
+
+/* ---- pages: header, cards, rows */
+h1 { font-weight: 600; }
+.item, .dl, .cal, #dayBar { border-radius: var(--r-card); box-shadow: none; }
+.item { background: var(--card); border: 1px solid var(--border); }
+.item:hover { background: var(--hover); }
+#dayBar { border-color: var(--accent); }
+.day { color: var(--text); font-weight: 600; }
+.del { border-radius: var(--r-ctl); }
+.del:hover { border-color: var(--bad); color: var(--bad); }
+.day-cell { border-radius: var(--r-ctl); }
+.day-cell.sel { background: var(--accent); color: var(--on-accent); }
+.day-cell.sel.has::after { background: var(--on-accent); }
+.bar { border-radius: 3px; }
+.bar > i { background: var(--accent); }
+
+/* ---- small windows: bookmark pop-up, address suggestions, saved login, picker */
+#box, #list, #card { border-radius: var(--r-card); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); background: var(--bg); }
+.row.sel, .row:hover { background: var(--hover); }
+#list .row { border-radius: var(--r-ctl); }
+.f, .chip, .pcard { border-radius: var(--r-ctl); }
+.pcard { border-radius: var(--r-card); border-width: 1px; }
+.pcard:hover { border-color: var(--accent); }
+.f.sel { background: var(--accent); color: var(--on-accent); }
+.chip.sel { border-color: var(--accent); color: var(--accent); }
+#folders { border-radius: var(--r-ctl); background: var(--field); }
+#pwpop .row, #card .row { border-radius: var(--r-ctl); }
+#card .av { background: var(--accent); color: var(--on-accent); }
+#card .who span { color: var(--accent); }
+.ico { border-radius: var(--r-ctl); }
+.calhead button { border-radius: var(--r-ctl); }

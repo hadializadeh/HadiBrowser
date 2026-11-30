@@ -1,0 +1,1 @@
+initBookmarkManager(document.getElementById('bmRoot'));

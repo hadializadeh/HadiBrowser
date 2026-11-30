@@ -1,0 +1,349 @@
+:root {
+  --bg: #14161a;
+  --bar: #1c1f25;
+  --tab: #242831;
+  --tab-hover: #2a2f3a;
+  --tab-active: #2f3542;
+  --x-hover: #3a4050;
+  --disabled: #4a5060;
+  --addr-focus: #1a1d24;
+  --text: #e6e8ee;
+  --muted: #8b92a3;
+  --accent: #2fb3a6;
+  --ok: #3fbf7f;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #dfe3ea;
+    --bar: #f6f7f9;
+    --tab: #e8ebf0;
+    --tab-hover: #eef0f4;
+    --tab-active: #ffffff;
+    --x-hover: #cfd5df;
+    --disabled: #b3bac7;
+    --addr-focus: #ffffff;
+    --text: #1c1f26;
+    --muted: #6b7385;
+    --accent: #0e9488;
+    --ok: #1f9d5c;
+    color-scheme: light;
+  }
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  height: 200px; /* tab bar 38 + toolbar 46 + bookmark bar 32 + find bar 40 + password bar 44 */
+  overflow: hidden;
+  background: var(--bar);
+  color: var(--text);
+  font: 13px "Segoe UI", Tahoma, system-ui, sans-serif;
+  user-select: none;
+}
+
+#tabbar {
+  height: 38px;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  /* leave room on the right for the system minimize / maximize / close buttons */
+  padding: 6px max(8px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))) 0 8px;
+  background: var(--bg);
+  -webkit-app-region: drag; /* empty tab-bar area drags the window, double-click maximizes */
+}
+#tabs, #newtab { -webkit-app-region: no-drag; }
+/* v20: tab bar density (Settings > Appearance) */
+body[data-density="compact"] #tabs { gap: 2px; }
+body[data-density="compact"] .tab { flex-basis: 130px; max-width: 170px; padding: 0 5px; gap: 4px; font-size: 12px; }
+body[data-density="comfortable"] #tabs { gap: 5px; }
+body[data-density="comfortable"] .tab { flex-basis: 230px; max-width: 290px; padding: 0 14px; gap: 9px; }
+#tabs { display: flex; gap: 3px; min-width: 0; flex: 0 1 auto; max-width: calc(100% - 175px); }
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  min-width: 60px;
+  max-width: 220px;
+  flex: 1 1 180px;
+  padding: 0 8px;
+  background: var(--tab);
+  border-radius: 8px 8px 0 0;
+  cursor: default;
+  overflow: hidden;
+}
+.tab:hover { background: var(--tab-hover); }
+.tab.active { background: var(--bar); box-shadow: inset 0 2px 0 var(--accent); }
+.tab .title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.tab.active .title { color: var(--text); }
+.tab .fav { width: 16px; height: 16px; flex: none; display: flex; align-items: center; justify-content: center; }
+.tab .fav img { width: 16px; height: 16px; }
+.tab .fav.noicon::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; opacity: .45; }
+.tab .fav.spin::before {
+  content: "";
+  width: 12px; height: 12px;
+  border: 2px solid var(--muted);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.tab .x {
+  width: 18px; height: 18px; flex: none;
+  border: 0; border-radius: 4px;
+  background: transparent; color: var(--muted);
+  font-size: 14px; line-height: 1; cursor: pointer;
+}
+.tab .x:hover { background: var(--x-hover); color: var(--text); }
+
+#newtab {
+  width: 28px; height: 28px; margin-bottom: 2px;
+  border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted);
+  font-size: 18px; cursor: pointer; flex: none;
+}
+#newtab:hover { background: var(--tab); color: var(--text); }
+
+#toolbar {
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  background: var(--bar);
+}
+#toolbar button {
+  width: 32px; height: 32px;
+  border: 0; border-radius: 8px;
+  background: transparent; color: var(--text);
+  font-size: 16px; cursor: pointer;
+}
+#toolbar button:hover:not(:disabled) { background: var(--tab); }
+#toolbar button:disabled { color: var(--disabled); cursor: default; }
+#addr {
+  flex: 1;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 16px;
+  background: var(--tab);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+  direction: ltr;
+  text-align: left;
+  user-select: text;
+}
+#addr:focus { border-color: var(--accent); background: var(--addr-focus); }
+#addr::placeholder { direction: rtl; color: var(--muted); }
+
+.route {
+  width: auto !important; height: 24px !important; padding: 0 10px;
+  border: 1px solid transparent !important; border-radius: 12px !important;
+  font-size: 11px !important; font-weight: 600; flex: none;
+}
+.route[hidden] { display: none; }
+.route.vpn { background: rgba(47,179,166, .18) !important; color: var(--accent) !important; }
+.route.auto { background: var(--tab) !important; color: var(--muted) !important; }
+.route.direct { background: rgba(80, 190, 120, .18) !important; color: #3aa866 !important; }
+.route { cursor: pointer; }
+.route:disabled { cursor: default !important; opacity: .8; }
+
+.tab .pf { width: 16px; height: 16px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1.5px var(--accent); }
+
+#downloads { position: relative; }
+#dlBadge {
+  position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px;
+  border-radius: 7px; background: var(--accent); color: #fff; font-size: 10px; line-height: 14px; text-align: center;
+}
+#dlBadge[hidden] { display: none; }
+#findbar {
+  height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
+  background: var(--bar); border-top: 1px solid var(--tab);
+}
+#findbar[hidden] { display: none; }
+#findInput {
+  width: 260px; height: 28px; padding: 0 12px; border-radius: 14px; outline: none; text-align: center;
+  border: 1px solid transparent; background: var(--tab); color: var(--text);
+  font: 13px "Segoe UI", Tahoma, system-ui, sans-serif;
+}
+#findInput:focus { border-color: var(--accent); background: var(--addr-focus); }
+#findCount { color: var(--muted); font-size: 12px; min-width: 70px; }
+#findbar button {
+  width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: var(--text); font-size: 14px; cursor: pointer;
+}
+#findbar button:hover { background: var(--tab); }
+
+/* ---- v0.9 toolbar icons */
+#toolbar .ico { display: block; margin: 0 auto; }
+#upstream .sh { fill: none; stroke: currentColor; }
+#upstream .ck { stroke: currentColor; opacity: 0; }
+#upstream.on { color: var(--accent); }
+#upstream.on .sh { fill: var(--accent); fill-opacity: .22; stroke: var(--accent); }
+#upstream.on .ck { opacity: 1; stroke: var(--accent); }
+#downloads.busy .ico { color: var(--accent); animation: dlpulse 1.1s ease-in-out infinite; }
+#downloads.done { color: var(--ok); }
+#downloads.done .ico { color: var(--ok); stroke-width: 2.4; }
+@keyframes dlpulse { 50% { transform: translateY(2px); opacity: .6; } }
+#dlBadge { background: var(--accent); }
+#dlBadge.ok { background: var(--ok); }
+.route.sys { background: rgba(160, 160, 190, .18) !important; color: var(--muted) !important; }
+
+/* ---- v0.10: star, zoom, bookmark bar, pinned tabs, audio */
+#star .ico { fill: none; stroke: currentColor; }
+#star.on { color: #f2b632; }
+#star.on .ico { fill: #f2b632; stroke: #f2b632; }
+#star:disabled { opacity: .35; }
+.zoombtn { width: auto !important; min-width: 48px; padding: 0 10px; border-radius: 14px !important; font-size: 12px !important; background: var(--tab) !important; color: var(--text) !important; }
+.zoombtn[hidden] { display: none; }
+#bmbar { height: 32px; display: flex; align-items: center; gap: 2px; padding: 0 10px; background: var(--bar); border-top: 1px solid var(--tab); overflow-x: auto; overflow-y: hidden; white-space: nowrap; }
+#bmbar[hidden] { display: none; }
+#bmbar::-webkit-scrollbar { display: none; }
+#bmbar .bmitem { flex: none; max-width: 190px; height: 26px; padding: 0 10px; border: 0; border-radius: 13px; background: transparent; color: var(--text); font-family: var(--bm-font, inherit); font-size: 12.5px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: 6px; }
+#bmbar .bmitem:hover { background: var(--tab); }
+#bmbar .bmitem svg { flex: none; opacity: .8; }
+#bmbar .bmhint { color: var(--muted); font-family: var(--bm-font, inherit); font-size: 12px; padding: 0 8px; }
+.tab.pinned { flex: none; width: 44px; min-width: 44px; padding: 0; justify-content: center; }
+.tab.pinned .title, .tab.pinned .x { display: none; }
+.tab.pinned .pf { margin: 0 2px; }
+.tab .snd { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--accent); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.tab .snd:hover { background: var(--x-hover); }
+.tab .snd.muted { color: var(--muted); }
+
+/* ---------------------------------------------------------------- v14: Spaces column on the left */
+:root { --side: #181b20; }
+@media (prefers-color-scheme: light) { :root { --side: #eceef2; } }
+#toolbar, #bmbar, #findbar { margin-left: 56px; }
+#sidebar {
+  position: fixed; top: 38px; bottom: 0; left: 0; width: 56px;
+  display: flex; flex-direction: column; align-items: center;
+  background: var(--side); border-right: 1px solid var(--tab);
+  padding: 6px 0 56px; box-sizing: border-box; /* v29.2: the apps stay at the bottom of the sidebar, a little above the window edge */
+}
+#spaces { display: flex; flex-direction: column; align-items: center; gap: 12px; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; width: 100%; padding: 12px 0 8px; box-sizing: border-box; scrollbar-width: none; }
+#spaces::-webkit-scrollbar { display: none; }
+.space {
+  position: relative; flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--tab); cursor: pointer; transition: transform .12s;
+}
+.space img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; filter: grayscale(1) brightness(.85); opacity: .75; transition: filter .15s, opacity .15s; }
+.space:hover img { filter: grayscale(.4); opacity: .95; }
+.space:hover { transform: scale(1.06); }
+.space:hover img { opacity: 1; }
+.space.active img { filter: none; opacity: 1; }
+.space.active { box-shadow: 0 0 0 2px var(--side), 0 0 0 4px var(--accent); }
+.space .cnt {
+  position: absolute; right: -6px; bottom: -5px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; z-index: 2;
+  border-radius: 9px; background: var(--accent); color: #fff; font: 600 10px/16px "Segoe UI", Tahoma, system-ui, sans-serif; text-align: center;
+  border: 2px solid var(--side); direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+}
+.space.active .cnt { background: var(--accent); }
+.space .snd { position: absolute; left: -3px; top: -3px; width: 12px; height: 12px; border-radius: 50%; background: var(--ok); border: 2px solid var(--side); box-sizing: border-box; animation: pulse 1.4s ease-in-out infinite; }
+/* apps in the top bar */
+#apps { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: none; width: 100%; max-height: 42%; overflow-y: auto; overflow-x: hidden; padding: 8px 0 2px; margin-top: 4px; box-sizing: border-box; border-top: 1px solid var(--tab); scrollbar-width: none; }
+#apps::-webkit-scrollbar { display: none; }
+#apps:empty { display: none; }
+.appbtn {
+  position: relative; flex: none; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 10px; background: transparent; cursor: pointer; overflow: visible;
+}
+/* v28: every icon in the sidebar (built-in apps and the ones the user added) has exactly the same size */
+.appbtn img { display: block; width: 26px; height: 26px; margin: 6px; border-radius: 7px; object-fit: contain; opacity: .8; transition: opacity .12s; }
+.appbtn:hover { background: var(--tab); }
+.appbtn:hover img, .appbtn.open img { opacity: 1; }
+.appbtn.active { background: var(--tab-active); box-shadow: inset 3px 0 0 var(--accent); }
+.appbtn .dot { position: absolute; right: 1px; bottom: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); border: 1.5px solid var(--bg); }
+.appbtn .dot.snd { background: var(--ok); animation: pulse 1.4s ease-in-out infinite; }
+.appbtn .letter { display: block; width: 26px; height: 26px; margin: 6px; border-radius: 7px; background: var(--tab); color: var(--text); font-size: 14px; line-height: 26px; text-align: center; }
+
+
+/* password vault button next to the star */
+#vault.on { color: var(--accent); }
+#vault.off { opacity: .75; }
+
+/* speaker above the HadiPlayer icon while it plays (v26) */
+.appsnd { flex: none; width: 30px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--ok); cursor: pointer; border-radius: 8px; display: grid; place-items: center; margin-bottom: -4px; }
+.appsnd:hover { background: var(--tab); }
+.appsnd.muted { color: var(--muted); }
+.appsnd svg { display: block; }
+.appsnd.on svg { animation: pulse 1.4s ease-in-out infinite; }
+
+/* v17: point with a wave = something unread in an added app (Telegram ...); v26: red so it is easier to notice */
+.appbtn { position: relative; }
+.appbtn .udot { position: absolute; top: 2px; right: 2px; width: 10px; height: 10px; border-radius: 50%; background: #e5383b; border: 2px solid var(--side, var(--bg)); box-shadow: 0 0 0 0 rgba(229, 56, 59, .65); animation: udotPulse 1.8s ease-out infinite; z-index: 2; pointer-events: none; }
+@keyframes udotPulse { 70% { box-shadow: 0 0 0 7px rgba(229, 56, 59, 0); } 100% { box-shadow: 0 0 0 0 rgba(229, 56, 59, 0); } }
+
+/* v18 */
+
+/* v20: number of saved logins of the site on screen, next to the vault icon */
+#vault { position: relative; }
+#pwBadge {
+  position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px;
+  border-radius: 7px; background: var(--accent); color: #fff; font-size: 10px; line-height: 14px; text-align: center; pointer-events: none;
+}
+#pwBadge[hidden] { display: none; }
+#vault.off #pwBadge { background: var(--muted); }
+
+/* v21: briefcase = this site is one of my work sites */
+#work .ico { fill: none; stroke: currentColor; }
+#work.on { color: var(--accent); }
+#work.on .ico { fill: color-mix(in srgb, var(--accent) 25%, transparent); }
+#work:disabled { opacity: .35; }
+
+
+/* v35: icon (not a letter) for an app without its own icon */
+.appbtn .letter { display: grid; place-items: center; line-height: 0; }
+.appbtn .letter svg { width: 18px; height: 18px; }
+
+
+/* ================= v36: the header of the proposed design ================= */
+/* back / forward / reload sit at the start of the tab strip */
+#navgrp { display: flex; align-items: center; gap: 2px; flex: none; margin: 0 6px 3px 0; -webkit-app-region: no-drag; }
+#navgrp button, #newtab { width: 30px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text); cursor: pointer; display: grid; place-items: center; }
+#navgrp button:hover:not(:disabled), #newtab:hover { background: var(--tab); }
+#navgrp button:disabled { color: var(--disabled); cursor: default; }
+#navgrp svg, #newtab svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
+#newtab { margin-bottom: 2px; color: var(--muted); font-size: 0; }
+/* the address bar: one wide pill with the star inside it */
+#toolbar { height: 46px; gap: 8px; padding: 0 12px; }
+#addrwrap { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+#addrwrap #addr { width: 100%; height: 36px; border-radius: 18px; padding: 0 46px 0 16px; background: var(--addr-focus); border: 1px solid var(--x-hover); }
+#addrwrap:has(#zoom:not([hidden])) #addr { padding-right: 104px; }
+#addrwrap #star { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; border-radius: 14px; }
+#addrwrap #zoom { position: absolute; right: 38px; top: 50%; transform: translateY(-50%); height: 24px; min-width: 44px; }
+#toolbar #addr:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#toolbar button { color: var(--muted); }
+#toolbar button:hover:not(:disabled) { color: var(--text); }
+
+
+/* ================= v37: rounded header like the reference (Shift) ================= */
+/* tabs: bigger rounded top corners; the active tab melts into the toolbar below it */
+.tab { border-radius: 12px 12px 0 0; }
+.tab.active { background: var(--bar); box-shadow: none; }
+.tab.active::after { content: ""; position: absolute; left: 12px; right: 12px; top: 0; height: 2px; border-radius: 0 0 2px 2px; background: var(--accent); }
+.tab { position: relative; }
+/* v38: no rounded corners at the ends of the toolbar (beside the address bar) */
+#toolbar { border-radius: 0; }
+/* the address bar: a full pill, thin border, blue ring on focus */
+#addrwrap #addr { border-radius: 999px; height: 36px; background: var(--addr-focus); border: 1px solid var(--x-hover); }
+#toolbar #addr:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#addrwrap #star, #addrwrap #zoom { border-radius: 999px; }
+/* every toolbar icon is a round hover target */
+#toolbar button:not(.route):not(.zoombtn) { border-radius: 50%; }
+#navgrp button, #newtab { border-radius: 50%; }
+#bmbar { border-top: 0; }
+#bmbar .bmitem { border-radius: 999px; }
+#findInput { border-radius: 999px; }
+
+/* v38: find-in-page bar: the search box sits in the middle of the page, buttons are icons */
+#findbar { justify-content: center; }
+#findbar button { display: grid; place-items: center; padding: 0; color: var(--muted); }
+#findbar button:hover { color: var(--text); }
+#findbar button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; pointer-events: none; }

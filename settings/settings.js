@@ -1,0 +1,1596 @@
+const $ = (s) => document.querySelector(s);
+const radio = (name) => document.querySelector(`input[name="${name}"]:checked`);
+const lines = (el) => el.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+// v35: real icons everywhere (no text glyphs)
+const ICON_PATHS = {"appearance": "<path d=\"M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.8-.5-1.2-.3-.4-.5-.8-.5-1.3 0-.9.8-1.6 1.7-1.6H17a4 4 0 0 0 4-4c0-4.4-4-8.2-9-8.2Z\"/><circle cx=\"7.5\" cy=\"11\" r=\"1\"/><circle cx=\"10.5\" cy=\"7\" r=\"1\"/><circle cx=\"15.5\" cy=\"7.5\" r=\"1\"/>", "general": "<path d=\"M4 7h9M17 7h3M4 17h3M11 17h9\"/><circle cx=\"15\" cy=\"7\" r=\"2\"/><circle cx=\"9\" cy=\"17\" r=\"2\"/>", "apps": "<rect x=\"4\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"4\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/>", "profiles": "<path d=\"M12 3 3 8l9 5 9-5-9-5Z\"/><path d=\"m3 12.5 9 5 9-5M3 16.5l9 5 9-5\"/>", "bookmarks": "<path d=\"M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1Z\"/>", "permissions": "<path d=\"M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z\"/><path d=\"m9 12 2.2 2.2L15 10.5\"/>", "blocker": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m6 6 12 12\"/>", "servers": "<rect x=\"3.5\" y=\"4\" width=\"17\" height=\"6.5\" rx=\"2\"/><rect x=\"3.5\" y=\"13.5\" width=\"17\" height=\"6.5\" rx=\"2\"/><path d=\"M7 7.2h.01M7 16.7h.01\"/>", "data": "<ellipse cx=\"12\" cy=\"6\" rx=\"7.5\" ry=\"3\"/><path d=\"M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6\"/>", "about": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "passwords": "<circle cx=\"15.5\" cy=\"8.5\" r=\"4.2\"/><path d=\"m12.5 11.5-8 8V22h2.5v-2h2v-2h2l1.2-1.2\"/>", "downloads": "<path d=\"M14.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5Z\"/><path d=\"M14.5 3v4.5H19M12 10.8v5.4m-2.2-2.2 2.2 2.2 2.2-2.2\"/>", "info": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "globe": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z\"/>", "folder": "<path d=\"M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5Z\"/>", "music": "<path d=\"M9 18V6l10-2v12\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/>", "chat": "<path d=\"M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5v-8Z\"/>"};
+const svgIcon = (name, size) => '<svg viewBox="0 0 24 24" width="' + (size || 16) + '" height="' + (size || 16) + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[name] || ICON_PATHS.globe) + '</svg>';
+// the sidebar tabs
+document.querySelectorAll('#nav button[data-tab]').forEach((b) => {
+  const ic = b.querySelector('.nav-icon');
+  if (ic && (!ic.querySelector('svg') || ['passwords', 'downloads'].includes(b.dataset.tab)) && ICON_PATHS[b.dataset.tab]) ic.innerHTML = svgIcon(b.dataset.tab, 16);
+});
+// the app fallback icon: by kind
+const appFallbackIcon = (a) => (a.player ? 'music' : a.kind === 'local' ? 'folder' : a.notify ? 'chat' : 'globe');
+
+// v34: every message of the settings (saved / added / failed) shows in one place: a small note at the bottom
+let toastTimer = null;
+function toast(ok, text) {
+  let t = document.getElementById('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.append(t); }
+  t.className = 'toast ' + (ok ? 'tok' : 'tbad');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 3400);
+}
+const flash = (el, ok, text) => {
+  toast(ok, text);
+  if (el) { el.className = 'status'; el.textContent = ''; }
+};
+function mk(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// v37: icon buttons (no text) for every row action. ibtn(name, title, cls) -> <button class="ibtn cls" title=...>
+const ICONS = {
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m3.5 17.5 5-5 4 4 3-3 5 5"/>',
+  imageoff: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m3.5 17.5 5-5 4 4M4 3.5l16 17"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 3.5l16 17"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2.2"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H16"/>',
+  login: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
+  tasks: '<path d="M9.5 6H21M9.5 12H21M9.5 18H21M3.5 6l1.3 1.3L7 5M3.5 12l1.3 1.3L7 11M3.5 18l1.3 1.3L7 17"/>',
+  play: '<path d="M7 4.5v15l12-7.5z"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  open: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'
+};
+function setIcon(btn, name, title) {
+  btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
+  if (title) { btn.title = title; btn.setAttribute('aria-label', title); }
+}
+function ibtn(name, title, cls) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'ibtn' + (cls ? ' ' + cls : '');
+  setIcon(b, name, title);
+  return b;
+}
+// v34: ONE pattern for every kind of "add" (app, space, password, local server, proxy, project site, bookmark):
+// a blue button at the top-left of the page -> a pop-up -> after it is added the page list refreshes.
+// build(close) returns the nodes of the pop-up; with opts.onSubmit the pop-up gets the Add / Cancel buttons itself.
+function openModal(title, build, opts = {}) {
+  const back = mk('div', 'modal-back');
+  const dlg = mk('div', 'modal' + (opts.wide ? ' wide' : ''));
+  const err = mk('div', 'modal-err');
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => { back.remove(); document.removeEventListener('keydown', onKey, true); };
+  dlg.append(mk('h3', null, title), ...build(close), err);
+  if (opts.onSubmit) {
+    const ok = mk('button', 'primary', opts.submitText || 'افزودن');
+    ok.type = 'button';
+    const no = mk('button', 'primary', 'انصراف');
+    no.type = 'button';
+    const run = async () => {
+      ok.disabled = true;
+      let r;
+      try { r = await opts.onSubmit(); } catch { r = { ok: false, error: 'انجام نشد' }; }
+      ok.disabled = false;
+      if (r && r.ok) close(); else err.textContent = (r && r.error) || 'انجام نشد';
+    };
+    ok.addEventListener('click', run);
+    no.addEventListener('click', close);
+    dlg.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') { e.preventDefault(); run(); }
+    });
+    const foot = mk('div', 'mfoot');
+    foot.append(ok, no);
+    dlg.appendChild(foot);
+  }
+  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+  document.addEventListener('keydown', onKey, true);
+  back.appendChild(dlg);
+  document.body.appendChild(back);
+  const first = dlg.querySelector('input:not([readonly]):not([type=hidden]), select');
+  if (first) setTimeout(() => first.focus(), 30);
+  return { close, err };
+}
+const mfield = (label, input) => {
+  const l = mk('label', 'mfield');
+  l.append(mk('span', null, label), input);
+  return l;
+};
+const avatarSrc = (a) => (String(a).startsWith('data:') ? a : '../avatars/' + a + '.svg');
+
+// ------------------------------------------------------------ side tabs
+const loaded = {};
+function openTab(name) {
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.panel').forEach((p) => { p.hidden = p.id !== 'tab-' + name; });
+  if (name === 'data') loadDataDir();
+  if (name === 'apps') loadApps();
+  if (name === 'profiles') loadProfiles();
+  if (name === 'passwords') loadPasswords();
+  if (name === 'permissions') loadPermissions();
+  if (name === 'bookmarks') loadBookmarksTab();
+  if (name === 'blocker') loadBlocker();
+  if (name === 'vpn') loadUpstreams();
+  if (name === 'downloads') loadDownloadsTab();
+  if (name === 'servers') loadServers();
+  if (name === 'work') loadWork();
+  if (name === 'data') loadProfilesForData().then(loadData);
+  if (name === 'about') { if (!loaded.about) { loaded.about = true; loadAbout(); } loadLogInfo(); }
+}
+document.querySelectorAll('#nav button').forEach((b) => b.addEventListener('click', () => openTab(b.dataset.tab)));
+
+// v22: settings navigation search and live page heading
+const settingsSearch = document.getElementById('settingsSearch');
+const pageTitle = document.getElementById('pageTitle');
+const tabTitles = new Map([...document.querySelectorAll('#nav button')].map((b) => [b.dataset.tab, (b.querySelector('span:last-child')?.textContent || b.textContent).trim()]));
+const originalOpenTab = openTab;
+// v34: the buttons of a page (Save, + Add) live in the top-left corner of the settings, the same place on every page
+let topHolder = null;
+function setTopActions(name) {
+  const bar = document.getElementById('topActions');
+  if (!bar) return;
+  if (topHolder) { topHolder.append(...[...bar.children]); topHolder = null; }
+  const panel = document.getElementById('tab-' + name);
+  const h = panel && panel.querySelector(':scope > .panel-actions');
+  if (h) { bar.append(...[...h.children]); topHolder = h; }
+}
+openTab = function(name) {
+  originalOpenTab(name);
+  setTopActions(name);
+  if (pageTitle) pageTitle.textContent = tabTitles.get(name) || 'تنظیمات';
+  if (settingsSearch) settingsSearch.value = '';
+  document.querySelectorAll('#nav button').forEach((b) => b.hidden = false);
+};
+if (settingsSearch) settingsSearch.addEventListener('input', () => {
+  const q = settingsSearch.value.trim().toLocaleLowerCase('fa');
+  document.querySelectorAll('#nav button').forEach((b) => {
+    b.hidden = !!q && !b.innerText.toLocaleLowerCase('fa').includes(q);
+  });
+});
+
+
+// ------------------------------------------------------------ appearance + general
+document.querySelectorAll('input[name="theme"]').forEach((r) =>
+  r.addEventListener('change', async () => {
+    const ok = await bapi.saveSettings({ theme: radio('theme').value });
+    flash($('#themeStatus'), ok, ok ? 'اعمال شد' : 'ذخیره نشد');
+  })
+);
+
+document.querySelectorAll('input[name="lang"]').forEach((r) =>
+  r.addEventListener('change', async () => {
+    await bapi.saveSettings({ language: radio('lang').value }); // the page reloads itself in the new language
+  })
+);
+// v20: accent colour, tab density, phone icon
+document.querySelectorAll('input[name="accent"]').forEach((r) =>
+  r.addEventListener('change', async () => {
+    const ok = await bapi.saveSettings({ accent: radio('accent').value, accentCustom: $('#accentCustom').value });
+    flash($('#accentStatus'), ok, ok ? 'اعمال شد' : 'ذخیره نشد');
+  })
+);
+$('#accentCustom').addEventListener('input', async () => {
+  const c = document.querySelector('input[name="accent"][value="custom"]');
+  if (c) c.checked = true;
+  const ok = await bapi.saveSettings({ accent: 'custom', accentCustom: $('#accentCustom').value });
+  flash($('#accentStatus'), ok, ok ? 'اعمال شد' : 'ذخیره نشد');
+});
+document.querySelectorAll('input[name="density"]').forEach((r) =>
+  r.addEventListener('change', async () => {
+    const ok = await bapi.saveSettings({ tabDensity: radio('density').value });
+    flash($('#densityStatus'), ok, ok ? 'اعمال شد' : 'ذخیره نشد');
+  })
+);
+// v23: settings colour (light theme only), language of the right-click menu, translate target
+function applySettingsColor(v) {
+  if (v && v !== 'default') document.documentElement.dataset.sc = v;
+  else delete document.documentElement.dataset.sc;
+}
+document.querySelectorAll('input[name="scolor"]').forEach((r) =>
+  r.addEventListener('change', async () => {
+    applySettingsColor(radio('scolor').value);
+    const ok = await bapi.saveSettings({ settingsColor: radio('scolor').value });
+    flash($('#scolorStatus'), ok, ok ? 'اعمال شد' : 'ذخیره نشد');
+  })
+);
+async function saveCtx() {
+  const ok = await bapi.saveSettings({ contextMenuLang: $('#ctxLang').value, translateTo: $('#translateTo').value });
+  flash($('#ctxStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
+}
+$('#ctxLang').addEventListener('change', saveCtx);
+$('#translateTo').addEventListener('change', saveCtx);
+$('#mediaKeys').addEventListener('change', async () => {
+  await bapi.saveSettings({ mediaKeys: $('#mediaKeys').checked });
+});
+
+async function saveGeneral() {
+  const ok = await bapi.saveSettings({
+    general: { startup: radio('startup').value, identity: $('#identity').value, typeToSearch: $('#typeToSearch').value, dateConvert: $('#dateConvert').checked },
+    suggest: { history: $('#sugHistory').checked, google: $('#sugGoogle').checked }
+  });
+  flash($('#generalStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
+}
+document.querySelectorAll('input[name="startup"]').forEach((r) => r.addEventListener('change', saveGeneral));
+$('#sugHistory').addEventListener('change', saveGeneral);
+$('#sugGoogle').addEventListener('change', saveGeneral);
+$('#identity').addEventListener('change', saveGeneral);
+$('#typeToSearch').addEventListener('change', saveGeneral);
+$('#dateConvert').addEventListener('change', saveGeneral);
+async function saveInsta() {
+  const ok = await bapi.saveSettings({ instaDl: { enabled: $('#igOn').checked, mode: $('#igMode').value, bot: $('#igBot').value, open: $('#igOpen').value } });
+  flash($('#generalStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
+  const s = await bapi.getSettings(); // shows the bot name that was really kept
+  if (s && s.instaDl) $('#igBot').value = s.instaDl.bot;
+}
+['#igOn', '#igMode', '#igOpen', '#igBot'].forEach((q) => $(q).addEventListener('change', saveInsta));
+async function savePopup() {
+  const ok = await bapi.saveSettings({ popup: { width: $('#popW').value, height: $('#popH').value } });
+  flash($('#generalStatus'), ok, ok ? 'اندازهٔ پاپ‌آپ ذخیره شد' : 'ذخیره نشد');
+  const s = await bapi.getSettings(); // shows the value that was really kept (limits are applied)
+  if (s && s.popup) { $('#popW').value = s.popup.width; $('#popH').value = s.popup.height; }
+}
+$('#popW').addEventListener('change', savePopup);
+$('#popH').addEventListener('change', savePopup);
+
+// ------------------------------------------------------------ vpn
+function showMode() {
+  $('#rulesBox').hidden = radio('mode').value !== 'rules';
+}
+function fill(s) {
+  document.querySelector(`input[name="theme"][value="${s.theme}"]`).checked = true;
+  { const lr = document.querySelector(`input[name="lang"][value="${s.language || 'fa'}"]`); if (lr) lr.checked = true; }
+  $('#mediaKeys').checked = s.mediaKeys !== false;
+  { const a = document.querySelector(`input[name="accent"][value="${s.accent || 'default'}"]`); if (a) a.checked = true; }
+  $('#accentCustom').value = s.accentCustom || '#0e9488';
+  { const c = document.querySelector(`input[name="scolor"][value="${s.settingsColor || 'day'}"]`); if (c) c.checked = true; applySettingsColor(s.settingsColor); }
+  $('#ctxLang').value = s.contextMenuLang || 'follow';
+  $('#translateTo').value = s.translateTo || 'fa';
+  { const d = document.querySelector(`input[name="density"][value="${s.tabDensity || 'normal'}"]`); if (d) d.checked = true; }
+  document.querySelector(`input[name="startup"][value="${s.general.startup}"]`).checked = true;
+  $('#bmBarOn').checked = !!s.bookmarkBar;
+  $('#blkOn').checked = !!(s.blocker && s.blocker.enabled);
+  if (s.suggest) { $('#sugHistory').checked = !!s.suggest.history; $('#sugGoogle').checked = !!s.suggest.google; }
+  $('#identity').value = s.general.identity;
+  $('#typeToSearch').value = s.general.typeToSearch || 'internal';
+  $('#dateConvert').checked = s.general.dateConvert !== false;
+  if (s.instaDl) { $('#igOn').checked = s.instaDl.enabled !== false; $('#igMode').value = s.instaDl.mode; $('#igBot').value = s.instaDl.bot; $('#igOpen').value = s.instaDl.open; }
+  if (s.popup) { $('#popW').value = s.popup.width; $('#popH').value = s.popup.height; }
+  const p = s.proxy;
+  document.querySelector(`input[name="mode"][value="${p.mode}"]`).checked = true;
+  $('#type').value = p.type;
+  $('#host').value = p.host;
+  $('#port').value = p.port;
+  $('#fallback').value = p.fallback;
+  $('#proxySites').value = p.proxySites.join('\n');
+  $('#directSites').value = p.directSites.join('\n');
+  $('#v2path').value = s.v2ray.path || '';
+  $('#v2auto').checked = !!s.v2ray.autostart;
+  showMode();
+  fillDownloads(s);
+}
+document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener('change', showMode));
+
+$('#test').addEventListener('click', async () => {
+  const out = $('#testResult');
+  out.className = '';
+  out.textContent = 'در حال تست…';
+  const ok = await bapi.testProxy($('#host').value.trim(), $('#port').value);
+  out.className = ok ? 'ok' : 'bad';
+  out.textContent = ok ? 'متصل شد (V2rayN روشن است)' : 'اتصال برقرار نشد؛ V2rayN و پورت را بررسی کن';
+});
+
+const vpnPayload = () => ({
+  proxy: {
+    mode: radio('mode').value,
+    type: $('#type').value,
+    host: $('#host').value.trim(),
+    port: $('#port').value,
+    fallback: $('#fallback').value,
+    proxySites: lines($('#proxySites')),
+    directSites: lines($('#directSites'))
+  },
+  v2ray: { path: $('#v2path').value.trim(), autostart: $('#v2auto').checked }
+});
+const vpnPayloadWithActive = () => {
+  const p = vpnPayload();
+  if ($('#activeUp').value) p.proxy.active = $('#activeUp').value;
+  return p;
+};
+
+$('#saveVpn').addEventListener('click', async () => {
+  const ok = await bapi.saveSettings(vpnPayloadWithActive());
+  flash($('#vpnStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
+  if (ok) {
+    const s = await bapi.getSettings(); // show the cleaned-up lists
+    if (s) fill(s);
+  }
+});
+
+$('#v2pick').addEventListener('click', async () => {
+  const p = await bapi.v2Pick();
+  if (p) $('#v2path').value = p;
+});
+$('#v2run').addEventListener('click', async () => {
+  const st = $('#v2status');
+  st.className = 'status';
+  st.textContent = 'در حال اجرا…';
+  await bapi.saveSettings(vpnPayloadWithActive()); // run with what is typed now
+  const r = await bapi.v2Run();
+  if (!r || !r.ok) return flash(st, false, (r && r.error) || 'اجرا نشد');
+  const base = r.started ? 'V2rayN اجرا شد' : 'V2rayN از قبل باز بود';
+  flash(st, r.portOpen, r.portOpen ? base + ' و پورت پروکسی آماده است' : base + '، ولی پورت پروکسی هنوز باز نشده؛ پورت را بررسی کن');
+});
+
+// ------------------------------------------------------------ profiles
+let pf = { profiles: [], sites: [], avatars: [] };
+
+async function loadProfiles() {
+  pf = await bapi.pfList();
+  renderProfiles();
+}
+
+// v16.2: «کلید میانبر» of a space (F5 / F12 are not offered)
+function fkeySelect(current, onChange) {
+  const wrap = mk('label', 'count');
+  const sel = mk('select');
+  sel.append(Object.assign(mk('option'), { value: '', textContent: 'بدون کلید' }));
+  for (const k of pf.fkeys || []) sel.append(Object.assign(mk('option'), { value: k, textContent: k }));
+  sel.value = current || '';
+  sel.addEventListener('change', () => onChange(sel.value));
+  wrap.append('کلید: ', sel);
+  return wrap;
+}
+
+function avatarGrid(selected, onPick) {
+  const g = mk('div', 'avgrid');
+  for (const a of pf.avatars) {
+    const img = mk('img');
+    img.src = avatarSrc(a);
+    img.alt = '';
+    if (a === selected) img.classList.add('sel');
+    img.addEventListener('click', () => {
+      g.querySelectorAll('img').forEach((x) => x.classList.toggle('sel', x === img));
+      const o = g.querySelector('.avpick');
+      if (o) o.classList.remove('sel');
+      onPick(a);
+    });
+    g.appendChild(img);
+  }
+  // v20: a picture from the computer
+  const own = mk('button', 'avpick', '+');
+  own.type = 'button';
+  own.title = 'انتخاب عکس از کامپیوتر…';
+  if (selected && String(selected).startsWith('data:')) {
+    own.textContent = '';
+    own.classList.add('sel');
+    own.style.backgroundImage = `url(${selected})`;
+  }
+  own.addEventListener('click', async () => {
+    const icon = await bapi.apPickIcon();
+    if (!icon) return;
+    g.querySelectorAll('img').forEach((x) => x.classList.remove('sel'));
+    own.textContent = '';
+    own.classList.add('sel');
+    own.style.backgroundImage = `url(${icon})`;
+    onPick(icon);
+  });
+  g.appendChild(own);
+  return g;
+}
+
+function renderProfiles() {
+  const list = $('#pfList');
+  list.textContent = '';
+  // the general space: always there, uses the browser's own session, cannot be deleted
+  const g = mk('div', 'pfrow');
+  const gt = mk('div', 'top');
+  const gi = mk('img', 'av');
+  gi.src = '../icon-round.png';
+  gi.alt = '';
+  gt.append(gi, mk('strong', null, 'عمومی'), mk('span', 'count', 'پیش‌فرض'));
+  gt.append(fkeySelect(pf.generalFkey, async (k) => { await bapi.pfSaveProfile({ id: 'general', fkey: k }); flash($('#pfStatus'), true, 'کلید ذخیره شد'); loadProfiles(); }));
+  g.appendChild(gt);
+  list.appendChild(g);
+  if (!pf.profiles.length) list.appendChild(mk('p', 'hint', 'هنوز فضای دیگری نساخته‌ای. با دکمهٔ «+ فضای جدید» بالای صفحه یکی بساز.'));
+  for (const p of pf.profiles) {
+    const row = mk('div', 'pfrow');
+    const top = mk('div', 'top');
+    const av = mk('img', 'av');
+    av.src = avatarSrc(p.avatar);
+    av.alt = '';
+    av.title = 'تغییر عکس';
+    const name = mk('input');
+    name.type = 'text';
+    name.maxLength = 30;
+    name.value = p.name;
+    name.addEventListener('change', async () => {
+      await bapi.pfSaveProfile({ id: p.id, name: name.value });
+      flash($('#pfStatus'), true, 'نام ذخیره شد');
+      loadProfiles();
+    });
+    const count = mk('span', 'count', p.tabs ? `${p.tabs} تب باز` : '');
+    const del = ibtn('trash', 'حذف', 'danger');
+    del.type = 'button';
+    del.addEventListener('click', async () => {
+      if (!confirm(`فضای «${p.name}» و همهٔ لاگین‌ها و داده‌هایش حذف شود؟`)) return;
+      const r = await bapi.pfDeleteProfile(p.id);
+      flash($('#pfStatus'), r.ok, r.ok ? 'حذف شد' : r.error);
+      loadProfiles();
+    });
+    top.append(av, name, count, fkeySelect(p.fkey, async (k) => { await bapi.pfSaveProfile({ id: p.id, fkey: k }); flash($('#pfStatus'), true, 'کلید ذخیره شد'); loadProfiles(); }), del);
+    row.appendChild(top);
+
+
+    let grid = null;
+    av.addEventListener('click', () => {
+      if (grid) { grid.remove(); grid = null; return; }
+      grid = avatarGrid(p.avatar, async (a) => {
+        await bapi.pfSaveProfile({ id: p.id, avatar: a });
+        loadProfiles();
+      });
+      row.appendChild(grid);
+    });
+    list.appendChild(row);
+  }
+}
+
+$('#addPf').addEventListener('click', () => {
+  let av = (pf.avatars || [])[(pf.profiles || []).length % Math.max(1, (pf.avatars || []).length)];
+  const name = Object.assign(mk('input'), { type: 'text', maxLength: 30, placeholder: 'نام فضا (مثلاً مدیریت، ادمین، کاربر)' });
+  openModal('فضای جدید', () => [mfield('نام فضا', name), mfield('عکس', avatarGrid(av, (a) => { av = a; }))], {
+    submitText: 'ساخت فضا',
+    onSubmit: async () => {
+      const p = await bapi.pfSaveProfile({ name: name.value, avatar: av });
+      if (!p) return { ok: false, error: 'ساخته نشد' };
+      flash($('#pfStatus'), true, 'فضا ساخته شد');
+      loadProfiles();
+      return { ok: true };
+    }
+  });
+});
+
+
+// ------------------------------------------------------------ local servers
+let servers = [];
+let draft = null;
+
+async function loadServers() {
+  servers = await bapi.svList();
+  renderServers();
+}
+
+function renderServers() {
+  const list = $('#svList');
+  list.textContent = '';
+  const items = servers;
+  if (!items.length) list.appendChild(mk('p', 'hint', 'هنوز سروری تعریف نشده. با «+ سرور جدید» بالای صفحه شروع کن.'));
+  for (const sv of items) list.appendChild(serverCard(sv));
+}
+
+function field(label, input) {
+  const l = mk('label');
+  l.append(label, input);
+  return l;
+}
+
+function serverCard(sv, opts) {
+  const card = mk('div', 'sv');
+  const type = mk('select');
+  type.innerHTML = '<option value="static">سایت ثابت (پوشهٔ HTML)</option><option value="command">اجرای دستور (start.bat / node server.js)</option>';
+  type.value = sv.type === 'command' ? 'command' : 'static';
+  const name = mk('input'); name.type = 'text'; name.value = sv.name || ''; name.placeholder = 'مثلاً پلیر';
+  const host = mk('input'); host.type = 'text'; host.value = sv.host || '127.0.0.1'; host.dir = 'ltr';
+  const port = mk('input'); port.type = 'number'; port.min = 1; port.max = 65535; port.value = sv.port || ''; port.dir = 'ltr';
+  const root = mk('input'); root.type = 'text'; root.value = sv.root || ''; root.dir = 'ltr'; root.placeholder = 'D:\\sites\\hadiplayer';
+  const pick = mk('button', '', 'انتخاب…'); pick.type = 'button';
+  pick.addEventListener('click', async () => { const p = await bapi.svPickFolder(); if (p) root.value = p; });
+  const folder = mk('div', 'folder'); folder.append(root, pick);
+  const cmd = mk('input'); cmd.type = 'text'; cmd.value = sv.command || ''; cmd.dir = 'ltr'; cmd.placeholder = 'start.bat   یا   node server.js';
+  const auto = mk('input'); auto.type = 'checkbox'; auto.checked = sv.autostart !== false;
+  const autoLabel = mk('label', 'check'); autoLabel.append(auto, ' اجرای خودکار با باز شدن مرورگر');
+
+  const rootLabel = mk('span'); // label text changes with the type
+  const cmdField = field('دستور اجرا (داخل همان پوشه اجرا می‌شود)', cmd);
+  const grid = mk('div', 'grid');
+  const rootField = field(rootLabel, folder);
+  grid.append(field('نوع', type), field('نام', name), field('آدرس IP', host), field('پورت', port), rootField, cmdField);
+  if (sv.builtin) {
+    // an app that ships with HadiBrowser (HadiPlayer): the folder and type are fixed, the port can change
+    type.disabled = true;
+    name.disabled = true;
+    root.readOnly = true;
+    pick.hidden = true;
+  }
+  const sync = () => {
+    const isCmd = type.value === 'command';
+    rootLabel.textContent = isCmd ? 'پوشهٔ برنامه' : 'پوشهٔ سایت';
+    cmdField.hidden = !isCmd;
+  };
+  type.addEventListener('change', sync);
+  sync();
+
+  const state = mk('span', 'state');
+  const on = sv.ready || sv.running;
+  const dot = mk('span', 'dot' + (on ? ' on' : sv.error ? ' err' : ''));
+  state.append(dot);
+  if (on) {
+    state.append(sv.type === 'command' && !sv.running ? 'در حال اجرا (بیرون از مرورگر) ' : 'در حال اجرا ', mk('span', 'url', `http://${sv.host}:${sv.port}/`));
+  } else if (sv.error) state.append(sv.error);
+  else state.append(sv.id ? 'متوقف' : 'ذخیره نشده');
+
+  const save = mk('button', 'primary', 'ذخیره'); save.type = 'button';
+  save.addEventListener('click', async () => {
+    const r = await bapi.svSave({
+      id: sv.id, type: type.value, name: name.value, host: host.value, port: port.value,
+      root: root.value, command: cmd.value, autostart: auto.checked
+    });
+    if (!r.ok) { state.textContent = ''; state.className = 'state bad'; state.append(r.error); return; }
+    if (!sv.id) { draft = null; if (opts && opts.done) opts.done(); }
+    loadServers();
+  });
+  const foot = mk('div', 'foot');
+  foot.append(state, autoLabel, save);
+
+  const logBox = mk('pre', 'log');
+  logBox.hidden = true;
+  if (sv.id) {
+    const toggle = ibtn(sv.running ? 'stop' : 'play', sv.running ? 'توقف' : 'شروع'); toggle.type = 'button';
+    toggle.addEventListener('click', async () => { await bapi.svToggle(sv.id, !sv.running); setTimeout(loadServers, 400); });
+    const open = ibtn('open', 'باز کردن'); open.type = 'button';
+    open.addEventListener('click', async () => { await bapi.svOpen(sv.id); loadServers(); });
+    const del = ibtn('trash', 'حذف', 'danger'); del.type = 'button';
+    del.addEventListener('click', async () => {
+      if (!confirm('این سرور حذف شود؟ (فایل‌های برنامه پاک نمی‌شوند)')) return;
+      await bapi.svDelete(sv.id);
+      loadServers();
+    });
+    if (sv.builtin) {
+      const folderBtn = mk('button', '', 'باز کردن پوشه'); folderBtn.type = 'button';
+      folderBtn.addEventListener('click', () => bapi.svOpenFolder(sv.id));
+      foot.append(toggle, open, folderBtn, mk('span', 'muted', 'برنامهٔ داخلی'));
+    } else {
+      foot.append(toggle, open, del);
+    }
+    if (sv.type === 'command') {
+      const log = mk('button', '', 'لاگ'); log.type = 'button';
+      log.addEventListener('click', async () => {
+        logBox.hidden = !logBox.hidden;
+        if (!logBox.hidden) logBox.textContent = (await bapi.svLog(sv.id)) || '(خروجی‌ای ثبت نشده)';
+      });
+      foot.append(log);
+    }
+  } else {
+    const cancel = mk('button', '', 'انصراف'); cancel.type = 'button';
+    cancel.addEventListener('click', () => { draft = null; if (opts && opts.cancel) opts.cancel(); else renderServers(); });
+    foot.append(cancel);
+  }
+  card.append(grid, foot, logBox);
+  return card;
+}
+
+$('#svAdd').addEventListener('click', () => {
+  draft = { id: null, type: 'static', name: '', host: '127.0.0.1', port: '', root: '', command: '', autostart: true };
+  openModal('سرور جدید', (close) => [serverCard(draft, { done: close, cancel: close })], { wide: true });
+});
+
+// ------------------------------------------------------------ session / cookie / storage
+const fmtSize = (n) => {
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  return (n / 1073741824).toFixed(2) + ' GB';
+};
+let overview = null;
+const curProfile = () => $('#dataProfile').value || null;
+
+async function loadProfilesForData() {
+  const l = await bapi.pfList();
+  const sel = $('#dataProfile');
+  const keep = sel.value;
+  sel.textContent = '';
+  const def = mk('option', '', 'پیش‌فرض (بدون پروفایل)'); def.value = '';
+  sel.appendChild(def);
+  for (const p of l.profiles) { const o = mk('option', '', p.name); o.value = p.id; sel.appendChild(o); }
+  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : '';
+}
+$('#dataProfile').addEventListener('change', loadData);
+
+function card(k, v) {
+  const d = mk('div', 'card');
+  const b = mk('div', 'v', String(v)); b.dir = 'ltr';
+  d.append(mk('div', 'k', k), b);
+  return d;
+}
+
+function renderDomains() {
+  const box = $('#domains');
+  box.textContent = '';
+  const f = $('#filter').value.trim().toLowerCase();
+  for (const g of overview.domains) {
+    if (f && !g.domain.includes(f)) continue;
+    const det = mk('details', 'dom');
+    const sum = mk('summary');
+    const meta = mk('span', 'meta', `${g.count} کوکی` + (g.session ? ` (${g.session} نشست)` : ''));
+    const del = ibtn('trash', 'حذف', 'del'); del.type = 'button';
+    del.addEventListener('click', async (e) => {
+      e.preventDefault();
+      if (!confirm(`کوکی‌های ${g.domain} حذف شوند؟`)) return;
+      await bapi.deleteDomain(g.domain, curProfile());
+      loadData();
+    });
+    sum.append(mk('span', 'name', g.domain), meta, del);
+    det.append(sum, mk('div', 'names', g.names.join(', ')));
+    box.appendChild(det);
+  }
+}
+
+async function loadData() {
+  overview = await bapi.dataOverview(curProfile());
+  if (!overview) return;
+  const c = $('#cards');
+  c.textContent = '';
+  c.append(
+    card('کل کوکی‌ها', overview.total),
+    card('سایت‌ها', overview.domains.length),
+    card('کوکی‌های دائمی', overview.persistent),
+    card('کوکی‌های نشست', overview.session),
+    card('Local Storage', fmtSize(overview.sizes.localStorage)),
+    card('Session Storage', fmtSize(overview.sizes.sessionStorage)),
+    card('IndexedDB', fmtSize(overview.sizes.indexedDB)),
+    card('Service Worker', fmtSize(overview.sizes.serviceWorkers)),
+    card('کش', fmtSize(overview.sizes.cache))
+  );
+  $('#profileDir').textContent = 'پوشهٔ داده: ' + overview.profileDir;
+}
+
+$('#refresh').addEventListener('click', loadData);
+async function clearKind(kind, question) {
+  if (!confirm(question)) return;
+  const ok = await bapi.clearData(kind, curProfile());
+  flash($('#dataStatus'), ok, ok ? 'انجام شد' : 'انجام نشد');
+  loadData();
+}
+$('#clearCache').addEventListener('click', () => clearKind('cache', 'کش پاک شود؟'));
+$('#clearStorage').addEventListener('click', () => clearKind('storage', 'Storage سایت‌ها (Local Storage، IndexedDB و …) پاک شود؟ ممکن است بعضی سایت‌ها اطلاعاتشان را از دست بدهند.'));
+$('#clearCookies').addEventListener('click', () => clearKind('cookies', 'همهٔ کوکی‌های این پروفایل پاک شوند؟ از همهٔ سایت‌ها خارج می‌شوی.'));
+
+// ------------------------------------------------------------ v14: data folder (%APPDATA%\HadiBrowser)
+async function loadDataDir() {
+  $('#dataDirPath').value = (await bapi.dataDir()) || '';
+}
+$('#dataDirOpen').addEventListener('click', async () => {
+  const ok = await bapi.bkOpenFolder();
+  flash($('#dataDirStatus'), !!ok, ok ? 'پوشه باز شد' : 'باز نشد');
+});
+$('#dataDirCopy').addEventListener('click', async () => {
+  const v = $('#dataDirPath').value;
+  try {
+    await navigator.clipboard.writeText(v);
+    flash($('#dataDirStatus'), true, 'مسیر کپی شد');
+  } catch {
+    $('#dataDirPath').select();
+    flash($('#dataDirStatus'), false, 'کپی نشد؛ مسیر انتخاب شد، Ctrl+C بزن');
+  }
+});
+
+
+// ------------------------------------------------------------ permissions
+const PERM_ROWS = [
+  ['camera', 'دوربین'], ['microphone', 'میکروفون'], ['geolocation', 'موقعیت مکانی'],
+  ['notifications', 'اعلان‌ها'], ['clipboard-read', 'خواندن کلیپ‌بورد'], ['openExternal', 'باز کردن برنامهٔ دیگر']
+];
+async function loadPermissions() {
+  const s = await bapi.getSettings();
+  const box = $('#permPolicy');
+  box.textContent = '';
+  for (const [k, label] of PERM_ROWS) {
+    const sel = mk('select');
+    sel.innerHTML = '<option value="ask">بپرس</option><option value="block">همیشه مسدود</option><option value="allow">همیشه اجازه بده</option>';
+    sel.value = (s.permPolicy && s.permPolicy[k]) || 'ask';
+    sel.addEventListener('change', async () => {
+      const ok = await bapi.saveSettings({ permPolicy: { [k]: sel.value } });
+      flash($('#permStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
+    });
+    const l = mk('label');
+    l.append(label, sel);
+    box.appendChild(l);
+  }
+  const list = await bapi.pmList();
+  const out = $('#permList');
+  out.textContent = '';
+  if (!list.length) out.appendChild(mk('p', 'hint', 'هنوز پاسخی ذخیره نشده.'));
+  for (const p of list) {
+    const row = mk('div', 'perm');
+    row.append(
+      mk('span', 'o', p.origin.replace(/^https?:\/\//, '')),
+      mk('span', 'k', p.label + (p.profileName ? ' — ' + p.profileName : '')),
+      mk('span', 'd ' + (p.decision === 'allow' ? 'ok' : 'bad'), p.decision === 'allow' ? 'اجازه' : 'مسدود')
+    );
+    const del = ibtn('trash', 'حذف', 'danger'); del.type = 'button';
+    del.addEventListener('click', async () => { await bapi.pmDelete({ profile: p.profile, origin: p.origin, kind: p.kind }); loadPermissions(); });
+    row.appendChild(del);
+    out.appendChild(row);
+  }
+}
+$('#permClear').addEventListener('click', async () => {
+  if (!confirm('همهٔ پاسخ‌های ذخیره‌شده پاک شوند؟')) return;
+  await bapi.pmClear();
+  loadPermissions();
+});
+
+// ------------------------------------------------------------ proxy servers with username / password
+let up = { active: 'v2rayn', servers: [] };
+let upDraft = null;
+
+async function loadUpstreams() {
+  up = await bapi.upList();
+  const sel = $('#activeUp');
+  sel.textContent = '';
+  const add = (v, t) => { const o = mk('option', '', t); o.value = v; sel.appendChild(o); };
+  add('v2rayn', 'V2rayN (برنامهٔ محلی)');
+  add('system', 'پروکسی سیستم ویندوز (مثل Chrome؛ پروکسی شرکت)');
+  up.servers.forEach((u) => add(u.id, u.name));
+  sel.value = [...sel.options].some((o) => o.value === up.active) ? up.active : 'v2rayn';
+  renderUpstreams();
+}
+$('#activeUp').addEventListener('change', async () => {
+  const ok = await bapi.upSetActive($('#activeUp').value);
+  flash($('#vpnStatus'), ok, ok ? 'پروکسی فعال عوض شد' : 'انجام نشد');
+});
+
+function renderUpstreams() {
+  const list = $('#upList');
+  list.textContent = '';
+  const items = up.servers;
+  if (!items.length) list.appendChild(mk('p', 'hint', 'هنوز پروکسی‌ای ذخیره نشده.'));
+  for (const u of items) list.appendChild(upCard(u));
+}
+
+function upCard(u, opts) {
+  const card = mk('div', 'sv');
+  const name = mk('input'); name.type = 'text'; name.value = u.name || ''; name.placeholder = 'مثلاً پروکسی شرکت';
+  const type = mk('select');
+  type.innerHTML = '<option value="http">HTTP</option><option value="https">HTTPS</option><option value="socks5">SOCKS5 (بدون رمز)</option>';
+  type.value = u.type || 'http';
+  const host = mk('input'); host.type = 'text'; host.value = u.host || ''; host.dir = 'ltr'; host.placeholder = 'proxy.example.com';
+  const port = mk('input'); port.type = 'number'; port.min = 1; port.max = 65535; port.value = u.port || ''; port.dir = 'ltr';
+  const user = mk('input'); user.type = 'text'; user.value = u.user || ''; user.dir = 'ltr'; user.autocomplete = 'off';
+  const pass = mk('input'); pass.type = 'password'; pass.autocomplete = 'new-password'; pass.dir = 'ltr';
+  pass.placeholder = u.hasPass ? '•••••• (بدون تغییر)' : '';
+
+  const grid = mk('div', 'grid');
+  grid.append(field('نام', name), field('نوع', type), field('آدرس سرور', host), field('پورت', port), field('نام کاربری', user), field('رمز', pass));
+  const state = mk('span', 'state');
+  const save = mk('button', 'primary', 'ذخیره'); save.type = 'button';
+  save.addEventListener('click', async () => {
+    const r = await bapi.upSave({ id: u.id, name: name.value, type: type.value, host: host.value, port: port.value, user: user.value, password: pass.value });
+    if (!r.ok) { state.className = 'state bad'; state.textContent = r.error; return; }
+    if (!u.id) { upDraft = null; if (opts && opts.done) opts.done(); }
+    loadUpstreams();
+  });
+  const test = mk('button', '', 'تست اتصال'); test.type = 'button';
+  test.addEventListener('click', async () => {
+    state.className = 'state';
+    state.textContent = 'در حال تست…';
+    const ok = await bapi.testProxy(host.value.trim(), port.value);
+    state.className = 'state ' + (ok ? 'ok' : 'bad');
+    state.textContent = ok ? 'سرور جواب داد' : 'اتصال برقرار نشد';
+  });
+  const foot = mk('div', 'foot');
+  foot.append(state, save, test);
+  if (u.id) {
+    const use = mk('button', '', up.active === u.id ? 'فعال است' : 'استفاده کن'); use.type = 'button';
+    use.disabled = up.active === u.id;
+    use.addEventListener('click', async () => { await bapi.upSetActive(u.id); loadUpstreams(); });
+    const del = ibtn('trash', 'حذف', 'danger'); del.type = 'button';
+    del.addEventListener('click', async () => {
+      if (!confirm('این پروکسی حذف شود؟')) return;
+      await bapi.upDelete(u.id);
+      loadUpstreams();
+    });
+    foot.append(use, del);
+  } else {
+    const cancel = mk('button', '', 'انصراف'); cancel.type = 'button';
+    cancel.addEventListener('click', () => { upDraft = null; if (opts && opts.cancel) opts.cancel(); else renderUpstreams(); });
+    foot.append(cancel);
+  }
+  card.append(grid, foot);
+  return card;
+}
+$('#upAdd').addEventListener('click', () => {
+  upDraft = { id: null, name: '', type: 'http', host: '', port: '', user: '' };
+  openModal('پروکسی جدید', (close) => [upCard(upDraft, { done: close, cancel: close })], { wide: true });
+});
+
+// ------------------------------------------------------------ downloads / FDM / history
+function fillDownloads(s) {
+  if (!s.downloads) return;
+  $('#dlDir').value = s.downloads.dir || '';
+  $('#dlAsk').checked = !!s.downloads.ask;
+  $('#fdmOn').checked = !!s.fdm.enabled;
+  $('#fdmPath').value = s.fdm.path || '';
+  $('#fdmMin').value = s.fdm.minMB || 0;
+  $('#fdmExclude').value = (s.fdm.excludeSites || []).join('\n');
+  $('#hsOn').checked = !!s.history.enabled;
+  $('#hsCount').textContent = `${s.history.count} صفحه در تاریخچه ثبت شده است.`;
+}
+async function loadDownloadsTab() {
+  const s = await bapi.getSettings();
+  if (s) fillDownloads(s);
+}
+$('#dlPick').addEventListener('click', async () => { const p = await bapi.dlPickDir(); if (p) $('#dlDir').value = p; });
+$('#fdmPick').addEventListener('click', async () => { const p = await bapi.fdmPick(); if (p) $('#fdmPath').value = p; });
+$('#fdmDetect').addEventListener('click', async () => {
+  const p = await bapi.fdmDetect();
+  if (p) $('#fdmPath').value = p;
+  flash($('#dlStatus'), !!p, p ? 'FDM پیدا شد' : 'FDM در مسیرهای معمول پیدا نشد؛ با «انتخاب فایل» خودت نشان بده');
+});
+$('#fdmTest').addEventListener('click', async () => {
+  await bapi.saveSettings({ fdm: { enabled: $('#fdmOn').checked, path: $('#fdmPath').value, minMB: $('#fdmMin').value, excludeSites: lines($('#fdmExclude')) } });
+  const ok = await bapi.fdmTest();
+  flash($('#dlStatus'), ok, ok ? 'FDM اجرا شد' : 'فایل FDM پیدا نشد');
+});
+$('#saveDl').addEventListener('click', async () => {
+  const ok = await bapi.saveSettings({
+    downloads: { dir: $('#dlDir').value, ask: $('#dlAsk').checked },
+    fdm: { enabled: $('#fdmOn').checked, path: $('#fdmPath').value, minMB: $('#fdmMin').value, excludeSites: lines($('#fdmExclude')) },
+    history: { enabled: $('#hsOn').checked }
+  });
+  flash($('#dlStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
+  if (ok) loadDownloadsTab();
+});
+$('#openDownloads').addEventListener('click', () => bapi.pgOpen('downloads'));
+$('#openHistory').addEventListener('click', () => bapi.pgOpen('history'));
+document.querySelectorAll('[data-clear]').forEach((b) =>
+  b.addEventListener('click', async () => {
+    if (!confirm('تاریخچه پاک شود؟')) return;
+    await bapi.hsClear(b.dataset.clear);
+    loadDownloadsTab();
+  })
+);
+
+// ------------------------------------------------------------ bookmarks tab
+let bmMgr = null;
+function loadBookmarksTab() {
+  if (bmMgr) bmMgr.reload();
+  else bmMgr = initBookmarkManager($('#bmRoot'));
+}
+$('#bmAddBookmark').addEventListener('click', () => { if (!bmMgr) loadBookmarksTab(); bmMgr && bmMgr.addBookmark(); });
+$('#bmAddFolder').addEventListener('click', () => { if (!bmMgr) loadBookmarksTab(); bmMgr && bmMgr.addFolder(); });
+$('#bmBarOn').addEventListener('change', () => bapi.saveSettings({ bookmarkBar: $('#bmBarOn').checked }));
+$('#openBookmarks').addEventListener('click', () => bapi.pgOpen('bookmarks'));
+
+// ------------------------------------------------------------ element blocker tab
+async function loadBlocker() {
+  const s = await bapi.getSettings();
+  if (s) $('#blkOn').checked = !!s.blocker.enabled;
+  const list = (await bapi.blkList()) || [];
+  const box = $('#blkList');
+  box.textContent = '';
+  if (!list.length) box.appendChild(mk('p', 'hint', 'هنوز عنصری مسدود نکرده‌ای.'));
+  for (const h of list) {
+    const card = mk('div', 'blkhost');
+    const head = mk('div', 'blkhead');
+    head.append(mk('span', 'blkname', h.host), mk('span', 'muted', `${h.rules.length} عنصر`));
+    const clr = ibtn('trash', 'حذف همهٔ این سایت', 'danger'); clr.type = 'button';
+    clr.addEventListener('click', async () => { await bapi.blkClear(h.host); loadBlocker(); });
+    head.appendChild(clr);
+    card.appendChild(head);
+    for (const r of h.rules) {
+      const row = mk('div', 'blkrule');
+      const info = mk('div', 'blkinfo');
+      info.append(mk('div', 'blknote', r.note || '(بدون توضیح)'), mk('code', 'blksel', r.sel));
+      const del = mk('button', '', 'برگرداندن'); del.type = 'button';
+      del.addEventListener('click', async () => { await bapi.blkDelete(h.host, r.sel); loadBlocker(); });
+      row.append(info, del);
+      card.appendChild(row);
+    }
+    box.appendChild(card);
+  }
+}
+$('#blkOn').addEventListener('change', async () => {
+  const ok = await bapi.saveSettings({ blocker: { enabled: $('#blkOn').checked } });
+  flash($('#blkStatus'), ok, ok ? 'ذخیره شد؛ صفحه‌های باز بعد از بارگذاری دوباره اثر می‌گیرند' : 'ذخیره نشد');
+});
+$('#blkClear').addEventListener('click', async () => {
+  if (!confirm('همهٔ عنصرهای مسدودشده در همهٔ سایت‌ها برگردانده شوند؟')) return;
+  await bapi.blkClear();
+  loadBlocker();
+});
+
+// ------------------------------------------------------------ log / crash info (about tab)
+async function loadLogInfo() {
+  const i = await bapi.logInfo();
+  if (!i) return;
+  const when = i.lastUnclean ? new Date(i.lastUnclean).toLocaleString('fa-IR') : '';
+  $('#logInfo').textContent = i.count
+    ? `آخرین بسته شدن غیرعادی: ${when} (در مجموع ${i.count} بار). پوشهٔ گزارش‌ها: ${i.dir}`
+    : `تا حالا بسته شدن غیرعادی ثبت نشده است. پوشهٔ گزارش‌ها: ${i.dir}`;
+}
+$('#logOpen').addEventListener('click', () => bapi.logOpenDir());
+$('#logShow').addEventListener('click', async () => {
+  const box = $('#logBox');
+  box.hidden = !box.hidden;
+  if (!box.hidden) box.textContent = (await bapi.logTail()) || '(گزارشی ثبت نشده)';
+});
+$('#logCopy').addEventListener('click', async () => {
+  const text = await bapi.logTail();
+  try {
+    await navigator.clipboard.writeText(text || '');
+    flash($('#logStatus'), true, 'کپی شد');
+  } catch {
+    flash($('#logStatus'), false, 'کپی نشد؛ «نمایش» را بزن و متن را دستی انتخاب کن');
+  }
+});
+
+// ------------------------------------------------------------ about
+// 2026-10-30 -> «۸ آبان ۱۴۰۵ (2026-10-30)»
+function fmtBuildDate(iso) {
+  const d = new Date(iso + 'T12:00:00');
+  if (isNaN(d.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat('fa-IR-u-ca-persian', { year: 'numeric', month: 'long', day: 'numeric' }).format(d) + '  (\u2066' + iso + '\u2069)';
+  } catch {
+    return iso;
+  }
+}
+async function loadAbout() {
+  const a = await bapi.getAbout();
+  if (!a) return;
+  $('#version').textContent = 'نسخهٔ ' + a.version;
+  $('#built').textContent = a.buildDate ? 'تاریخ ساخت: ' + fmtBuildDate(a.buildDate) : '';
+  $('#engine').textContent = `Chromium ${a.chrome}  ·  Electron ${a.electron}`;
+  showUpd(await bapi.updState());
+  if (!loadAbout.hooked) {
+    loadAbout.hooked = true;
+    bapi.onUpdState(showUpd);
+    $('#updCheck').addEventListener('click', async () => showUpd(await bapi.updCheck()));
+  }
+}
+// v42: update state line in the About page
+function showUpd(u) {
+  const el = $('#updStatus');
+  if (!el || !u) return;
+  const m = {
+    idle: u.enabled ? '' : 'به‌روزرسانی خودکار فقط در نسخهٔ نصبی (Setup) فعال است',
+    checking: 'در حال بررسی به‌روزرسانی…',
+    none: '✓ HadiBrowser بروز است',
+    available: 'نسخهٔ ' + u.version + ' آمده است',
+    downloading: 'در حال دانلود به‌روزرسانی… ' + (u.percent || 0) + '٪',
+    ready: 'نسخهٔ ' + u.version + ' آمادهٔ نصب است',
+    error: 'بررسی به‌روزرسانی انجام نشد'
+  };
+  el.textContent = m[u.status] || '';
+  $('#updCheck').disabled = u.status === 'checking' || u.status === 'downloading';
+}
+
+// ------------------------------------------------------------ start-page background
+function bgShow(mode, dataUrl) {
+  const prev = $('#bgPreview');
+  prev.dataset.bg = mode;
+  if (mode === 'custom' && dataUrl) prev.style.setProperty('--user-bg', `url("${dataUrl}")`);
+  else prev.style.removeProperty('--user-bg');
+  document.querySelectorAll('input[name=bgmode]').forEach((r) => (r.checked = r.value === mode));
+}
+async function bgLoad(bg) {
+  $('input[name=bgmode][value=custom]').disabled = !bg.hasCustom;
+  const url = bg.hasCustom ? await bapi.bgPreview() : '';
+  bgShow(bg.mode === 'custom' && !url ? 'default' : bg.mode, url);
+}
+document.querySelectorAll('input[name=bgmode]').forEach((r) =>
+  r.addEventListener('change', async () => {
+    const ok = await bapi.bgMode(r.value);
+    flash($('#bgStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
+    const s = await bapi.getSettings();
+    if (s && s.bg) bgLoad(s.bg);
+  })
+);
+$('#bgPick').addEventListener('click', async () => {
+  const r = await bapi.bgPick();
+  if (!r || r.canceled) return;
+  if (r.ok) {
+    $('input[name=bgmode][value=custom]').disabled = false;
+    bgShow('custom', r.preview);
+    return flash($('#bgStatus'), true, 'تصویر انتخاب و یک کپی از آن ذخیره شد');
+  }
+  const msg = { TYPE: 'فرمت این فایل پشتیبانی نمی‌شود', SIZE: 'حجم تصویر بیشتر از ۲۵ مگابایت است', COPY: 'کپی کردن تصویر ناموفق بود' }[r.error] || 'انجام نشد';
+  flash($('#bgStatus'), false, msg);
+});
+
+// ------------------------------------------------------------ "i" buttons: the explanation of a section opens in a small popup
+(function setupInfoIcons() {
+  const pop = document.createElement('div');
+  pop.id = 'infoPop';
+  pop.hidden = true;
+  pop.setAttribute('role', 'dialog');
+  document.body.append(pop);
+  let openBtn = null;
+  const close = () => {
+    pop.hidden = true;
+    pop.textContent = '';
+    if (openBtn) openBtn.classList.remove('open');
+    openBtn = null;
+  };
+  // the heading a paragraph belongs to: the nearest h2/h3 before it (also when the paragraph is nested in a box)
+  const headingOf = (p) => {
+    for (let cur = p; cur && cur.tagName !== 'BODY'; cur = cur.parentElement) {
+      for (let sib = cur.previousElementSibling; sib; sib = sib.previousElementSibling) {
+        if (/^H[23]$/.test(sib.tagName)) return sib;
+        const inner = sib.querySelectorAll ? sib.querySelectorAll('h2, h3') : [];
+        if (inner.length) return inner[inner.length - 1];
+      }
+    }
+    return null;
+  };
+  const groups = new Map(); // heading -> its paragraphs
+  document.querySelectorAll('p.hint:not([id])').forEach((p) => {
+    const h = headingOf(p);
+    if (!h) return;
+    p.classList.add('hint-src');
+    if (!groups.has(h)) groups.set(h, []);
+    groups.get(h).push(p);
+  });
+  for (const [h, paras] of groups) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'info';
+    b.innerHTML = svgIcon('info', 14);
+    b.title = 'توضیحات';
+    b.setAttribute('aria-label', 'توضیحات');
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (openBtn === b) return close();
+      close();
+      for (const p of paras) {
+        const c = document.createElement('p');
+        for (const n of p.childNodes) c.append(n.cloneNode(true));
+        pop.append(c);
+      }
+      pop.hidden = false;
+      b.classList.add('open');
+      openBtn = b;
+      const r = b.getBoundingClientRect();
+      const w = pop.offsetWidth;
+      const left = Math.max(12, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 12));
+      let top = r.bottom + 8;
+      if (top + pop.offsetHeight > window.innerHeight - 12) top = Math.max(12, r.top - pop.offsetHeight - 8);
+      pop.style.left = left + 'px';
+      pop.style.top = top + 'px';
+    });
+    h.append(b);
+  }
+  document.addEventListener('mousedown', (e) => {
+    if (!pop.hidden && !pop.contains(e.target) && !(e.target.classList && e.target.classList.contains('info'))) close();
+  });
+  document.addEventListener('keydown', (e) => e.key === 'Escape' && close());
+  window.addEventListener('resize', close);
+  document.querySelector('main, body').addEventListener('scroll', close, true);
+  // switching to another tab of the settings closes it too
+  document.querySelectorAll('[data-tab]').forEach((t) => t.addEventListener('click', close));
+})();
+
+(async () => {
+  const s = await bapi.getSettings();
+  if (s) {
+    fill(s);
+    if (s.bg) bgLoad(s.bg);
+  }
+})();
+
+
+// ------------------------------------------------------------ v14: passwords
+async function loadPasswords() {
+  const body = $('#pwBody');
+  const st = await bapi.pwStatus();
+  body.textContent = '';
+  if (!st) return;
+  const msg = (ok, t) => flash($('#pwStatusMsg'), ok, t);
+  const field = (ph) => Object.assign(mk('input'), { type: 'password', placeholder: ph, autocomplete: 'off' });
+
+  // v21: pop-up before an import: new logins (will be imported) / duplicates (already saved)
+  const importPopup = (pv) =>
+    new Promise((resolve) => {
+      const back = mk('div', 'modal-back');
+      const dlg = mk('div', 'modal');
+      const line = (label, n, cls) => {
+        const r = mk('div', 'mrow ' + (cls || ''));
+        r.append(mk('span', null, label), mk('b', null, String(n)));
+        return r;
+      };
+      dlg.append(
+        mk('h3', null, 'وارد کردن رمزها'),
+        mk('p', 'hint', pv.first ? 'این فایل روی این کامپیوتر نصب می‌شود و به قفل اصلی تبدیل می‌شود.' : 'نتیجهٔ بررسی فایل (هنوز چیزی تغییر نکرده):'),
+        line('کل رمزهای داخل فایل', pv.total),
+        line('جدید — وارد می‌شود', pv.added, 'new'),
+        line('تکراری — از قبل هست (وارد نمی‌شود)', pv.duplicate, 'dup')
+      );
+      const btns = mk('div', 'row fields');
+      const ok = mk('button', 'primary', pv.added ? `وارد کن (${pv.added} رمز)` : 'بستن');
+      ok.type = 'button';
+      const no = mk('button', null, 'انصراف');
+      no.type = 'button';
+      const done = (v) => { back.remove(); resolve(v); };
+      ok.addEventListener('click', () => done(pv.added > 0 || !!pv.first));
+      no.addEventListener('click', () => done(false));
+      btns.append(ok);
+      if (pv.added) btns.append(no);
+      dlg.appendChild(btns);
+      back.appendChild(dlg);
+      document.body.appendChild(back);
+      ok.focus();
+    });
+
+  const resultPopup = (r) =>
+    new Promise((resolve) => {
+      const back = mk('div', 'modal-back');
+      const dlg = mk('div', 'modal');
+      const line = (label, n, cls) => {
+        const x = mk('div', 'mrow ' + (cls || ''));
+        x.append(mk('span', null, label), mk('b', null, String(n)));
+        return x;
+      };
+      const same = Math.max(0, (r.duplicate || 0) - (r.updated || 0));
+      dlg.append(
+        mk('h3', null, 'رمزها وارد شد'),
+        line('رمز جدید', r.added || 0, 'new'),
+        line('جایگزین شده (رمز تازه‌تر از فایل)', r.updated || 0, 'upd'),
+        line('تکراری بدون تغییر', same, 'dup'),
+        line('کل رمزهای فایل', r.total || 0),
+        ...(r.skipped ? [line('بدون آدرس وب (ردّ شد)', r.skipped, 'dup')] : [])
+      );
+      const btns = mk('div', 'row fields');
+      const ok = mk('button', 'primary', 'باشه');
+      ok.type = 'button';
+      ok.addEventListener('click', () => { back.remove(); resolve(); });
+      btns.appendChild(ok);
+      dlg.appendChild(btns);
+      back.appendChild(dlg);
+      document.body.appendChild(back);
+      ok.focus();
+    });
+
+  // v16: «دریافت فایل» — take the password file with you / bring one from another computer
+  // v28: no password: the file is AES-256 encrypted; also files of other password managers (Bitwarden .json/.csv, Chrome/Edge/Firefox CSV)
+  const transferBox = (canExport) => {
+    const box = mk('div', 'box');
+    box.append(
+      mk('h3', null, 'جابجایی رمزها و وارد کردن از برنامه‌های دیگر'),
+      mk('p', 'hint', 'برای بردن رمزها به کامپیوتر دیگر «دریافت فایل رمزها» را بزن؛ نیازی به رمز نیست، فایل با AES-256 رمزنگاری می‌شود و برنامه‌های دیگر نمی‌توانند آن را بخوانند. فایل را فقط خودت نگه دار. برای وارد کردن از Bitwarden (یا Chrome، Edge، Firefox، LastPass، 1Password) در آن برنامه خروجی «.csv» یا «.json (Unencrypted)» بگیر و اینجا انتخاب کن؛ بعد از وارد کردن، آن فایل را پاک کن چون رمزها در آن خوانا هستند.')
+    );
+    const row = mk('div', 'row fields');
+    if (canExport) {
+      const ex = mk('button', 'primary', 'دریافت فایل رمزها');
+      ex.type = 'button';
+      ex.addEventListener('click', async () => {
+        const r = await bapi.pwExportFile();
+        if (r && r.canceled) return;
+        msg(!!(r && r.ok), r && r.ok ? 'فایل ذخیره شد: ' + r.path : (r && r.error) || 'ذخیره نشد');
+      });
+      row.appendChild(ex);
+    }
+    const imp = mk('button', null, 'وارد کردن رمزها (فایل HadiBrowser / Bitwarden / CSV)');
+    imp.type = 'button';
+    const spSel = mk('select');
+    for (const sp of st.spaces) spSel.append(Object.assign(mk('option'), { value: sp.id, textContent: 'فضا: ' + sp.name }));
+    spSel.hidden = true;
+    const pass = field('رمز این فایل (فایل قدیمی)');
+    pass.hidden = true;
+    const go = mk('button', 'primary', 'وارد کن');
+    go.type = 'button';
+    go.hidden = true;
+    let picked = '';
+    const foreign = () => /\.(csv|json)$/i.test(picked);
+    const run = async () => {
+      if (!picked) return;
+      // first a pop-up tells how many logins are new (will be imported) and how many are duplicates
+      const pv = await bapi.pwImportPreview(picked, pass.value, spSel.value);
+      if (!pv || !pv.ok) {
+        if (pv && pv.needPassword) { pass.hidden = false; pass.focus(); }
+        return msg(false, (pv && pv.error) || 'خواندن فایل ممکن نشد');
+      }
+      if (!(await importPopup(pv))) return msg(true, 'وارد کردن لغو شد');
+      const r = await bapi.pwImportFile(picked, pass.value, spSel.value);
+      if (!r || !r.ok) return msg(false, (r && r.error) || 'وارد نشد');
+      pass.value = '';
+      picked = '';
+      pass.hidden = go.hidden = spSel.hidden = true;
+      await resultPopup(r); // how many were new and how many replaced an existing login
+      msg(true, `وارد شد: ${r.added} رمز تازه` + (r.updated ? `، ${r.updated} به‌روز شد` : '') + (r.skipped ? ` (${r.skipped} مورد بدون آدرس وب ردّ شد)` : '') + '.');
+      loadPasswords();
+    };
+    imp.addEventListener('click', async () => {
+      const p = await bapi.pwPickImport();
+      if (!p) return;
+      picked = p;
+      go.hidden = false;
+      spSel.hidden = !foreign();
+      pass.hidden = true;
+      msg(true, foreign() ? 'فایل انتخاب شد؛ فضای مقصد را بگو و «وارد کن» را بزن.' : 'فایل انتخاب شد؛ «وارد کن» را بزن.');
+    });
+    go.addEventListener('click', run);
+    pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });
+    row.append(imp, spSel, pass, go);
+    box.appendChild(row);
+    return box;
+  };
+
+  // v21.3: a calm centred card for creating / entering the master password (one field, one key icon)
+  const KEY_SVG = '<svg viewBox="0 0 48 48" width="34" height="34" aria-hidden="true"><circle cx="18" cy="24" r="9" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="18" cy="24" r="2.6" fill="currentColor"/><path d="M27 24h16M37 24v7M43 24v5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const lockCard = (title, sub, setup) => {
+    const wrap = mk('div', 'lockwrap');
+    const card = mk('div', 'lockcard');
+    const ico = mk('div', 'lockico');
+    ico.innerHTML = KEY_SVG;
+    const f1 = mk('input');
+    f1.type = 'password'; f1.placeholder = setup ? 'رمز اصلی (حداقل ۶ نویسه)' : 'رمز اصلیِ قبلی'; f1.autocomplete = 'off';
+    f1.setAttribute('aria-label', 'رمز اصلی');
+    let f2 = null;
+    if (setup) { f2 = mk('input'); f2.type = 'password'; f2.placeholder = 'تکرار رمز اصلی'; f2.autocomplete = 'off'; }
+    const go = mk('button', 'primary', setup ? 'ساخت رمز اصلی' : 'باز کن و دیگر نپرس');
+    go.type = 'button';
+    const err = mk('div', 'lockerr');
+    const run = async () => {
+      const r = setup ? await bapi.pwSetup(f1.value, f2.value) : await bapi.pwUnlock(f1.value);
+      if (!r.ok) { err.textContent = r.error || 'ناموفق'; f1.select(); return; }
+      loadPasswords();
+    };
+    go.addEventListener('click', run);
+    for (const f of [f1, f2]) if (f) f.addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });
+    card.append(ico, mk('h3', null, title), mk('p', 'hint', sub), f1);
+    if (f2) card.appendChild(f2);
+    card.append(go, err);
+    wrap.appendChild(card);
+    body.appendChild(wrap);
+    setTimeout(() => f1.focus(), 50);
+  };
+
+  // v27: no master password. The passwords are open as soon as the browser starts; a file made by an older version asks its old
+  // password ONE time (it is converted, then never asked again)
+  if (!st.unlocked) {
+    if (st.legacy) {
+      lockCard('یک بار رمز قبلی را بزن', 'رمزهای ذخیره‌شدهٔ تو هنوز با رمز اصلیِ قدیمی قفل‌اند. فقط همین یک بار آن را بزن؛ بعد از آن هرگز رمزی خواسته نمی‌شود و رمزها همیشه با ورود به ویندوز باز هستند.', false);
+    } else {
+      const r = await bapi.pwSetup('', '');
+      if (r && r.ok) return loadPasswords();
+      body.appendChild(mk('p', 'hint', (r && r.error) || 'باز کردن رمزها ممکن نشد.'));
+    }
+    return;
+  }
+
+  // unlocked
+  const offerLbl = mk('label', 'check');
+  const offer = Object.assign(mk('input'), { type: 'checkbox', checked: st.offer });
+  offer.addEventListener('change', () => bapi.pwSetOffer(offer.checked));
+  offerLbl.append(offer, document.createTextNode(' بعد از ورود به سایت‌ها پیشنهاد ذخیرهٔ رمز بده'));
+  body.appendChild(offerLbl);
+
+  const bar = mk('div', 'row fields');
+  const filter = mk('select');
+  filter.append(Object.assign(mk('option'), { value: 'all', textContent: 'همهٔ فضاها' }));
+  for (const sp of st.spaces) filter.append(Object.assign(mk('option'), { value: sp.id, textContent: sp.name }));
+  bar.append(filter);
+  body.appendChild(bar);
+
+  body.appendChild(transferBox(true));
+
+  const countEl = mk('p', 'pwcount');
+  body.appendChild(countEl);
+  const listBox = mk('div');
+  const spaceName = (id) => (st.spaces.find((x) => x.id === id) || { name: 'فضای حذف‌شده' }).name;
+  async function renderList() {
+    const rows = (await bapi.pwList(filter.value)) || [];
+    listBox.textContent = '';
+    { // v21: how many logins there are (this Space / everywhere)
+      const all = filter.value === 'all' ? rows : (await bapi.pwList('all')) || [];
+      const sites = new Set(rows.map((x) => x.origin)).size;
+      countEl.textContent = filter.value === 'all'
+        ? `تعداد رمزها: ${rows.length} (در ${sites} سایت)`
+        : `تعداد رمزها در این فضا: ${rows.length} (در ${sites} سایت) — کل همهٔ فضاها: ${all.length}`;
+    }
+    if (!rows.length) listBox.appendChild(mk('p', 'hint', 'هنوز رمزی در این فضا ذخیره نشده. بعد از ورود به یک سایت، نوار «ذخیره شود؟» بالای صفحه ظاهر می‌شود؛ یا با «+ افزودن رمز» بالای صفحه دستی اضافه کن.'));
+    rows.sort((x, y) => x.origin.localeCompare(y.origin));
+    for (const e of rows) {
+      const row = mk('div', 'pfrow');
+      const top = mk('div', 'top');
+      const site = mk('strong', null, e.origin.replace(/^https?:\/\//, ''));
+      site.dir = 'ltr';
+      const user = mk('span', 'count', e.user || '(بدون نام کاربری)');
+      user.dir = 'ltr';
+      const sp = mk('span', 'count', 'فضا: ' + spaceName(e.space));
+      const pass = mk('input');
+      pass.type = 'password';
+      pass.readOnly = true;
+      pass.value = '••••••••';
+      const show = ibtn('eye', 'نمایش');
+      show.type = 'button';
+      show.addEventListener('click', async () => {
+        if (pass.dataset.open) { pass.type = 'password'; pass.value = '••••••••'; delete pass.dataset.open; setIcon(show, 'eye', 'نمایش'); return; }
+        const v = await bapi.pwReveal(e.id);
+        if (v == null) return;
+        pass.type = 'text'; pass.value = v; pass.dataset.open = '1'; setIcon(show, 'eyeoff', 'پنهان');
+      });
+      const copy = ibtn('copy', 'کپی');
+      copy.type = 'button';
+      copy.addEventListener('click', async () => msg(await bapi.pwCopy(e.id), 'رمز کپی شد (بعد از ۳۰ ثانیه از کلیپ‌بورد پاک می‌شود)'));
+      const del = ibtn('trash', 'حذف', 'danger');
+      del.type = 'button';
+      del.addEventListener('click', async () => {
+        if (!confirm('این رمز حذف شود؟')) return;
+        await bapi.pwDelete(e.id);
+        renderList();
+      });
+      top.append(site, user, sp, pass, show, copy, del);
+      row.appendChild(top);
+      listBox.appendChild(row);
+    }
+  }
+  filter.addEventListener('change', renderList);
+  body.appendChild(listBox);
+  renderList();
+
+}
+
+// ------------------------------------------------------------ v14: deep links from the browser (#spaces, #spaces-new, #passwords)
+function openFromHash() {
+  const h = location.hash.replace('#', '');
+  if (h === 'spaces' || h === 'spaces-new') {
+    openTab('profiles');
+    if (h === 'spaces-new') setTimeout(() => $('#addPf').click(), 150);
+  } else if (h === 'passwords') openTab('passwords');
+  else if (h === 'work') openTab('work');
+  else if (h === 'vpn') openTab('vpn');
+}
+window.addEventListener('hashchange', openFromHash);
+openFromHash();
+
+
+// ------------------------------------------------------------ v17: apps of the top bar
+function apLetterIcon(a) {
+  if (a.icon && /^data:image\//.test(a.icon)) return a.icon;
+  return a.icon ? '../' + a.icon : '';
+}
+async function loadApps() {
+  const r = await bapi.apList();
+  const list = $('#apList');
+  list.textContent = '';
+  if (!r) return;
+  const save = async (a, patch, text) => {
+    const res = await bapi.apSave({ id: a.id, name: a.name, ...patch });
+    flash($('#apStatus'), !!(res && res.ok), res && res.ok ? text || 'ذخیره شد' : (res && res.error) || 'ذخیره نشد');
+    loadApps();
+  };
+  for (const a of r.apps) {
+    const row = mk('div', 'pfrow');
+    const top = mk('div', 'top');
+    const src = apLetterIcon(a);
+    if (src) {
+      const im = mk('img', 'av');
+      im.src = src;
+      im.alt = '';
+      if (!(a.player || a.private)) {
+        im.title = 'تغییر آیکن';
+        im.addEventListener('click', async () => {
+          const icon = await bapi.apPickIcon();
+          if (icon) save(a, { icon }, 'آیکن عوض شد');
+        });
+      }
+      top.appendChild(im);
+    } else {
+      const lt = mk('span', 'av');
+      lt.innerHTML = svgIcon(appFallbackIcon(a), 20);
+      lt.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;background:var(--tab);cursor:pointer';
+      lt.title = 'انتخاب آیکن';
+      lt.addEventListener('click', async () => {
+        const icon = await bapi.apPickIcon();
+        if (icon) save(a, { icon }, 'آیکن عوض شد');
+      });
+      top.appendChild(lt);
+    }
+    if (a.player || a.private) {
+      // v28: the built-in apps (HadiPlayer, Hadista, HadiDoc, HadiEditor) have a fixed title: no text box
+      const title = mk('strong', null, a.name);
+      title.style.flex = '1';
+      top.appendChild(title);
+    } else {
+      const name = mk('input');
+      name.type = 'text';
+      name.maxLength = 30;
+      name.value = a.name;
+      name.addEventListener('change', () => save({ ...a }, { name: name.value }, 'نام ذخیره شد'));
+      top.appendChild(name);
+    }
+    const where = a.player ? 'داخل خود مرورگر' : a.kind === 'local' ? 'محلی' : a.private ? 'اختصاصی' : 'صفحهٔ وب';
+    top.appendChild(mk('span', 'count', where));
+    // v38: the built-in apps (Player, Hadista, Doc, Editor) have no move / icon / delete controls
+    if (a.player) {
+      const fb = ibtn('open', 'پوشهٔ موسیقی پلیر (فایل‌ها را اینجا بگذار)');
+      fb.addEventListener('click', () => bapi.apPlayerFolder());
+      top.appendChild(fb);
+    }
+    if (!(a.player || a.private)) {
+      const up = ibtn('up', 'بالا');
+      const dn = ibtn('down', 'پایین');
+      up.type = dn.type = 'button';
+      up.addEventListener('click', async () => { await bapi.apMove(a.id, -1); loadApps(); });
+      dn.addEventListener('click', async () => { await bapi.apMove(a.id, 1); loadApps(); });
+      top.append(up, dn);
+      // v21.2: an explicit way to give an app its own icon (or go back to the automatic one)
+      const pick = ibtn('image', 'انتخاب عکس آیکن از کامپیوتر');
+      pick.type = 'button';
+      pick.title = 'انتخاب عکس آیکن از کامپیوتر';
+      pick.addEventListener('click', async () => {
+        const icon = await bapi.apPickIcon();
+        if (icon) save(a, { icon }, 'آیکن عوض شد');
+      });
+      top.appendChild(pick);
+      if (a.icon && !a.player) {
+        const clr = ibtn('imageoff', 'حذف آیکن');
+        clr.type = 'button';
+        clr.addEventListener('click', () => save(a, { clearIcon: true }, 'آیکن برداشته شد'));
+        top.appendChild(clr);
+      }
+      if (!a.player) {
+        const del = ibtn('trash', 'حذف', 'danger');
+        del.type = 'button';
+        del.addEventListener('click', async () => {
+          if (!confirm(`برنامهٔ «${a.name}» از نوار حذف شود؟`)) return;
+          await bapi.apDelete(a.id);
+          loadApps();
+        });
+        top.appendChild(del);
+      }
+    }
+    row.appendChild(top);
+
+    const opts = mk('div', 'row fields');
+    const chk = (label, checked, onChange, disabled) => {
+      const l = mk('label', 'check');
+      const c = mk('input');
+      c.type = 'checkbox';
+      c.checked = checked;
+      c.disabled = !!disabled;
+      c.addEventListener('change', () => onChange(c.checked));
+      l.append(c, ' ' + label);
+      return l;
+    };
+    // v26: the player is part of the browser (always shown, no "show in the bar" switch); the author's own apps
+    // (Hadista, HadiDoc, HadiEditor) only have "show in the bar" and always open as a web page
+    if (a.player) {
+      opts.append(
+        chk('پاپ‌آپ', a.mini, (v) => save(a, { mini: v }), true),
+        chk('بزرگ', a.size === 'large', (v) => save(a, { size: v ? 'large' : 'normal' }), !a.mini),
+        chk('سنجاق (نمایش همیشگی)', a.pinned, (v) => save(a, { pinned: v }), !a.mini)
+      );
+      { const h = mk('span', 'hint', 'پلیر بخشی از مرورگر است و همیشه در نوار فعال است.'); h.style.margin = '0 8px'; opts.appendChild(h); }
+    } else if (a.private) {
+      opts.append(chk('نمایش در نوار', !a.hidden, (v) => save(a, { hidden: !v })));
+      { const h = mk('span', 'hint', 'همیشه به‌صورت صفحهٔ وب در تب باز می‌شود.'); h.style.margin = '0 8px'; opts.appendChild(h); }
+    } else {
+      opts.append(
+        chk('نمایش در نوار', !a.hidden, (v) => save(a, { hidden: !v })),
+        chk('پاپ‌آپ', a.mini, (v) => save(a, { mini: v })),
+        chk('بزرگ', a.size === 'large', (v) => save(a, { size: v ? 'large' : 'normal' }), !a.mini),
+        chk('نشانهٔ قرمز برای پیام جدید', a.notify, (v) => save(a, { notify: v }), !a.mini),
+        chk('سنجاق (نمایش همیشگی)', a.pinned, (v) => save(a, { pinned: v }), !a.mini)
+      );
+    }
+    row.appendChild(opts);
+    if (!a.fixed && a.kind === 'page') {
+      const url = mk('input');
+      url.type = 'text';
+      url.dir = 'ltr';
+      url.spellcheck = false;
+      url.value = a.url;
+      url.addEventListener('change', () => save(a, { url: url.value }, 'آدرس ذخیره شد'));
+      row.appendChild(url);
+    } else if (a.kind === 'local') {
+      row.appendChild(mk('p', 'hint', 'پوشه: ' + a.folder + ' — ' + a.url));
+    }
+    list.appendChild(row);
+  }
+}
+$('#addAp').addEventListener('click', () => {
+  let icon = '';
+  const name = Object.assign(mk('input'), { type: 'text', maxLength: 30, placeholder: 'نام برنامه' });
+  const url = Object.assign(mk('input'), { type: 'text', dir: 'ltr', spellcheck: false, placeholder: 'https://example.com  یا  127.0.0.1:3000' });
+  const prev = Object.assign(mk('img'), { width: 28, height: 28, hidden: true, alt: '' });
+  const iconBtn = mk('button', 'primary', 'انتخاب عکس آیکن…');
+  iconBtn.type = 'button';
+  iconBtn.addEventListener('click', async () => { const i = await bapi.apPickIcon(); if (!i) return; icon = i; prev.src = i; prev.hidden = false; });
+  const irow = mk('div', 'folder');
+  irow.append(iconBtn, prev);
+  openModal('افزودن برنامه', () => [mfield('نام', name), mfield('آدرس', url), mfield('آیکن', irow)], {
+    onSubmit: async () => {
+      const res = await bapi.apSave({ name: name.value, kind: 'page', url: url.value, icon, mini: false });
+      if (!(res && res.ok)) return { ok: false, error: (res && res.error) || 'اضافه نشد' };
+      flash($('#apStatus'), true, 'برنامه اضافه شد');
+      loadApps();
+      return { ok: true };
+    }
+  });
+});
+
+
+// ------------------------------------------------------------ v21: project management (work sites)
+async function loadWork() {
+  const w = await bapi.workGet();
+  if (!w) return;
+  const n = w.sites.length;
+  $('#workCount').textContent = n ? `(${n} سایت)` : '';
+  $('#workAdminPath').value = w.adminPath;
+  $('#workTaskPath').value = w.taskPath;
+  $('#workAutoSubmit').checked = !!w.autoSubmit;
+  const list = $('#workSites');
+  list.textContent = '';
+  if (!n) list.appendChild(mk('p', 'hint', 'هنوز سایتی نیست. یک سایت را باز کن و روی کیف‌کار (💼) کنار ستاره بزن.'));
+  for (const s of w.sites) {
+    const row = mk('div', 'pfrow');
+    const top = mk('div', 'top');
+    const name = mk('strong', null, s.origin.replace(/^https?:\/\//, ''));
+    name.dir = 'ltr';
+    const admin = ibtn('login', 'ورود (/admin)');
+    admin.type = 'button';
+    admin.addEventListener('click', () => bapi.workOpenSite(s.origin, 'admin'));
+    const tasks = ibtn('tasks', 'وظایف');
+    tasks.type = 'button';
+    tasks.addEventListener('click', () => bapi.workOpenSite(s.origin, 'tasks'));
+    const del = ibtn('trash', 'حذف از فهرست', 'danger');
+    del.type = 'button';
+    del.addEventListener('click', async () => { await bapi.workRemove(s.origin); loadWork(); });
+    top.append(name, admin, tasks, del);
+    row.appendChild(top);
+    list.appendChild(row);
+  }
+  const sp = $('#workSpaces');
+  sp.textContent = '';
+  for (const s of w.spaces) {
+    const row = mk('div', 'pfrow workspace');
+    row.dataset.id = s.id;
+    const top = mk('div', 'top');
+    const label = mk('label', 'check');
+    const adm = Object.assign(mk('input'), { type: 'checkbox', checked: !!s.admin });
+    adm.className = 'wsAdmin';
+    label.append(adm, document.createTextNode(' ' + s.name + ': آدرس خالی سایت‌های کاری خودکار به /admin برود'));
+    const user = Object.assign(mk('input'), { type: 'text', value: s.user || '', placeholder: 'نام کاربری ورود (مثلاً administrator)', dir: 'ltr', autocomplete: 'off' });
+    user.className = 'wsUser';
+    top.append(label, user);
+    row.appendChild(top);
+    sp.appendChild(row);
+  }
+}
+async function saveWork(msgOk) {
+  const spaces = [...document.querySelectorAll('#workSpaces .workspace')].map((r) => ({ id: r.dataset.id, admin: r.querySelector('.wsAdmin').checked, user: r.querySelector('.wsUser').value.trim() }));
+  const ok = await bapi.workSave({ adminPath: $('#workAdminPath').value.trim(), taskPath: $('#workTaskPath').value.trim(), autoSubmit: $('#workAutoSubmit').checked, spaces });
+  flash($('#workStatus'), ok, ok ? msgOk || 'ذخیره شد' : 'ذخیره نشد (مسیرها باید با / شروع شوند)');
+  loadWork();
+}
+$('#workSave').addEventListener('click', () => saveWork());
+
+// ------------------------------------------------------------ v34: add a password (pop-up)
+$('#addPw').addEventListener('click', async () => {
+  const st = await bapi.pwStatus();
+  if (!st || !st.unlocked) return flash($('#pwStatusMsg'), false, 'اول رمزها باید باز شوند (بالای همین صفحه)');
+  const url = Object.assign(mk('input'), { type: 'text', placeholder: 'mysite.com/admin', dir: 'ltr' });
+  const usr = Object.assign(mk('input'), { type: 'text', placeholder: 'نام کاربری / شماره', dir: 'ltr', autocomplete: 'off' });
+  const pw = Object.assign(mk('input'), { type: 'password', autocomplete: 'new-password', dir: 'ltr' });
+  const sp = mk('select');
+  for (const x of st.spaces) sp.append(Object.assign(mk('option'), { value: x.id, textContent: x.name }));
+  openModal('افزودن رمز', () => [mfield('آدرس سایت', url), mfield('نام کاربری', usr), mfield('رمز', pw), mfield('فضا', sp)], {
+    onSubmit: async () => {
+      const r = await bapi.pwAdd({ url: url.value, user: usr.value, pass: pw.value, space: sp.value });
+      if (!r || !r.ok) return { ok: false, error: (r && r.error) || 'ذخیره نشد' };
+      flash($('#pwStatusMsg'), true, 'رمز ذخیره شد');
+      loadPasswords();
+      return { ok: true };
+    }
+  });
+});

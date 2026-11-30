@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>صفحه باز نشد</title>
+  <link rel="stylesheet" href="neterror.css">
+  <link rel="stylesheet" href="../fluent/fluent.css">
+  <script src="../i18n/en.js"></script>
+  <script src="../i18n/core.js"></script>
+  <script src="../i18n/i18n.js"></script>
+</head>
+<body>
+  <main>
+    <div class="face">⚠</div>
+    <h1>این سایت باز نشد</h1>
+    <p id="why"></p>
+    <p class="url" id="url" dir="ltr"></p>
+    <div class="how" id="how" hidden>
+      <b id="howTitle"></b>
+      <p id="howText"></p>
+      <div class="btns">
+        <button id="toDirect" class="primary" type="button" hidden>این سایت را مستقیم باز کن</button>
+        <button id="toVpn" class="primary" type="button" hidden>با VPN باز کن</button>
+        <button id="vpnSet" type="button" hidden>تنظیمات VPN</button>
+      </div>
+    </div>
+    <div class="btns">
+      <button id="retry" type="button">تلاش دوباره</button>
+      <button id="home" type="button">صفحهٔ شروع</button>
+    </div>
+    <p class="hint" id="code" dir="ltr"></p>
+  </main>
+  <script src="neterror.js"></script>
+</body>
+</html>

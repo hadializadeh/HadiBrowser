@@ -1,0 +1,12 @@
+:root { --bg: #1c1f25; --hover: #2a303b; --text: #e6e8ee; --muted: #8b92a3; --border: #2c3240; --accent: #2fb3a6; color-scheme: dark; }
+@media (prefers-color-scheme: light) {
+  :root { --bg: #ffffff; --hover: #eaeef5; --text: #1c1f26; --muted: #6b7385; --border: #d5dae3; --accent: #0e9488; color-scheme: light; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: transparent; overflow: hidden; font: 13px "Segoe UI", Tahoma, system-ui, sans-serif; color: var(--text); user-select: none; }
+#list { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+.row { height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 9px; cursor: pointer; }
+.row.sel, .row:hover { background: var(--hover); }
+.ic { width: 18px; text-align: center; flex: none; font-size: 13px; opacity: .85; }
+.t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s { color: var(--muted); font-size: 11px; max-width: 45%; direction: ltr; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

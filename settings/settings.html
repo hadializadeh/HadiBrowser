@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>تنظیمات</title>
+  <link rel="stylesheet" href="../fonts/vazirmatn.css">
+  <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="../bookmarks/manager.css">
+  <script src="../i18n/en.js"></script>
+  <script src="../i18n/core.js"></script>
+  <script src="../i18n/i18n.js"></script>
+</head>
+<body>
+  <aside class="settings-sidebar">
+    <div class="brand-lockup">
+      <img src="../icon.png" alt="" class="brand-icon">
+      <div><strong>HadiBrowser</strong><small>مرکز تنظیمات</small></div>
+    </div>
+    <div class="nav-search"><span>⌕</span><input id="settingsSearch" type="search" placeholder="جستجو در تنظیمات…" aria-label="جستجو در تنظیمات"></div>
+    <div class="nav-caption">شخصی‌سازی و مدیریت</div>
+    <nav id="nav">
+      <button data-tab="appearance" class="active"><span class="nav-icon">◐</span><span>ظاهر</span></button>
+      <button data-tab="general"><span class="nav-icon">⚙</span><span>عمومی</span></button>
+      <button data-tab="apps"><span class="nav-icon">▦</span><span>برنامه‌ها</span></button>
+      <button data-tab="profiles"><span class="nav-icon">◉</span><span>فضاها (Spaces)</span></button>
+      <button data-tab="passwords"><span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.4"/><circle cx="12" cy="12" r="3.2"/><path d="M12 8.8v1.2M12 14v1.2M8.8 12H10M14 12h1.2M6.5 19.5v1.2M17.5 19.5v1.2"/></svg></span><span>رمزها</span></button>
+      <button data-tab="work"><span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7.5" width="18" height="12" rx="2.2"/><path d="M8.5 7.5V6a1.8 1.8 0 0 1 1.8-1.8h3.4A1.8 1.8 0 0 1 15.5 6v1.5M3 12.5h18M10.5 12.5v1.6h3v-1.6"/></svg></span><span>مدیریت پروژه</span></button>
+      <button data-tab="bookmarks"><span class="nav-icon">☆</span><span>بوکمارک‌ها</span></button>
+      <button data-tab="permissions"><span class="nav-icon">♧</span><span>مجوز سایت‌ها</span></button>
+      <button data-tab="blocker"><span class="nav-icon">⊘</span><span>مسدودسازی عناصر</span></button>
+      <button data-tab="vpn"><span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8 4.8 5.7v5.7c0 4.5 3 8 7.2 9.7 4.2-1.7 7.2-5.2 7.2-9.7V5.7z"/><path d="m8.6 12.1 2.4 2.5 4.4-5"/></svg></span><span>VPN</span></button>
+      <button data-tab="servers"><span class="nav-icon">⌘</span><span>سرورهای محلی</span></button>
+      <button data-tab="downloads"><span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10.2M7.6 10.2 12 14.6l4.4-4.4"/><path d="M5 18.6h14"/></svg></span><span>دانلود و تاریخچه</span></button>
+      <button data-tab="data"><span class="nav-icon">◫</span><span>نشست، کوکی و Storage</span></button>
+      <button data-tab="about"><span class="nav-icon">ⓘ</span><span>درباره ما</span></button>
+    </nav>
+  </aside>
+
+  <main class="settings-main">
+    <header class="page-topbar">
+      <div><div class="eyebrow">HADIBROWSER  /  PREFERENCES</div><h1 id="pageTitle">ظاهر</h1><p>محیط مرورگرت را مطابق سلیقه و شیوهٔ کارت تنظیم کن.</p></div>
+      <div class="top-actions" id="topActions"></div>
+    </header>
+    <!-- 1) Appearance -->
+    <section id="tab-appearance" class="panel">
+      <h2>ظاهر</h2>
+      <p class="hint">تم رابط مرورگر و صفحهٔ شروع. با انتخاب، همان لحظه اعمال می‌شود.</p>
+      <div class="choices">
+        <label class="choice"><input type="radio" name="theme" value="dark"><span>تاریک</span></label>
+        <label class="choice"><input type="radio" name="theme" value="light"><span>روشن</span></label>
+        <label class="choice"><input type="radio" name="theme" value="system"><span>مطابق سیستم</span></label>
+      </div>
+      <div class="status" id="themeStatus"></div>
+      <h2 class="spaced">زبان</h2>
+      <p class="hint">زبان رابط مرورگر. با انتخاب، همان لحظه اعمال می‌شود (فارسی پیش‌فرض است).</p>
+      <div class="choices">
+        <label class="choice"><input type="radio" name="lang" value="fa"><span>فارسی</span></label>
+        <label class="choice"><input type="radio" name="lang" value="en"><span>English</span></label>
+      </div>
+      <div class="status" id="langStatus"></div>
+      <h3 class="spaced3">رنگ تنظیمات</h3>
+      <p class="hint">رنگ پس‌زمینهٔ همین صفحهٔ تنظیمات (گرادیان ملایم سبز). وقتی ظاهر مرورگر «تاریک» باشد (یا روی «مطابق سیستم» و سیستم شب باشد)، رنگ تاریک بر تنظیمات غالب است و این رنگ فقط در حالت روشن دیده می‌شود.</p>
+      <div class="choices tight" id="settingsColors">
+        <label class="choice"><input type="radio" name="scolor" value="day"><span><i class="scdot" data-sc="day"></i>حالت روز (پیش‌فرض)</span></label>
+        <label class="choice"><input type="radio" name="scolor" value="default"><span>ساده (بدون رنگ)</span></label>
+      </div>
+      <div class="status" id="scolorStatus"></div>
+      <h3 class="spaced3">منوی راست‌کلیک صفحه‌ها</h3>
+      <p class="hint">زبان منوی راست‌کلیک می‌تواند با زبان تنظیمات و رابط مرورگر فرق داشته باشد؛ مثلاً تنظیمات فارسی و راست‌کلیک انگلیسی. گزینهٔ «ترجمه» در این منو با Google Translate باز می‌شود (برای متن انتخاب‌شده یا کل صفحه).</p>
+      <div class="card spaced-card">
+        <div class="setting"><span class="stext"><b>زبان منوی راست‌کلیک</b><small>فارسی، انگلیسی، یا همان زبان مرورگر</small></span>
+          <select id="ctxLang"><option value="follow">مثل زبان مرورگر</option><option value="fa">فارسی</option><option value="en">English</option></select></div>
+        <div class="setting"><span class="stext"><b>ترجمه به زبان</b><small>مقصد ترجمهٔ گوگل</small></span>
+          <select id="translateTo"><option value="fa">فارسی</option><option value="en">English</option><option value="ar">العربية</option><option value="tr">Türkçe</option><option value="ru">Русский</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option></select></div>
+      </div>
+      <div class="status" id="ctxStatus"></div>
+      <h3 class="spaced3">رنگ تأکید</h3>
+      <p class="hint">رنگ دکمه‌ها، تب فعال، کلیدهای روشن و نوارهای پیشرفت در تنظیمات، تاریخچه، دانلودها، بوکمارک‌ها و نوار بالای مرورگر. با انتخاب، همان لحظه اعمال می‌شود.</p>
+      <div class="swatches" id="accentSwatches">
+        <label class="swatch" title="پیش‌فرض"><input type="radio" name="accent" value="default"><i data-c="default"></i></label>
+        <label class="swatch" title="آبی"><input type="radio" name="accent" value="blue"><i data-c="blue"></i></label>
+        <label class="swatch" title="سبزآبی"><input type="radio" name="accent" value="teal"><i data-c="teal"></i></label>
+        <label class="swatch" title="سبز"><input type="radio" name="accent" value="green"><i data-c="green"></i></label>
+        <label class="swatch" title="بنفش"><input type="radio" name="accent" value="purple"><i data-c="purple"></i></label>
+        <label class="swatch" title="صورتی"><input type="radio" name="accent" value="pink"><i data-c="pink"></i></label>
+        <label class="swatch" title="نارنجی"><input type="radio" name="accent" value="orange"><i data-c="orange"></i></label>
+        <label class="swatch" title="قرمز"><input type="radio" name="accent" value="red"><i data-c="red"></i></label>
+        <label class="swatch" title="رنگ دلخواه"><input type="radio" name="accent" value="custom"><i class="cust"></i></label>
+        <input type="color" id="accentCustom" value="#0e9488" title="انتخاب رنگ دلخواه">
+      </div>
+      <div class="status" id="accentStatus"></div>
+
+      <h3 class="spaced3">تراکم نوار تب‌ها</h3>
+      <div class="choices tight">
+        <label class="choice"><input type="radio" name="density" value="compact"><span>فشرده</span></label>
+        <label class="choice"><input type="radio" name="density" value="normal"><span>معمولی</span></label>
+        <label class="choice"><input type="radio" name="density" value="comfortable"><span>باز</span></label>
+      </div>
+      <div class="status" id="densityStatus"></div>
+
+      <div class="card spaced-card">
+        <label class="setting"><span class="stext"><b>کلیدهای مدیای کیبورد</b><small>Play/Pause، بعدی و قبلی پلیر را کنترل کنند</small></span><input type="checkbox" id="mediaKeys"></label>
+      </div>
+      <p class="hint">جای ابزار توسعه (F12) و بستنش از خود ابزار توسعه (نوار کوچک بالای آن) عوض می‌شود.</p>
+      <p class="hint">پاپ‌آپ پلیر با کلیک بیرون از آن بسته می‌شود و موسیقی ادامه پیدا می‌کند. کلیدهای مدیا (Play/Pause، بعدی، قبلی) روی کیبورد هم کار می‌کنند.</p>
+
+      <h3 class="spaced3">پس‌زمینهٔ صفحهٔ شروع</h3>
+      <p class="hint">یکی از سه حالت را انتخاب کن. «تصویر من» با دکمهٔ انتخاب تصویر از کامپیوتر ساخته می‌شود. برنامه از تصویر انتخاب‌شده یک کپی در پوشهٔ داده‌های خودش نگه می‌دارد، پس اگر فایل اصلی را حذف یا جابه‌جا کنی پس‌زمینهٔ صفحهٔ شروع سالم می‌ماند. با انتخاب تصویر تازه، کپی قبلی پاک می‌شود. فرمت‌های jpg، png، webp، gif، bmp و avif تا ۲۵ مگابایت پشتیبانی می‌شوند. </p>
+      <div class="bgrow">
+        <div id="bgPreview" class="bgprev" data-bg="default"></div>
+        <div class="bgctl">
+          <div class="choices tight">
+            <label class="choice"><input type="radio" name="bgmode" value="default"><span>تصویر پیش‌فرض</span></label>
+            <label class="choice"><input type="radio" name="bgmode" value="custom"><span>تصویر من</span></label>
+            <label class="choice"><input type="radio" name="bgmode" value="none"><span>بدون تصویر</span></label>
+          </div>
+          <div class="actions">
+            <button id="bgPick" type="button">انتخاب تصویر از کامپیوتر…</button>
+            <span class="status" id="bgStatus"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2) General -->
+    <section id="tab-general" class="panel" hidden>
+      <h2>عمومی</h2>
+
+      <div class="group">
+        <h3>شروع مرورگر</h3>
+        <div class="card">
+          <label class="setting"><span class="stext"><b>ادامه از جایی که بودم</b><small>تب‌های قبلی را دوباره باز می‌کند</small></span><input type="radio" name="startup" value="restore"></label>
+          <label class="setting"><span class="stext"><b>صفحهٔ شروع</b><small>فقط صفحهٔ اصلی (شروع) باز می‌شود</small></span><input type="radio" name="startup" value="newtab"></label>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3>نوار آدرس و جستجو</h3>
+        <div class="card">
+          <label class="setting"><span class="stext"><b>پیشنهاد از تاریخچه</b><small>سایت‌ها و صفحه‌های قبلی هنگام تایپ</small></span><input type="checkbox" id="sugHistory"></label>
+          <label class="setting"><span class="stext"><b>پیشنهاد جستجوی گوگل</b><small>متن تایپ‌شده برای گوگل فرستاده می‌شود</small></span><input type="checkbox" id="sugGoogle"></label>
+          <div class="setting"><span class="stext"><b>تایپ بدون کلیک روی نوار آدرس</b><small>نوشته مستقیم در نوار آدرس می‌نشیند</small></span>
+            <select id="typeToSearch">
+              <option value="internal">فقط صفحهٔ شروع و صفحه‌های مرورگر (پیشنهادی)</option>
+              <option value="all">همهٔ صفحه‌ها، حتی سایت‌ها</option>
+              <option value="off">خاموش</option>
+            </select>
+          </div>
+        </div>
+        <p class="hint">پیشنهاد گوگل، متنی را که تایپ می‌کنی برای گوگل می‌فرستد؛ این درخواست هم با قوانین VPN مرورگر (سایت google.com) می‌رود. اگر نمی‌خواهی، خاموشش کن.</p>
+        <p class="hint">وقتی روی هیچ کادر متنی نیستی و چیزی تایپ می‌کنی، همان نوشته در نوار آدرس می‌نشیند و لازم نیست اول نوار آدرس را انتخاب کنی. در حالت «همهٔ صفحه‌ها» این کار روی سایت‌ها هم انجام می‌شود، ولی اگر سایتی خودش کلید میان‌بر دارد (مثلاً f و k در یوتیوب)، کلیدی که سایت استفاده کند به نوار آدرس نمی‌رود؛ با این حال ممکن است گاهی کلیدی را که می‌خواستی برای خود سایت باشد بگیرد.</p>
+      </div>
+
+      <div class="group">
+        <h3>تبدیل تاریخ به شمسی</h3>
+        <div class="card">
+          <label class="setting"><span class="stext"><b>نمایش تاریخ شمسی کنار متن انتخاب‌شده</b><small>وقتی متن انتخاب‌شده تاریخ میلادی باشد، پاپ‌آپ کوچکی نشان داده می‌شود</small></span><input type="checkbox" id="dateConvert"></label>
+        </div>
+        <p class="hint">مثلاً با موس روی «Oct 29, 2026» یا «2020-05-28» یا «AUGUST 17» دو بار کلیک و بکش و رها کن؛ تاریخ شمسی همان‌جا ظاهر می‌شود. اگر متن تاریخ نباشد هیچ پاپ‌آپی نمی‌آید و کپی کردن مثل همیشه است. وقتی سال در متن نیست، سال جاری (یا اگر هنوز نرسیده، سال قبل) فرض می‌شود. تاریخ‌های مبهم مثل 03/04/2018 (روز/ماه یا ماه/روز؟) تبدیل نمی‌شوند.</p>
+      </div>
+
+      <div class="group">
+        <h3>دانلود از اینستاگرام</h3>
+        <div class="card">
+          <label class="setting"><span class="stext"><b>دکمهٔ دانلود روی پست‌های اینستاگرام</b><small>وقتی پست یا ریل باز است، دکمهٔ «دانلود» گوشهٔ تصویر دیده می‌شود</small></span><input type="checkbox" id="igOn"></label>
+          <div class="setting"><span class="stext"><b>روش دانلود</b><small>اول دانلود مستقیم؛ اگر نشد لینک به ربات تلگرام می‌رود</small></span>
+            <select id="igMode"><option value="auto">اول مستقیم، بعد ربات تلگرام</option><option value="bot">همیشه ربات تلگرام</option></select></div>
+          <div class="setting"><span class="stext"><b>ربات تلگرام</b><small>نام کاربری ربات (بدون @)</small></span>
+            <input type="text" id="igBot" dir="ltr" spellcheck="false" placeholder="instasavejnbot"></div>
+          <div class="setting"><span class="stext"><b>باز شدن ربات</b><small>در Telegram Web لینک خودکار Paste و ارسال می‌شود؛ در برنامهٔ تلگرام فقط چت باز می‌شود</small></span>
+            <select id="igOpen"><option value="web">Telegram Web (خودکار ارسال می‌شود)</option><option value="app">برنامهٔ تلگرام (لینک را خودت Paste کن)</option></select></div>
+        </div>
+        <p class="hint">وقتی دانلود مستقیم ممکن نباشد (مثلاً ویدیوهایی که اینستاگرام اجازهٔ دریافتشان را نمی‌دهد)، لینک پست کپی می‌شود و چت ربات باز می‌شود؛ در حالت Telegram Web لینک خودکار در چت ربات گذاشته و ارسال می‌شود (یک بار باید در web.telegram.org لاگین کنی)؛ در حالت برنامه خودت Paste و ارسال کن. هر ربات دیگری که لینک اینستاگرام را قبول کند را هم می‌توانی اینجا بنویسی.</p>
+      </div>
+
+      <div class="group">
+        <h3>اندازهٔ پاپ‌آپ</h3>
+        <div class="card">
+          <div class="setting"><span class="stext"><b>عرض</b><small>پیکسل</small></span><input type="number" id="popW" min="320" max="4000" step="10"></div>
+          <div class="setting"><span class="stext"><b>ارتفاع</b><small>پیکسل</small></span><input type="number" id="popH" min="240" max="3000" step="10"></div>
+        </div>
+        <p class="hint">روی یک لینک یا روی خود صفحه راست‌کلیک کن و «باز کردن در پاپ‌آپ» را بزن؛ سایت در یک پنجرهٔ کوچک با همین اندازه باز می‌شود (با همان پروفایل و لاگین‌ها). اگر خوشت آمد، دکمهٔ «تبدیل به تب» همان صفحه را همان‌طور که هست به یک تب در پنجرهٔ اصلی می‌برد.</p>
+      </div>
+
+      <div class="group">
+        <h3>هویت مرورگر برای سایت‌ها</h3>
+        <div class="card">
+          <div class="setting"><span class="stext"><b>مرورگر خودم را چه معرفی کند؟</b><small>برای سایت‌هایی که «دستگاه ورود» را نشان می‌دهند</small></span>
+            <select id="identity">
+              <option value="chrome-header">Chrome برای همه، به‌جز گوگل (پیشنهادی)</option>
+              <option value="genuine">واقعی (Electron)</option>
+              <option value="chrome-ua">Chrome برای همه جا، حتی گوگل (آزمایشی)</option>
+            </select>
+          </div>
+        </div>
+        <p class="hint">سایت‌هایی که «دستگاه ورود» را نشان می‌دهند اسم مرورگر را از همین مشخصات می‌خوانند. در حالت پیشنهادی، به همهٔ سایت‌ها به‌جز گوگل (google، youtube و سرویس‌های وابسته) «Chrome» گفته می‌شود و درخواست‌های گوگل اصلاً دست نمی‌خورد، پس لاگین گوگل مثل قبل می‌ماند. حالت «Chrome برای همه جا» بعد از بستن و باز کردن دوبارهٔ مرورگر اعمال می‌شود و ممکن است لاگین گوگل را خراب کند. اگر گوگل پیام «This browser may not be secure» داد، روی حالت پیشنهادی یا «واقعی» بگذار.</p>
+      </div>
+
+      <div class="status" id="generalStatus"></div>
+    </section>
+
+    <!-- 3) Profiles -->
+    <section id="tab-apps" class="panel wide" hidden>
+      <div class="panel-actions"><button id="addAp" type="button" class="primary">+ افزودن برنامه</button></div>
+      <h2>برنامه‌ها</h2>
+      <p class="hint">این‌ها آیکن‌هایی‌اند که کنار دکمه‌های پنجره دیده می‌شوند. هر کدام را می‌توانی نمایش بدهی یا مخفی کنی. «پاپ‌آپ» یعنی با کلیک، به‌جای تب، یک پنجرهٔ کوچک باز می‌شود که در پس‌زمینه هم زنده می‌ماند؛ «بزرگ» پنجره را بزرگ می‌کند و «نقطهٔ آبی» وقتی پیام خوانده‌نشده یا اعلان رسید کنار آیکن می‌آید. پلیر جزو خود مرورگر است و حذف نمی‌شود.</p>
+      <div id="apList"></div>
+      <div class="status" id="apStatus"></div>
+    </section>
+
+    <section id="tab-work" class="panel" hidden>
+      <div class="panel-actions"><button type="button" id="workSave" class="primary">ذخیره</button></div>
+      <h2>مدیریت پروژه <span class="count" id="workCount"></span></h2>
+      <p class="hint">سایت‌هایی که مدیریتشان می‌کنی. با کلید کیف‌کار (💼) کنار ستاره سایت باز را به این فهرست اضافه یا از آن حذف می‌کنی. در هر فضا می‌توانی تعیین کنی آدرس خالی این سایت‌ها خودکار به <b>/admin</b> برود و با کدام نام کاربری (از بخش رمزها) وارد شود.</p>
+
+      <h3>سایت‌های کاری</h3>
+      <div id="workSites"></div>
+
+      <div class="status" id="workStatus"></div>
+
+      <h3 class="spaced3">هر فضا</h3>
+      <div id="workSpaces"></div>
+
+      <h3 class="spaced3">مسیرها</h3>
+      <div class="row fields">
+        <label class="stack">مسیر ورود (مدیریت)<input type="text" id="workAdminPath" dir="ltr"></label>
+        <label class="stack">مسیر وظایف<input type="text" id="workTaskPath" dir="ltr"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="workAutoSubmit"> فرم ورود بعد از پر شدن خودکار فرستاده شود (حداکثر هر یک دقیقه یک بار برای هر سایت)</label>
+    </section>
+
+    <section id="tab-profiles" class="panel" hidden>
+      <div class="panel-actions"><button id="addPf" type="button" class="primary">+ فضای جدید</button></div>
+      <h2>فضاها (Spaces)</h2>
+      <p class="hint">هر فضا یک محیط جدا با کوکی، نشست، Storage و رمزهای خودش است و تب‌های خودش را دارد؛ مثلاً برای یک سایت می‌توانی سه فضا بسازی: «مدیریت»، «ادمین» و «کاربر» و هر کدام را همزمان با اکانت خودش باز داشته باشی. فضای «عمومی» همیشه هست و بقیهٔ سایت‌ها و برنامه‌های بالای صفحه در آن‌اند. در ستون سمت چپ مرورگر روی هر فضا کلیک کن تا تب‌هایش باز شوند؛ راست‌کلیک منوی بیشتری دارد.</p>
+
+      <div id="pfList"></div>
+      <div class="status" id="pfStatus"></div>
+    </section>
+
+    <section id="tab-passwords" class="panel wide" hidden>
+      <div class="panel-actions"><button id="addPw" type="button" class="primary">+ افزودن رمز</button></div>
+      <h2>رمزها</h2>
+      <p class="hint">رمز هر سایت جدا برای هر فضا ذخیره می‌شود و فقط در همان فضا پر می‌شود؛ پس ادمین و مدیر و کاربر یک سایت رمزهای خودشان را دارند. رمز اصلی لازم نیست: رمزها رمزنگاری می‌شوند (AES-256-GCM) و کلیدشان را خود ویندوز (حساب کاربری همین ویندوز) نگه می‌دارد؛ با باز شدن مرورگر همیشه در دسترس‌اند.</p>
+      <div id="pwBody"></div>
+      <div class="status" id="pwStatusMsg"></div>
+    </section>
+
+    <!-- Bookmarks -->
+    <section id="tab-bookmarks" class="panel wide" hidden>
+      <div class="panel-actions"><button id="bmAddFolder" type="button" class="primary">+ پوشه</button><button id="bmAddBookmark" type="button" class="primary">+ بوکمارک</button></div>
+      <h2>بوکمارک‌ها</h2>
+      <label class="check"><input type="checkbox" id="bmBarOn"> نوار بوکمارک زیر نوار آدرس نمایش داده شود (Ctrl+Shift+B)</label>
+      <p class="hint">با ستارهٔ کنار نوار آدرس (یا Ctrl+D) بوکمارک اضافه می‌شود. بوکمارکی که داخل یک پروفایل ذخیره شود، همان‌جا با همان پروفایل (و لاگین‌هایش) باز می‌شود. می‌توانی پوشه بسازی، ویرایش و حذف کنی و با ↑ ↓ ترتیب را عوض کنی.</p>
+      <div id="bmRoot"></div>
+      <div class="actions"><button id="openBookmarks" type="button">باز کردن در صفحهٔ کامل</button></div>
+    </section>
+
+    <!-- Permissions -->
+    <section id="tab-permissions" class="panel" hidden>
+      <h2>مجوز سایت‌ها</h2>
+      <p class="hint">وقتی سایتی بخواهد از دوربین، میکروفون، موقعیت مکانی یا اعلان‌ها استفاده کند، یک پنجره می‌پرسد. اینجا تعیین می‌کنی برای هر مورد چه کار شود و پاسخ‌های ذخیره‌شده را می‌بینی و پاک می‌کنی.</p>
+      <div id="permPolicy" class="polgrid"></div>
+      <div class="status" id="permStatus"></div>
+
+      <h3>پاسخ‌های ذخیره‌شده</h3>
+      <div id="permList"></div>
+      <div class="actions">
+        <button id="permClear" type="button" class="danger">پاک کردن همهٔ پاسخ‌ها</button>
+      </div>
+      <p class="hint">دوربین و میکروفون روی ویندوز باید در Settings > Privacy هم برای برنامه‌های دسکتاپ روشن باشند. موقعیت مکانی در Electron به سرویس Location ویندوز وابسته است و ممکن است در بعضی سایت‌ها کار نکند. اشتراک‌گذاری صفحه (Screen share) هنوز پشتیبانی نمی‌شود.</p>
+    </section>
+
+    <!-- Element blocker -->
+    <section id="tab-blocker" class="panel" hidden>
+      <h2>مسدودسازی عناصر</h2>
+      <label class="check"><input type="checkbox" id="blkOn"> عنصرهای مسدودشده هر بار که سایت باز می‌شود پنهان شوند</label>
+      <p class="hint">روی هر عنصر صفحه راست‌کلیک کن و «مسدود کردن این عنصر» را بزن. عنصر فوراً ناپدید می‌شود و دفعهٔ بعد هم نمایش داده نمی‌شود. این کار فقط عنصر را پنهان می‌کند (مثل انتخاب‌گر عنصر در uBlock)؛ خود صفحه آن را هنوز دانلود می‌کند. سایت‌هایی که اسم عنصرها را مدام عوض می‌کنند ممکن است بعداً دوباره آن را نشان بدهند؛ در آن صورت دوباره مسدودش کن.</p>
+      <div id="blkList"></div>
+      <div class="actions">
+        <button id="blkClear" type="button" class="danger">حذف همهٔ قانون‌ها</button>
+        <span class="status" id="blkStatus"></span>
+      </div>
+    </section>
+
+    <!-- 4) VPN -->
+    <section id="tab-vpn" class="panel" hidden>
+      <div class="panel-actions"><button id="saveVpn" type="button" class="primary">ذخیره</button><button id="upAdd" type="button" class="primary">+ پروکسی جدید</button></div>
+      <h2>VPN (V2rayN)</h2>
+
+      <div class="row">
+        <label><input type="radio" name="mode" value="rules"> بر اساس لیست سایت‌ها</label>
+        <label><input type="radio" name="mode" value="all-proxy"> همه با VPN</label>
+        <label><input type="radio" name="mode" value="all-direct"> همه مستقیم</label>
+      </div>
+
+      <div class="row fields">
+        <label>نوع
+          <select id="type">
+            <option value="socks5">SOCKS5</option>
+            <option value="http">HTTP</option>
+          </select>
+        </label>
+        <label>آدرس <input id="host" type="text" dir="ltr" spellcheck="false"></label>
+        <label>پورت <input id="port" type="number" min="1" max="65535" dir="ltr"></label>
+        <button id="test" type="button">تست اتصال</button>
+        <span id="testResult"></span>
+      </div>
+      <p class="hint">پورت معمول V2rayN برای SOCKS برابر ۱۰۸۰۸ و برای HTTP برابر ۱۰۸۰۹ است. آدرس‌های محلی (localhost و 127.0.0.1) همیشه مستقیم باز می‌شوند.</p>
+
+      <h3>پروکسی فعال</h3>
+      <div class="row fields">
+        <select id="activeUp"></select>
+        <span class="muted">مسیر «با VPN» از همین پروکسی استفاده می‌کند. از دکمهٔ 🛡 کنار نوار آدرس هم می‌توانی عوضش کنی.</span>
+      </div>
+
+      <h3>اجرای خودکار V2rayN</h3>
+      <div class="row fields">
+        <input id="v2path" type="text" dir="ltr" class="wide" placeholder="C:\v2rayN\v2rayN.exe" spellcheck="false">
+        <button id="v2pick" type="button">انتخاب فایل…</button>
+        <button id="v2run" type="button">اجرا و تست</button>
+      </div>
+      <label class="check"><input type="checkbox" id="v2auto"> وقتی HadiBrowser باز می‌شود، V2rayN هم اجرا شود (اگر از قبل باز نیست)</label>
+      <p class="hint">مرورگر صبر می‌کند تا پورت پروکسی آماده شود و بعد تب‌ها را باز می‌کند. بعد از تغییر مسیر، دکمهٔ ذخیره را بزن.</p>
+      <div class="status" id="v2status"></div>
+
+      <div id="rulesBox">
+        <div class="row fields">
+          <label>سایتی که در هیچ‌کدام از دو لیست نیست:
+            <select id="fallback">
+              <option value="direct">مستقیم</option>
+              <option value="proxy">با VPN</option>
+            </select>
+          </label>
+        </div>
+        <div class="lists">
+          <div>
+            <h3>سایت‌هایی که با VPN باز شوند</h3>
+            <textarea id="proxySites" dir="ltr" spellcheck="false"></textarea>
+          </div>
+          <div>
+            <h3>سایت‌هایی که مستقیم باز شوند (بدون VPN)</h3>
+            <textarea id="directSites" dir="ltr" spellcheck="false"></textarea>
+          </div>
+        </div>
+        <p class="hint">هر خط یک دامنه. زیردامنه‌ها هم شامل می‌شوند (youtube.com شامل www.youtube.com هم هست). مثال: <bdi dir="ltr">my.gov.ir</bdi> یا <bdi dir="ltr">*.ir</bdi>. اگر یک سایت با چند قانون جور شود، قانون دقیق‌تر (طولانی‌تر) برنده است. این قوانین برای همهٔ پروفایل‌ها یکسان است.</p>
+      </div>
+
+      <span class="status" id="vpnStatus"></span>
+
+      <h2 class="spaced">پروکسی سرورها (شرکت، یا هر پروکسی دیگر)</h2>
+      <p class="hint">هر پروکسی HTTP / HTTPS / SOCKS5 را (با یا بدون نام کاربری و رمز) اینجا ذخیره کن و از لیست «پروکسی فعال» یا دکمهٔ سپر 🛡 کنار نوار آدرس انتخابش کن. رمز با کلید حساب ویندوز رمز می‌شود. Chromium از SOCKS5 با نام کاربری پشتیبانی نمی‌کند؛ برای پروکسی‌های رمزدار نوع HTTP یا HTTPS را بزن. برای پروکسی شرکت که در تنظیمات ویندوز ثبت شده، ساده‌تر است گزینهٔ «پروکسی سیستم ویندوز» را در لیست «پروکسی فعال» انتخاب کنی؛ آن‌وقت لیست استثناها و آدرس خودکار ویندوز هم همان‌طور که در Chrome کار می‌کند اعمال می‌شود.</p>
+      <div id="upList"></div>
+    </section>
+
+    <!-- 5) Local servers -->
+    <section id="tab-servers" class="panel" hidden>
+      <div class="panel-actions"><button id="svAdd" type="button" class="primary">+ سرور جدید</button></div>
+      <h2>سرورهای محلی</h2>
+      <p class="hint">سایت‌های محلی‌ات را بدون Simple Web Server اجرا کن. آدرس IP، پورت و پوشهٔ سایت را بنویس؛ اگر «اجرای خودکار» روشن باشد با باز شدن مرورگر سرور هم بالا می‌آید. این سرور فایل‌های ثابت (HTML، عکس، صدا، ویدیو) را نشان می‌دهد و از پخش با جلو و عقب کردن (Range) پشتیبانی می‌کند. اگر Simple Web Server روی همان پورت باز است، اول آن را ببند.</p>
+      <div id="svList"></div>
+    </section>
+
+    <!-- Downloads + history -->
+    <section id="tab-downloads" class="panel" hidden>
+      <div class="panel-actions"><button id="saveDl" type="button" class="primary">ذخیره</button></div>
+      <h2>دانلود</h2>
+      <div class="row fields">
+        <label>پوشهٔ دانلود: <input id="dlDir" type="text" dir="ltr" class="wide" placeholder="خالی = پوشهٔ Downloads ویندوز" spellcheck="false"></label>
+        <button id="dlPick" type="button">انتخاب پوشه…</button>
+      </div>
+      <label class="check"><input type="checkbox" id="dlAsk"> هر بار محل ذخیرهٔ فایل را بپرس</label>
+
+      <h3>Free Download Manager (FDM)</h3>
+      <label class="check"><input type="checkbox" id="fdmOn"> دانلودها را به FDM بده</label>
+      <div class="row fields">
+        <input id="fdmPath" type="text" dir="ltr" class="wide" placeholder="C:\Program Files\Softdeluxe\Free Download Manager\fdm.exe" spellcheck="false">
+        <button id="fdmPick" type="button">انتخاب فایل…</button>
+        <button id="fdmDetect" type="button">پیدا کردن خودکار</button>
+        <button id="fdmTest" type="button">باز کردن FDM</button>
+      </div>
+      <div class="row fields">
+        <label>فقط فایل‌های بزرگ‌تر از <input id="fdmMin" type="number" min="0" dir="ltr"> مگابایت (۰ = همه)</label>
+      </div>
+      <h3>سایت‌هایی که FDM برایشان استفاده نشود</h3>
+      <textarea id="fdmExclude" dir="ltr" spellcheck="false"></textarea>
+      <p class="hint">وقتی روشن باشد، هر دانلود به‌جای مرورگر به FDM داده می‌شود (همان کاری که افزونهٔ FDM در Chrome می‌کند). FDM لاگین و کوکی مرورگر را نمی‌بیند، پس برای سایت‌هایی که فایلشان فقط بعد از لاگین دانلود می‌شود (مثل ChatGPT، Claude، Instagram) در لیست بالا بگذار تا با دانلود خود مرورگر بیاید. فایل‌هایی که خود صفحه می‌سازد (blob:) همیشه با مرورگر دانلود می‌شوند.</p>
+      <div class="actions">
+        <button id="openDownloads" type="button">باز کردن صفحهٔ دانلودها</button>
+        <span class="status" id="dlStatus"></span>
+      </div>
+
+      <h2 class="spaced">تاریخچه</h2>
+      <label class="check"><input type="checkbox" id="hsOn"> تاریخچهٔ صفحه‌ها ثبت شود</label>
+      <p class="hint" id="hsCount"></p>
+      <div class="actions wrap">
+        <button id="openHistory" type="button">باز کردن تاریخچه</button>
+        <button data-clear="today" type="button" class="danger">پاک کردن امروز</button>
+        <button data-clear="week" type="button" class="danger">پاک کردن ۷ روز اخیر</button>
+        <button data-clear="all" type="button" class="danger">پاک کردن همه</button>
+      </div>
+    </section>
+
+    <!-- 6) Session / Cookie / Storage + backup -->
+    <section id="tab-data" class="panel" hidden>
+      <h2>نشست، کوکی و Storage</h2>
+      <p class="hint">این اطلاعات روی دیسک ذخیره می‌شوند. به‌خاطر امنیت، مقدار کوکی‌ها نمایش داده نمی‌شود، فقط نام و تعداد.</p>
+      <div class="box">
+        <h3>پوشهٔ داده‌ها</h3>
+        <p class="hint">همهٔ اطلاعات مرورگر (تنظیمات، رمزها، پروفایل‌ها، تاریخچه، پشتیبان) در این پوشه است؛ یعنی همان <span dir="ltr">%APPDATA%\HadiBrowser</span>.</p>
+        <div class="row fields">
+          <input id="dataDirPath" type="text" dir="ltr" readonly spellcheck="false">
+          <button id="dataDirOpen" type="button" class="primary">باز کردن پوشه</button>
+          <button id="dataDirCopy" type="button">کپی مسیر</button>
+        </div>
+        <div class="status" id="dataDirStatus"></div>
+      </div>
+      <div class="row fields">
+        <label>پروفایل: <select id="dataProfile"></select></label>
+      </div>
+
+      <div id="cards" class="cards"></div>
+
+      <div class="actions wrap">
+        <button id="refresh" type="button">بروزرسانی</button>
+        <button id="clearCache" type="button">پاک کردن کش</button>
+        <button id="clearStorage" type="button">پاک کردن Storage سایت‌ها</button>
+        <button id="clearCookies" type="button" class="danger">پاک کردن همهٔ کوکی‌ها</button>
+        <span class="status" id="dataStatus"></span>
+      </div>
+      <p class="hint">پاک کردن کوکی‌ها یعنی از همهٔ سایت‌های این پروفایل خارج می‌شوی.</p>
+      <p class="hint" id="profileDir" dir="ltr"></p>
+    </section>
+
+    <!-- 7) About -->
+    <section id="tab-about" class="panel" hidden>
+      <div class="about">
+        <img src="../icon.png" alt="" width="96" height="96">
+        <h2>HadiBrowser</h2>
+        <div class="version" id="version"></div>
+        <div class="built" id="built"></div>
+        <div class="uptodate" id="updStatus"></div>
+        <div class="actions"><button id="updCheck" type="button">بررسی به‌روزرسانی</button></div>
+        <div class="engine" id="engine" dir="ltr"></div>
+      </div>
+      <h2 class="spaced">گزارش خطا و بازیابی</h2>
+      <p class="hint" id="logInfo"></p>
+      <p class="hint">اگر مرورگر ناگهانی بسته شود (قطع برق، خطا یا خاموش شدن ویندوز)، دفعهٔ بعد تب‌ها برمی‌گردند. تب‌هایی که از کار بیفتند صفحهٔ «بارگذاری دوباره» نشان می‌دهند و همهٔ این رویدادها در یک فایل گزارش ثبت می‌شوند.</p>
+      <div class="actions wrap">
+        <button id="logOpen" type="button">باز کردن پوشهٔ گزارش‌ها</button>
+        <button id="logShow" type="button">نمایش آخرین گزارش‌ها</button>
+        <button id="logCopy" type="button">کپی گزارش</button>
+        <span class="status" id="logStatus"></span>
+      </div>
+      <pre class="log" id="logBox" hidden></pre>
+    </section>
+  </main>
+  <script src="../bookmarks/manager.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

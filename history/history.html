@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>تاریخچه</title>
+  <link rel="stylesheet" href="history.css">
+  <link rel="stylesheet" href="../fluent/fluent.css">
+  <link rel="stylesheet" href="history-pad.css">
+  <script src="../i18n/en.js"></script>
+  <script src="../i18n/core.js"></script>
+  <script src="../i18n/i18n.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>تاریخچه</h1>
+      <div class="tools">
+        <input id="q" type="text" placeholder="جستجو در تاریخچه…" spellcheck="false">
+        <select id="prof"></select>
+        <button id="clear" type="button" class="danger">پاک کردن…</button>
+        <span id="clearOpts" hidden>
+          <button data-range="today" type="button" class="danger">امروز</button>
+          <button data-range="week" type="button" class="danger">۷ روز اخیر</button>
+          <button data-range="all" type="button" class="danger">همه</button>
+        </span>
+      </div>
+    </header>
+    <div class="layout">
+      <aside class="cal">
+        <div class="calhead">
+          <button id="calPrev" type="button" title="ماه قبل">→</button>
+          <div id="calTitle"></div>
+          <button id="calNext" type="button" title="ماه بعد">←</button>
+        </div>
+        <div id="calWeek" class="calgrid weekdays"></div>
+        <div id="calDays" class="calgrid"></div>
+        <div class="calfoot">
+          <button id="calToday" type="button">امروز</button>
+          <button id="calAll" type="button">همهٔ روزها</button>
+          <button id="calType" type="button" title="تغییر نوع تقویم"></button>
+        </div>
+        <p class="calhint">روزهایی که نقطه دارند در آن‌ها صفحه‌ای باز کرده‌ای. روی یک روز کلیک کن تا فقط تاریخچهٔ همان روز نمایش داده شود.</p>
+      </aside>
+
+      <section class="listcol">
+        <div id="dayBar" hidden><span id="dayLabel"></span><button id="dayClear" type="button">✕ نمایش همه</button></div>
+        <div id="list"></div>
+        <div class="more"><button id="more" type="button" hidden>نمایش بیشتر</button></div>
+        <p id="empty" class="empty" hidden>چیزی پیدا نشد.</p>
+      </section>
+    </div>
+  </main>
+  <script src="history.js"></script>
+</body>
+</html>
