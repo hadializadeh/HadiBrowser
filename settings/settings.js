@@ -90,22 +90,7 @@ function iconize() {
     el.classList.add('ibtn');
   }
 }
-document.addEventListener('DOMContentLoaded', () => {
-  iconize();
-  // v44: settings backup
-  const ex = document.getElementById('sbExport');
-  const im = document.getElementById('sbImport');
-  if (ex) ex.addEventListener('click', async () => {
-    const r = await bapi.sbExport();
-    if (r && r.ok) toast(true, 'پشتیبان ذخیره شد');
-    else if (r && r.error) toast(false, r.error);
-  });
-  if (im) im.addEventListener('click', async () => {
-    const r = await bapi.sbImport();
-    if (r && r.ok) toast(true, 'تنظیمات بازگردانی شد');
-    else if (r && r.error) toast(false, r.error);
-  });
-});
+document.addEventListener('DOMContentLoaded', iconize);
 if (document.readyState !== 'loading') iconize();
 
 // v34: ONE pattern for every kind of "add" (app, space, password, local server, proxy, project site, bookmark):
@@ -159,7 +144,6 @@ const loaded = {};
 function openTab(name) {
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.panel').forEach((p) => { p.hidden = p.id !== 'tab-' + name; });
-  if (name === 'data') loadDataDir();
   if (name === 'apps') loadApps();
   if (name === 'profiles') loadProfiles();
   if (name === 'passwords') loadPasswords();
@@ -167,10 +151,8 @@ function openTab(name) {
   if (name === 'bookmarks') loadBookmarksTab();
   if (name === 'blocker') loadBlocker();
   if (name === 'vpn') loadUpstreams();
-  if (name === 'downloads') loadDownloadsTab();
   if (name === 'servers') loadServers();
   if (name === 'work') loadWork();
-  if (name === 'data') loadProfilesForData().then(loadData);
   if (name === 'about') { if (!loaded.about) { loaded.about = true; loadAbout(); } loadLogInfo(); }
 }
 document.querySelectorAll('#nav button').forEach((b) => b.addEventListener('click', () => openTab(b.dataset.tab)));
@@ -629,107 +611,6 @@ $('#svAdd').addEventListener('click', () => {
   openModal('سرور جدید', (close) => [serverCard(draft, { done: close, cancel: close })], { wide: true });
 });
 
-// ------------------------------------------------------------ session / cookie / storage
-const fmtSize = (n) => {
-  if (n < 1024) return n + ' B';
-  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
-  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
-  return (n / 1073741824).toFixed(2) + ' GB';
-};
-let overview = null;
-const curProfile = () => $('#dataProfile').value || null;
-
-async function loadProfilesForData() {
-  const l = await bapi.pfList();
-  const sel = $('#dataProfile');
-  const keep = sel.value;
-  sel.textContent = '';
-  const def = mk('option', '', 'پیش‌فرض (بدون پروفایل)'); def.value = '';
-  sel.appendChild(def);
-  for (const p of l.profiles) { const o = mk('option', '', p.name); o.value = p.id; sel.appendChild(o); }
-  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : '';
-}
-$('#dataProfile').addEventListener('change', loadData);
-
-function card(k, v) {
-  const d = mk('div', 'card');
-  const b = mk('div', 'v', String(v)); b.dir = 'ltr';
-  d.append(mk('div', 'k', k), b);
-  return d;
-}
-
-function renderDomains() {
-  const box = $('#domains');
-  box.textContent = '';
-  const f = $('#filter').value.trim().toLowerCase();
-  for (const g of overview.domains) {
-    if (f && !g.domain.includes(f)) continue;
-    const det = mk('details', 'dom');
-    const sum = mk('summary');
-    const meta = mk('span', 'meta', `${g.count} کوکی` + (g.session ? ` (${g.session} نشست)` : ''));
-    const del = ibtn('trash', 'حذف', 'del'); del.type = 'button';
-    del.addEventListener('click', async (e) => {
-      e.preventDefault();
-      if (!confirm(`کوکی‌های ${g.domain} حذف شوند؟`)) return;
-      await bapi.deleteDomain(g.domain, curProfile());
-      loadData();
-    });
-    sum.append(mk('span', 'name', g.domain), meta, del);
-    det.append(sum, mk('div', 'names', g.names.join(', ')));
-    box.appendChild(det);
-  }
-}
-
-async function loadData() {
-  overview = await bapi.dataOverview(curProfile());
-  if (!overview) return;
-  const c = $('#cards');
-  c.textContent = '';
-  c.append(
-    card('کل کوکی‌ها', overview.total),
-    card('سایت‌ها', overview.domains.length),
-    card('کوکی‌های دائمی', overview.persistent),
-    card('کوکی‌های نشست', overview.session),
-    card('Local Storage', fmtSize(overview.sizes.localStorage)),
-    card('Session Storage', fmtSize(overview.sizes.sessionStorage)),
-    card('IndexedDB', fmtSize(overview.sizes.indexedDB)),
-    card('Service Worker', fmtSize(overview.sizes.serviceWorkers)),
-    card('کش', fmtSize(overview.sizes.cache))
-  );
-  $('#profileDir').textContent = 'پوشهٔ داده: ' + overview.profileDir;
-}
-
-$('#refresh').addEventListener('click', loadData);
-async function clearKind(kind, question) {
-  if (!confirm(question)) return;
-  const ok = await bapi.clearData(kind, curProfile());
-  flash($('#dataStatus'), ok, ok ? 'انجام شد' : 'انجام نشد');
-  loadData();
-}
-$('#clearCache').addEventListener('click', () => clearKind('cache', 'کش پاک شود؟'));
-$('#clearStorage').addEventListener('click', () => clearKind('storage', 'Storage سایت‌ها (Local Storage، IndexedDB و …) پاک شود؟ ممکن است بعضی سایت‌ها اطلاعاتشان را از دست بدهند.'));
-$('#clearCookies').addEventListener('click', () => clearKind('cookies', 'همهٔ کوکی‌های این پروفایل پاک شوند؟ از همهٔ سایت‌ها خارج می‌شوی.'));
-
-// ------------------------------------------------------------ v14: data folder (%APPDATA%\HadiBrowser)
-async function loadDataDir() {
-  $('#dataDirPath').value = (await bapi.dataDir()) || '';
-}
-$('#dataDirOpen').addEventListener('click', async () => {
-  const ok = await bapi.bkOpenFolder();
-  flash($('#dataDirStatus'), !!ok, ok ? 'پوشه باز شد' : 'باز نشد');
-});
-$('#dataDirCopy').addEventListener('click', async () => {
-  const v = $('#dataDirPath').value;
-  try {
-    await navigator.clipboard.writeText(v);
-    flash($('#dataDirStatus'), true, 'مسیر کپی شد');
-  } catch {
-    $('#dataDirPath').select();
-    flash($('#dataDirStatus'), false, 'کپی نشد؛ مسیر انتخاب شد، Ctrl+C بزن');
-  }
-});
-
-
 // ------------------------------------------------------------ permissions
 const PERM_ROWS = [
   ['camera', 'دوربین'], ['microphone', 'میکروفون'], ['geolocation', 'موقعیت مکانی'],
@@ -858,37 +739,7 @@ $('#upAdd').addEventListener('click', () => {
   openModal('پروکسی جدید', (close) => [upCard(upDraft, { done: close, cancel: close })], { wide: true });
 });
 
-// ------------------------------------------------------------ downloads / Downloader / history
-function fillDownloads(s) {
-  if (!s.downloads) return;
-  $('#dlDir').value = s.downloads.dir || '';
-  $('#dlAsk').checked = !!s.downloads.ask;
-  $('#hsOn').checked = !!s.history.enabled;
-  $('#hsCount').textContent = `${s.history.count} صفحه در تاریخچه ثبت شده است.`;
-}
-async function loadDownloadsTab() {
-  const s = await bapi.getSettings();
-  if (s) fillDownloads(s);
-}
-$('#dlPick').addEventListener('click', async () => { const p = await bapi.dlPickDir(); if (p) $('#dlDir').value = p; });
-$('#openDownloader').addEventListener('click', () => bapi.hdlOpenApp());
-$('#saveDl').addEventListener('click', async () => {
-  const ok = await bapi.saveSettings({
-    downloads: { dir: $('#dlDir').value, ask: $('#dlAsk').checked },
-    history: { enabled: $('#hsOn').checked }
-  });
-  flash($('#dlStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
-  if (ok) loadDownloadsTab();
-});
-$('#openDownloads').addEventListener('click', () => bapi.pgOpen('downloads'));
-$('#openHistory').addEventListener('click', () => bapi.pgOpen('history'));
-document.querySelectorAll('[data-clear]').forEach((b) =>
-  b.addEventListener('click', async () => {
-    if (!confirm('تاریخچه پاک شود؟')) return;
-    await bapi.hsClear(b.dataset.clear);
-    loadDownloadsTab();
-  })
-);
+// (v49) downloads moved to the Downloader app; history, cookies, session and storage settings live on hadi://history
 
 // ------------------------------------------------------------ bookmarks tab
 let bmMgr = null;

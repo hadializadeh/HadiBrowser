@@ -444,6 +444,7 @@ function mergeCfg(saved) {
     d.takeOver = d.takeOver !== false;
     d.autoOpen = d.autoOpen !== false;
     d.dir = typeof d.dir === 'string' ? d.dir : '';
+    if (!d.dir && c.downloads && c.downloads.dir) d.dir = c.downloads.dir; // v49: one folder for the Downloader and the browser's own downloads
   }
   delete c.fdm; // v46: the hand-over to Free Download Manager is gone
   for (const k of ['profiles', 'profileSites', 'servers']) if (!Array.isArray(c[k])) c[k] = clone(DEFAULTS[k]);
@@ -3843,7 +3844,8 @@ ipcMain.on('ui:findClose', (e) => fromUI(e) && closeFind());
 ipcMain.on('ui:toggleSite', (e) => fromUI(e) && toggleSite());
 
 // ---------------------------------------------------------------- IPC (settings page)
-const fromSettings = (e) => isSettingsUrl(e.sender.getURL());
+// v49: the history page now also holds history / cookie / session / storage settings and the backup, so it may use the same calls
+const fromSettings = (e) => isSettingsUrl(e.sender.getURL()) || isHistoryUrl(e.sender.getURL());
 const hex = (n) => crypto.randomBytes(n).toString('hex');
 const cleanName = (x, fallback) => String(x || '').trim().slice(0, 30) || fallback;
 const sesArg = (profileId) => sessionOf(profileId);
@@ -5031,7 +5033,7 @@ function hdlAddFromTab(tab, url) {
   if (cfg.downloader.autoOpen) hdlOpenApp();
 }
 const hdlGuard = (e) => fromDownloader(e) && !!hdl;
-ipcMain.handle('hdl:list', (e) => (hdlGuard(e) ? { jobs: hdl.list(), settings: cfg.downloader, dir: hdlDir() } : null));
+ipcMain.handle('hdl:list', (e) => (hdlGuard(e) ? { jobs: hdl.list(), settings: { ...cfg.downloader, askNative: !!cfg.downloads.ask }, dir: hdlDir() } : null));
 ipcMain.handle('hdl:add', (e, o) => {
   if (!hdlGuard(e) || !o) return { ok: false };
   const urls = (Array.isArray(o.urls) ? o.urls : []).map((u) => String(u || '').trim()).filter(Boolean);
@@ -5082,10 +5084,11 @@ ipcMain.handle('hdl:setSettings', (e, d) => {
   if (d.maxActive !== undefined) c.maxActive = Math.max(1, Math.min(8, parseInt(d.maxActive, 10) || 3));
   if (d.minMB !== undefined) c.minMB = Math.max(0, Math.min(100000, parseInt(d.minMB, 10) || 0));
   if (d.dir !== undefined) c.dir = String(d.dir || '').trim().slice(0, 600);
+  if (d.askNative !== undefined) cfg.downloads.ask = !!d.askNative; // the browser's own (small) downloads: ask where to save
   if (d.excludeSites !== undefined) c.excludeSites = proxyLib.cleanList(d.excludeSites);
   writeCfg();
   hdl.schedule();
-  return { settings: c, dir: hdlDir() };
+  return { settings: { ...c, askNative: !!cfg.downloads.ask }, dir: hdlDir() };
 });
 // the settings page / downloads page can open the Downloader
 ipcMain.handle('hdl:openApp', (e) => {

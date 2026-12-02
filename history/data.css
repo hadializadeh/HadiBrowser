@@ -1,0 +1,24 @@
+/* v49: settings and data (history, session, cookies, storage, backup) on the history page */
+.views { display: flex; gap: 6px; background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 3px; }
+.views button { height: 30px; border: 0; border-radius: 16px; padding: 0 16px; background: transparent; }
+.views button.on { background: var(--accent); color: #fff; }
+.views button:hover:not(.on) { background: var(--hover); }
+#dataView[hidden], #histTools[hidden], #histView[hidden] { display: none; }
+#dataView .box { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
+#dataView h2 { margin: 0 0 10px; font-size: 16px; }
+#dataView .hint { color: var(--muted); font-size: 12.5px; line-height: 1.9; margin: 6px 0; }
+#dataView .check { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+#dataView input[type=checkbox] { width: 18px; height: 18px; padding: 0; accent-color: var(--accent); }
+#dataView .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+#dataView .row input[type=text] { flex: 1; min-width: 240px; }
+#dataView .row select { min-width: 220px; }
+#dataView .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+#dataView button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+#dataView .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; }
+#dataView .card { background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+#dataView .card .k { color: var(--muted); font-size: 12px; }
+#dataView .card .v { font-size: 17px; font-weight: 600; margin-top: 2px; }
+#dataView .status { color: var(--muted); font-size: 12.5px; }
+.toast { position: fixed; bottom: 22px; right: 22px; padding: 9px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--accent); z-index: 10; }
+.toast.tbad { border-color: var(--bad); color: var(--bad); }
+.toast[hidden] { display: none; }

@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="history.css">
   <link rel="stylesheet" href="../fluent/fluent.css">
   <link rel="stylesheet" href="history-pad.css">
+  <link rel="stylesheet" href="data.css">
   <script src="../i18n/en.js"></script>
   <script src="../i18n/core.js"></script>
   <script src="../i18n/i18n.js"></script>
@@ -14,8 +15,12 @@
 <body>
   <main>
     <header>
-      <h1>تاریخچه</h1>
-      <div class="tools">
+      <h1 id="pageTitle">تاریخچه</h1>
+      <div class="views" role="tablist">
+        <button id="vHist" type="button" class="on">تاریخچه</button>
+        <button id="vData" type="button">تنظیمات و داده‌ها</button>
+      </div>
+      <div class="tools" id="histTools">
         <input id="q" type="text" placeholder="جستجو در تاریخچه…" spellcheck="false">
         <select id="prof"></select>
         <button id="clear" type="button" class="danger">پاک کردن…</button>
@@ -26,7 +31,7 @@
         </span>
       </div>
     </header>
-    <div class="layout">
+    <div class="layout" id="histView">
       <aside class="cal">
         <div class="calhead">
           <button id="calPrev" type="button" title="ماه قبل">→</button>
@@ -50,7 +55,60 @@
         <p id="empty" class="empty" hidden>چیزی پیدا نشد.</p>
       </section>
     </div>
+
+    <!-- settings and data: history, session, cookies, storage, backup (moved here from Settings in v49) -->
+    <div id="dataView" hidden>
+      <section class="box">
+        <h2>تاریخچه</h2>
+        <label class="check"><input type="checkbox" id="hsOn"> تاریخچهٔ صفحه‌ها ثبت شود</label>
+        <p class="hint" id="hsCount"></p>
+        <div class="actions">
+          <button data-clear="today" type="button" class="danger">پاک کردن امروز</button>
+          <button data-clear="week" type="button" class="danger">پاک کردن ۷ روز اخیر</button>
+          <button data-clear="all" type="button" class="danger">پاک کردن همه</button>
+        </div>
+      </section>
+
+      <section class="box">
+        <h2>نشست، کوکی و Storage</h2>
+        <p class="hint">این اطلاعات روی دیسک ذخیره می‌شوند. به‌خاطر امنیت، مقدار کوکی‌ها نمایش داده نمی‌شود، فقط نام و تعداد.</p>
+        <div class="row">
+          <label>پروفایل: <select id="dataProfile"></select></label>
+        </div>
+        <div id="cards" class="cards"></div>
+        <div class="actions">
+          <button id="refresh" type="button">بروزرسانی</button>
+          <button id="clearCache" type="button">پاک کردن کش</button>
+          <button id="clearStorage" type="button">پاک کردن Storage سایت‌ها</button>
+          <button id="clearCookies" type="button" class="danger">پاک کردن همهٔ کوکی‌ها</button>
+          <span class="status" id="dataStatus"></span>
+        </div>
+        <p class="hint">پاک کردن کوکی‌ها یعنی از همهٔ سایت‌های این پروفایل خارج می‌شوی.</p>
+        <p class="hint" id="profileDir" dir="ltr"></p>
+      </section>
+
+      <section class="box">
+        <h2>پوشهٔ داده‌ها</h2>
+        <p class="hint">همهٔ اطلاعات مرورگر (تنظیمات، رمزها، پروفایل‌ها، تاریخچه، پشتیبان) در این پوشه است؛ یعنی همان <span dir="ltr">%APPDATA%\HadiBrowser</span>.</p>
+        <div class="row">
+          <input id="dataDirPath" type="text" dir="ltr" readonly spellcheck="false">
+          <button id="dataDirOpen" type="button" class="primary">باز کردن پوشه</button>
+          <button id="dataDirCopy" type="button">کپی مسیر</button>
+        </div>
+      </section>
+
+      <section class="box">
+        <h2>پشتیبان تنظیمات</h2>
+        <p class="hint">همهٔ تنظیمات (ظاهر، برنامه‌ها، فضاها، بوکمارک‌ها، سایت‌های کاری، مجوزها و ...) را در یک فایل ذخیره می‌کند تا روی کامپیوتر دیگر یا بعد از نصب دوباره برگردانی. <b>رمزها، تب‌های باز، پوشه‌های همین کامپیوتر و رمز پروکسی‌ها در فایل نیست</b>؛ رمزها را با «دریافت فایل رمزها» در بخش رمزها منتقل کن. پوشهٔ پیش‌فرض ذخیره، پوشهٔ پی‌کلود (اگر باشد) است.</p>
+        <div class="actions">
+          <button id="sbExport" type="button" class="primary">ذخیرهٔ پشتیبان</button>
+          <button id="sbImport" type="button">بازگردانی از فایل</button>
+        </div>
+      </section>
+      <div id="toast" class="toast" hidden></div>
+    </div>
   </main>
   <script src="history.js"></script>
+  <script src="data.js"></script>
 </body>
 </html>

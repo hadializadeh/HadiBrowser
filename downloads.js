@@ -85,7 +85,8 @@ function attach(ses, profileId) {
       return;
     }
 
-    const dir = cfg.downloads.dir && fs.existsSync(cfg.downloads.dir) ? cfg.downloads.dir : app.getPath('downloads');
+    const pref = (cfg.downloader && cfg.downloader.dir) || cfg.downloads.dir; // v49: the Downloader's folder
+    const dir = pref && fs.existsSync(pref) ? pref : app.getPath('downloads');
     const rec = {
       id: nextId++, filename: name, url, path: '', state: 'progressing',
       received: 0, total: item.getTotalBytes(), start: Date.now(), end: 0, profile: profileId || null, seen: false
@@ -192,7 +193,8 @@ function show(id) {
 }
 function openDir() {
   const cfg = ctx.cfg();
-  const dir = cfg.downloads.dir && fs.existsSync(cfg.downloads.dir) ? cfg.downloads.dir : app.getPath('downloads');
+  const pref = (cfg.downloader && cfg.downloader.dir) || cfg.downloads.dir; // v49: the Downloader's folder
+    const dir = pref && fs.existsSync(pref) ? pref : app.getPath('downloads');
   shell.openPath(dir);
 }
 

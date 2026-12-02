@@ -31,8 +31,6 @@
       <button data-tab="blocker"><span class="nav-icon">⊘</span><span>مسدودسازی عناصر</span></button>
       <button data-tab="vpn"><span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8 4.8 5.7v5.7c0 4.5 3 8 7.2 9.7 4.2-1.7 7.2-5.2 7.2-9.7V5.7z"/><path d="m8.6 12.1 2.4 2.5 4.4-5"/></svg></span><span>VPN</span></button>
       <button data-tab="servers"><span class="nav-icon">⌘</span><span>سرورهای محلی</span></button>
-      <button data-tab="downloads"><span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10.2M7.6 10.2 12 14.6l4.4-4.4"/><path d="M5 18.6h14"/></svg></span><span>دانلود و تاریخچه</span></button>
-      <button data-tab="data"><span class="nav-icon">◫</span><span>نشست، کوکی و Storage</span></button>
       <button data-tab="about"><span class="nav-icon">ⓘ</span><span>درباره ما</span></button>
     </nav>
   </aside>
@@ -363,73 +361,6 @@
     </section>
 
     <!-- Downloads + history -->
-    <section id="tab-downloads" class="panel" hidden>
-      <div class="panel-actions"><button id="saveDl" type="button" class="primary">ذخیره</button></div>
-      <h2>دانلود</h2>
-      <div class="row fields">
-        <label>پوشهٔ دانلود: <input id="dlDir" type="text" dir="ltr" class="wide" placeholder="خالی = پوشهٔ Downloads ویندوز" spellcheck="false"></label>
-        <button id="dlPick" type="button">انتخاب پوشه…</button>
-      </div>
-      <label class="check"><input type="checkbox" id="dlAsk"> هر بار محل ذخیرهٔ فایل را بپرس</label>
-
-      <h3>Downloader</h3>
-      <p class="hint">دانلودهای بزرگ (مثل فیلم) با برنامهٔ داخلی <b>Downloader</b> انجام می‌شود: چند اتصال هم‌زمان برای سرعت بیشتر و ادامه دادن بعد از قطع شدن یا بستن مرورگر. اینکه کدام دانلودها را بگیرد، تعداد اتصال‌ها و پوشهٔ ذخیره را داخل خود Downloader (آیکن ⚙ بالای آن) تنظیم کن.</p>
-      <div class="row fields"><button id="openDownloader" type="button">باز کردن Downloader</button></div>
-      <div class="actions">
-        <button id="openDownloads" type="button">باز کردن صفحهٔ دانلودها</button>
-        <span class="status" id="dlStatus"></span>
-      </div>
-
-      <h2 class="spaced">تاریخچه</h2>
-      <label class="check"><input type="checkbox" id="hsOn"> تاریخچهٔ صفحه‌ها ثبت شود</label>
-      <p class="hint" id="hsCount"></p>
-      <div class="actions wrap">
-        <button id="openHistory" type="button">باز کردن تاریخچه</button>
-        <button data-clear="today" type="button" class="danger">پاک کردن امروز</button>
-        <button data-clear="week" type="button" class="danger">پاک کردن ۷ روز اخیر</button>
-        <button data-clear="all" type="button" class="danger">پاک کردن همه</button>
-      </div>
-    </section>
-
-    <!-- 6) Session / Cookie / Storage + backup -->
-    <section id="tab-data" class="panel" hidden>
-      <h2>نشست، کوکی و Storage</h2>
-      <p class="hint">این اطلاعات روی دیسک ذخیره می‌شوند. به‌خاطر امنیت، مقدار کوکی‌ها نمایش داده نمی‌شود، فقط نام و تعداد.</p>
-      <div class="box">
-        <h3>پوشهٔ داده‌ها</h3>
-        <p class="hint">همهٔ اطلاعات مرورگر (تنظیمات، رمزها، پروفایل‌ها، تاریخچه، پشتیبان) در این پوشه است؛ یعنی همان <span dir="ltr">%APPDATA%\HadiBrowser</span>.</p>
-        <div class="row fields">
-          <input id="dataDirPath" type="text" dir="ltr" readonly spellcheck="false">
-          <button id="dataDirOpen" type="button" class="primary">باز کردن پوشه</button>
-          <button id="dataDirCopy" type="button">کپی مسیر</button>
-        </div>
-        <div class="status" id="dataDirStatus"></div>
-      </div>
-      <div class="box">
-        <h3>پشتیبان تنظیمات</h3>
-        <p class="hint">همهٔ تنظیمات (ظاهر، برنامه‌ها، فضاها، بوکمارک‌ها، سایت‌های کاری، مجوزها و ...) را در یک فایل ذخیره می‌کند تا روی کامپیوتر دیگر یا بعد از نصب دوباره برگردانی. <b>رمزها، تب‌های باز، پوشه‌های همین کامپیوتر و رمز پروکسی‌ها در فایل نیست</b>؛ رمزها را با «دریافت فایل رمزها» در بخش رمزها منتقل کن. پوشهٔ پیش‌فرض ذخیره، پوشهٔ پی‌کلود (اگر باشد) است.</p>
-        <div class="row fields">
-          <button id="sbExport" type="button" class="primary">ذخیرهٔ پشتیبان</button>
-          <button id="sbImport" type="button">بازگردانی از فایل</button>
-        </div>
-      </div>
-      <div class="row fields">
-        <label>پروفایل: <select id="dataProfile"></select></label>
-      </div>
-
-      <div id="cards" class="cards"></div>
-
-      <div class="actions wrap">
-        <button id="refresh" type="button">بروزرسانی</button>
-        <button id="clearCache" type="button">پاک کردن کش</button>
-        <button id="clearStorage" type="button">پاک کردن Storage سایت‌ها</button>
-        <button id="clearCookies" type="button" class="danger">پاک کردن همهٔ کوکی‌ها</button>
-        <span class="status" id="dataStatus"></span>
-      </div>
-      <p class="hint">پاک کردن کوکی‌ها یعنی از همهٔ سایت‌های این پروفایل خارج می‌شوی.</p>
-      <p class="hint" id="profileDir" dir="ltr"></p>
-    </section>
-
     <!-- 7) About -->
     <section id="tab-about" class="panel" hidden>
       <div class="about">
