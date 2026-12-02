@@ -2478,6 +2478,7 @@ function showContextMenu(tab, params) {
     add({ label: 'باز کردن لینک در تب پس‌زمینه', click: () => openNew(params.linkURL, false) });
     add({ label: 'باز کردن لینک در پاپ‌آپ', click: () => popupFromTab(tab, params.linkURL) });
     add({ label: 'کپی آدرس لینک', click: () => clipboard.writeText(params.linkURL) });
+    if (/^https?:/i.test(params.linkURL)) add({ label: 'دانلود با Downloader', click: () => hdlAddFromTab(tab, params.linkURL) });
     sep();
   }
   if (params.mediaType === 'image' && params.srcURL) {
@@ -2485,9 +2486,11 @@ function showContextMenu(tab, params) {
     add({ label: 'ذخیرهٔ عکس…', click: () => wc.downloadURL(params.srcURL) });
     add({ label: 'کپی عکس', click: () => wc.copyImageAt(params.x, params.y) });
     add({ label: 'کپی آدرس عکس', click: () => clipboard.writeText(params.srcURL) });
+    if (/^https?:/i.test(params.srcURL)) add({ label: 'دانلود با Downloader', click: () => hdlAddFromTab(tab, params.srcURL) });
     sep();
   } else if ((params.mediaType === 'video' || params.mediaType === 'audio') && /^https?:/i.test(params.srcURL || '')) {
     add({ label: 'کپی آدرس فایل', click: () => clipboard.writeText(params.srcURL) });
+    add({ label: 'دانلود با Downloader', click: () => hdlAddFromTab(tab, params.srcURL) });
     sep();
   }
   if (params.isEditable) {
@@ -4881,6 +4884,19 @@ function hdlTakeOver(o) {
   hdl.add({ url: o.url, name: o.name, referer: o.referer, profile: o.profile || null, ua: sessionOf(o.profile || null).getUserAgent(), fromBrowser: true });
   if (d.autoOpen) hdlOpenApp();
   return true;
+}
+// right-click > "Download with Downloader": the link / picture / video of a page goes to the Downloader with that tab's cookies and space
+function hdlAddFromTab(tab, url) {
+  if (!hdl || !/^https?:\/\//i.test(String(url || ''))) return;
+  let ref = '';
+  try {
+    ref = tab.view.webContents.getURL();
+  } catch {
+    /* none */
+  }
+  const profile = tab.profile || null;
+  hdl.add({ url: String(url), referer: ref, profile, ua: sessionOf(profile).getUserAgent(), fromBrowser: true });
+  if (cfg.downloader.autoOpen) hdlOpenApp();
 }
 const hdlGuard = (e) => fromDownloader(e) && !!hdl;
 ipcMain.handle('hdl:list', (e) => (hdlGuard(e) ? { jobs: hdl.list(), settings: cfg.downloader, dir: hdlDir() } : null));

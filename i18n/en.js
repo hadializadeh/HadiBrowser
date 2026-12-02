@@ -1,6 +1,7 @@
 // English translations. Keys are the original Persian texts; {0} {1} are placeholders.
 (function (g) {
   const EN = {
+"دانلود با Downloader": "Download with Downloader",
 "باز کردن Downloader": "Open Downloader",
 "دانلودهای بزرگ (مثل فیلم) با برنامهٔ داخلی <b>Downloader</b> انجام می‌شود: چند اتصال هم‌زمان برای سرعت بیشتر و ادامه دادن بعد از قطع شدن یا بستن مرورگر. اینکه کدام دانلودها را بگیرد، تعداد اتصال‌ها و پوشهٔ ذخیره را داخل خود Downloader (آیکن ⚙ بالای آن) تنظیم کن.": "Big downloads (like films) are done by the built-in <b>Downloader</b> app: several connections at once for more speed, and resume after a break or after closing the browser. Which downloads it takes, the number of connections and the save folder are set inside Downloader itself (the ⚙ icon at its top).",
 "در Downloader": "In Downloader",
