@@ -372,20 +372,9 @@
       </div>
       <label class="check"><input type="checkbox" id="dlAsk"> هر بار محل ذخیرهٔ فایل را بپرس</label>
 
-      <h3>Free Download Manager (FDM)</h3>
-      <label class="check"><input type="checkbox" id="fdmOn"> دانلودها را به FDM بده</label>
-      <div class="row fields">
-        <input id="fdmPath" type="text" dir="ltr" class="wide" placeholder="C:\Program Files\Softdeluxe\Free Download Manager\fdm.exe" spellcheck="false">
-        <button id="fdmPick" type="button">انتخاب فایل…</button>
-        <button id="fdmDetect" type="button">پیدا کردن خودکار</button>
-        <button id="fdmTest" type="button">باز کردن FDM</button>
-      </div>
-      <div class="row fields">
-        <label>فقط فایل‌های بزرگ‌تر از <input id="fdmMin" type="number" min="0" dir="ltr"> مگابایت (۰ = همه)</label>
-      </div>
-      <h3>سایت‌هایی که FDM برایشان استفاده نشود</h3>
-      <textarea id="fdmExclude" dir="ltr" spellcheck="false"></textarea>
-      <p class="hint">وقتی روشن باشد، هر دانلود به‌جای مرورگر به FDM داده می‌شود (همان کاری که افزونهٔ FDM در Chrome می‌کند). FDM لاگین و کوکی مرورگر را نمی‌بیند، پس برای سایت‌هایی که فایلشان فقط بعد از لاگین دانلود می‌شود (مثل ChatGPT، Claude، Instagram) در لیست بالا بگذار تا با دانلود خود مرورگر بیاید. فایل‌هایی که خود صفحه می‌سازد (blob:) همیشه با مرورگر دانلود می‌شوند.</p>
+      <h3>Downloader</h3>
+      <p class="hint">دانلودهای بزرگ (مثل فیلم) با برنامهٔ داخلی <b>Downloader</b> انجام می‌شود: چند اتصال هم‌زمان برای سرعت بیشتر و ادامه دادن بعد از قطع شدن یا بستن مرورگر. اینکه کدام دانلودها را بگیرد، تعداد اتصال‌ها و پوشهٔ ذخیره را داخل خود Downloader (آیکن ⚙ بالای آن) تنظیم کن.</p>
+      <div class="row fields"><button id="openDownloader" type="button">باز کردن Downloader</button></div>
       <div class="actions">
         <button id="openDownloads" type="button">باز کردن صفحهٔ دانلودها</button>
         <span class="status" id="dlStatus"></span>

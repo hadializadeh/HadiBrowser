@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>Downloader</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { color-scheme: light dark; --bg:#f3f6f5; --card:#fff; --text:#1c2b29; --muted:#64807c; --line:#d6e2e0; --acc:#0e9488; --acc2:#0b7a70; --on:#fff; --bad:#c42b1c; --track:#e3ecea; }
+@media (prefers-color-scheme: dark) { :root { --bg:#161b1a; --card:#1f2625; --text:#e6efed; --muted:#8fa8a4; --line:#2c3836; --acc:#2fb3a6; --acc2:#5cc9be; --on:#0b1b19; --bad:#ff8795; --track:#2a3432; } }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 13px/1.5 "Vazirmatn", "Segoe UI", Tahoma, sans-serif; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--card); }
+header h1 { font-size: 15px; margin: 0; flex: 1; }
+header .sum { color: var(--muted); font-size: 12px; }
+button { font: inherit; color: var(--on); background: var(--acc); border: 0; border-radius: 10px; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--acc2); }
+button:disabled { opacity: .5; cursor: default; }
+button.ib { width: 32px; height: 32px; padding: 0; display: inline-grid; place-items: center; flex: none; }
+button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+button.ghost:hover:not(:disabled) { background: var(--track); }
+button.txt { padding: 7px 14px; }
+svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+main { flex: 1; overflow-y: auto; padding: 10px 12px 16px; }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+.panel[hidden] { display: none; }
+.panel h2 { font-size: 13px; margin: 0 0 8px; }
+textarea, input[type=text], input[type=number], select { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; }
+textarea { min-height: 70px; resize: vertical; direction: ltr; text-align: left; }
+input[dir=ltr] { direction: ltr; text-align: left; }
+textarea:focus, input:focus, select:focus { outline: 2px solid var(--acc); outline-offset: -1px; }
+.row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.row > label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.row > .grow { flex: 1; min-width: 120px; }
+.small { width: 70px !important; }
+.hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+.check { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.job { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+.job .top { display: flex; align-items: center; gap: 6px; }
+.job .name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; text-align: right; unicode-bidi: plaintext; }
+.job .info { color: var(--muted); font-size: 12px; margin-top: 6px; display: flex; gap: 6px 12px; flex-wrap: wrap; }
+.job .info .st { color: var(--text); }
+.job .info .bad { color: var(--bad); }
+.bar { position: relative; height: 8px; background: var(--track); border-radius: 6px; overflow: hidden; margin-top: 8px; direction: ltr; }
+.bar i { position: absolute; top: 0; bottom: 0; background: var(--acc); }
+.bar.done i { background: var(--acc2); }
+.bar.paused i { background: var(--muted); }
+.confirm { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.confirm span { color: var(--muted); }
+.empty { text-align: center; color: var(--muted); padding: 40px 10px; }
+.empty b { display: block; font-size: 14px; color: var(--text); margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Downloader</h1>
+  <span class="sum" id="sum"></span>
+  <button class="ib" id="bAdd" title="دانلود جدید"></button>
+  <button class="ib ghost" id="bClear" title="پاک کردن دانلودهای کامل‌شده از فهرست"></button>
+  <button class="ib ghost" id="bSet" title="تنظیمات"></button>
+</header>
+<main>
+  <section class="panel" id="addPanel" hidden>
+    <h2>دانلود جدید</h2>
+    <textarea id="urls" placeholder="لینک را اینجا بگذار (هر خط یک لینک)" spellcheck="false"></textarea>
+    <div class="row">
+      <input type="text" id="fname" class="grow" dir="ltr" placeholder="نام فایل (اختیاری، فقط برای یک لینک)" spellcheck="false">
+      <label>اتصال <select id="aconns"><option value="0">پیش‌فرض</option><option>2</option><option>4</option><option>8</option><option>12</option><option>16</option></select></label>
+    </div>
+    <div class="row">
+      <input type="text" id="adir" class="grow" dir="ltr" readonly placeholder="پوشهٔ ذخیره">
+      <button class="ib ghost" id="aPick" title="انتخاب پوشه"></button>
+    </div>
+    <div class="row"><button class="txt" id="aGo">شروع دانلود</button><span class="hint" id="aMsg"></span></div>
+  </section>
+
+  <section class="panel" id="setPanel" hidden>
+    <h2>تنظیمات Downloader</h2>
+    <label class="check"><input type="checkbox" id="sTake"> دانلودهای بزرگ مرورگر را خودش بگیرد</label>
+    <div class="row"><label>فقط فایل‌های بزرگ‌تر از <input type="number" id="sMin" class="small" min="0" dir="ltr"> مگابایت</label></div>
+    <label class="check"><input type="checkbox" id="sOpen"> با شروع دانلود، همین پنجره باز شود</label>
+    <div class="row">
+      <label>اتصال برای هر فایل <input type="number" id="sConns" class="small" min="1" max="16" dir="ltr"></label>
+      <label>هم‌زمان <input type="number" id="sMax" class="small" min="1" max="8" dir="ltr"> فایل</label>
+    </div>
+    <div class="row">
+      <input type="text" id="sDir" class="grow" dir="ltr" readonly placeholder="پوشهٔ پیش‌فرض ذخیره">
+      <button class="ib ghost" id="sPick" title="انتخاب پوشه"></button>
+      <button class="ib ghost" id="sDirClear" title="برگشت به پوشهٔ Downloads"></button>
+    </div>
+    <p class="hint">سایت‌هایی که دانلودشان همیشه با خود مرورگر انجام شود (هر خط یک سایت):</p>
+    <textarea id="sEx" spellcheck="false" style="min-height:50px"></textarea>
+    <div class="row"><button class="txt" id="sSave">ذخیره</button><span class="hint" id="sMsg"></span></div>
+  </section>
+
+  <div id="list"></div>
+</main>
+<script>
+(function () {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const IC = {
+    plus: '<path d="M12 5v14M5 12h14"/>', pause: '<path d="M8 5v14M16 5v14"/>', play: '<path d="M7 4.5v15l12-7.5z"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    file: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2.2"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H16"/>',
+    trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+    retry: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+    sweep: '<path d="M5 12.5 9.5 17 19 7.5"/>', undo: '<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>'
+  };
+  const icon = (n) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (IC[n] || '') + '</svg>';
+  const ibtn = (n, title, fn, ghost) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ib' + (ghost ? ' ghost' : '');
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.innerHTML = icon(n);
+    b.addEventListener('click', fn);
+    return b;
+  };
+  $('#bAdd').innerHTML = icon('plus');
+  $('#bClear').innerHTML = icon('sweep');
+  $('#bSet').innerHTML = icon('gear');
+  $('#aPick').innerHTML = icon('folder');
+  $('#sPick').innerHTML = icon('folder');
+  $('#sDirClear').innerHTML = icon('undo');
+
+  const fa = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 1 });
+  const faInt = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 });
+  const size = (n) => {
+    if (!n || n < 0) return '۰';
+    const u = ['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت'];
+    let i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return fa.format(n) + ' ' + u[i];
+  };
+  const speed = (n) => (n > 1 ? size(n) + ' در ثانیه' : '');
+  const eta = (s) => {
+    if (!s || s < 1) return '';
+    if (s < 60) return faInt.format(s) + ' ثانیه';
+    if (s < 3600) return faInt.format(Math.round(s / 60)) + ' دقیقه';
+    const h = Math.floor(s / 3600);
+    const m = Math.round((s % 3600) / 60);
+    return faInt.format(h) + ' ساعت' + (m ? ' و ' + faInt.format(m) + ' دقیقه' : '');
+  };
+  const STATE = { queued: 'در صف', probing: 'در حال بررسی…', downloading: 'در حال دانلود', paused: 'متوقف', completed: 'کامل شد', error: 'خطا' };
+
+  if (!window.hdl) {
+    document.body.innerHTML = '<div class="empty"><b>Downloader</b>این صفحه فقط داخل HadiBrowser کار می‌کند.</div>';
+    return;
+  }
+  const hdl = window.hdl;
+  let jobs = [];
+  let settings = null;
+  let defDir = '';
+  const asking = new Set(); // jobs whose delete question is open
+
+  function card(j) {
+    const el = document.createElement('div');
+    el.className = 'job';
+    const top = document.createElement('div');
+    top.className = 'top';
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = j.name;
+    name.title = j.url;
+    top.appendChild(name);
+    const done = j.state === 'completed';
+    if (j.state === 'downloading' || j.state === 'probing' || j.state === 'queued') top.appendChild(ibtn('pause', 'توقف', () => hdl.pause(j.id), true));
+    if (j.state === 'paused') top.appendChild(ibtn('play', 'ادامه', () => hdl.resume(j.id)));
+    if (j.state === 'error') top.appendChild(ibtn('retry', 'تلاش دوباره', () => hdl.resume(j.id)));
+    if (done && j.exists) top.appendChild(ibtn('file', 'باز کردن فایل', () => hdl.open(j.id)));
+    top.appendChild(ibtn('folder', 'نمایش در پوشه', () => hdl.show(j.id), true));
+    top.appendChild(ibtn('copy', 'کپی لینک', () => hdl.copy(j.id), true));
+    top.appendChild(ibtn('trash', 'حذف', () => { asking.add(j.id); render(); }, true));
+    el.appendChild(top);
+
+    const bar = document.createElement('div');
+    bar.className = 'bar' + (done ? ' done' : j.state === 'paused' || j.state === 'error' ? ' paused' : '');
+    if (done) {
+      bar.innerHTML = '<i style="left:0;width:100%"></i>';
+    } else if (j.size > 0) {
+      for (const s of j.segs) {
+        const w = Math.max(0, s.pos - s.s);
+        if (!w) continue;
+        const i = document.createElement('i');
+        i.style.left = (s.s / j.size) * 100 + '%';
+        i.style.width = Math.min(100 - (s.s / j.size) * 100, (w / j.size) * 100) + '%';
+        bar.appendChild(i);
+      }
+    } else if (j.state === 'downloading') {
+      bar.innerHTML = '<i style="left:0;width:35%;opacity:.6"></i>';
+    }
+    el.appendChild(bar);
+
+    const info = document.createElement('div');
+    info.className = 'info';
+    const st = document.createElement('span');
+    st.className = 'st' + (j.state === 'error' ? ' bad' : '');
+    st.textContent = j.state === 'error' ? 'خطا: ' + (j.error || '') : STATE[j.state] || j.state;
+    info.appendChild(st);
+    const sp = (a) => { const s = document.createElement('span'); s.textContent = a; info.appendChild(s); };
+    if (done) sp(size(j.size));
+    else {
+      const pct = j.size > 0 ? Math.min(100, Math.floor((j.received / j.size) * 100)) : 0;
+      sp(j.size > 0 ? size(j.received) + ' از ' + size(j.size) + ' (' + faInt.format(pct) + '٪)' : size(j.received));
+      if (j.state === 'downloading') {
+        const a = speed(j.speed);
+        if (a) sp(a);
+        const e = eta(j.eta);
+        if (e) sp(e + ' مانده');
+        sp(faInt.format(j.segs.filter((s) => s.pos <= s.e || s.e < 0).length || 1) + ' اتصال');
+      }
+      if (j.state === 'paused' && !j.ranges && j.size > 0) sp('ادامه از اول (سرور ادامه را نمی‌پذیرد)');
+    }
+    el.appendChild(info);
+
+    if (asking.has(j.id)) {
+      const c = document.createElement('div');
+      c.className = 'confirm';
+      const t = document.createElement('span');
+      t.textContent = done ? 'حذف:' : 'دانلود نیمه‌کاره حذف شود؟';
+      c.appendChild(t);
+      const mkb = (label, fn, ghost) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'txt' + (ghost ? ' ghost' : '');
+        b.textContent = label;
+        b.addEventListener('click', fn);
+        return b;
+      };
+      if (done) {
+        c.appendChild(mkb('فقط از فهرست', () => { asking.delete(j.id); hdl.remove(j.id, false); }));
+        c.appendChild(mkb('با خود فایل', () => { asking.delete(j.id); hdl.remove(j.id, true); }));
+      } else {
+        c.appendChild(mkb('حذف', () => { asking.delete(j.id); hdl.remove(j.id, false); }));
+      }
+      c.appendChild(mkb('انصراف', () => { asking.delete(j.id); render(); }, true));
+      el.appendChild(c);
+    }
+    return el;
+  }
+
+  function render() {
+    const box = $('#list');
+    box.textContent = '';
+    if (!jobs.length) {
+      box.innerHTML = '<div class="empty"><b>دانلودی نیست</b>لینک فیلم یا فایل را با دکمهٔ + (یا با Ctrl+V) اضافه کن. دانلودهای بزرگ مرورگر هم خودکار اینجا می‌آیند.</div>';
+    } else {
+      for (const j of jobs) box.appendChild(card(j));
+    }
+    const act = jobs.filter((j) => j.state === 'downloading' || j.state === 'probing').length;
+    const sp = jobs.reduce((n, j) => n + (j.state === 'downloading' ? j.speed || 0 : 0), 0);
+    $('#sum').textContent = act ? faInt.format(act) + ' فعال' + (sp > 1 ? ' · ' + speed(sp) : '') : '';
+  }
+  // the list is redrawn about 3 times a second while downloading: not between a mouse press and its release (the click would be lost)
+  let pressing = false;
+  let pending = null;
+  document.addEventListener('mousedown', () => { pressing = true; }, true);
+  document.addEventListener('mouseup', () => { pressing = false; if (pending) { const l = pending; pending = null; setJobs(l); } }, true);
+  function setJobs(l) {
+    if (pressing) { pending = l || []; return; }
+    jobs = l || [];
+    render();
+  }
+  function fillSettings() {
+    if (!settings) return;
+    $('#sTake').checked = !!settings.takeOver;
+    $('#sOpen').checked = !!settings.autoOpen;
+    $('#sMin').value = settings.minMB;
+    $('#sConns').value = settings.connections;
+    $('#sMax').value = settings.maxActive;
+    $('#sDir').value = settings.dir || '';
+    $('#sDir').placeholder = defDir || 'پوشهٔ پیش‌فرض ذخیره';
+    if (document.activeElement !== $('#sEx')) $('#sEx').value = (settings.excludeSites || []).join('\n');
+  }
+  async function load() {
+    const r = await hdl.list();
+    if (!r) return;
+    settings = r.settings;
+    defDir = r.dir;
+    fillSettings();
+    setJobs(r.jobs);
+    $('#adir').placeholder = defDir;
+  }
+  hdl.onUpdate((l) => setJobs(l));
+
+  function toggle(panel) {
+    const el = $(panel);
+    const other = panel === '#addPanel' ? '#setPanel' : '#addPanel';
+    $(other).hidden = true;
+    el.hidden = !el.hidden;
+    if (!el.hidden && panel === '#addPanel') $('#urls').focus();
+  }
+  $('#bAdd').addEventListener('click', () => toggle('#addPanel'));
+  $('#bSet').addEventListener('click', () => { fillSettings(); toggle('#setPanel'); });
+  $('#bClear').addEventListener('click', () => hdl.clear());
+  $('#aPick').addEventListener('click', async () => { const d = await hdl.pickDir(); if (d) $('#adir').value = d; });
+  $('#sPick').addEventListener('click', async () => { const d = await hdl.pickDir(); if (d) $('#sDir').value = d; });
+  $('#sDirClear').addEventListener('click', () => { $('#sDir').value = ''; });
+  $('#aGo').addEventListener('click', async () => {
+    const urls = $('#urls').value.split(/\s+/).map((u) => u.trim()).filter(Boolean);
+    if (!urls.length) { $('#aMsg').textContent = 'لینکی وارد نشده'; return; }
+    const r = await hdl.add({ urls, name: $('#fname').value, dir: $('#adir').value, conns: $('#aconns').value });
+    if (r && r.ok) {
+      $('#urls').value = '';
+      $('#fname').value = '';
+      $('#aMsg').textContent = '';
+      $('#addPanel').hidden = true;
+    } else {
+      $('#aMsg').textContent = 'لینک معتبر نیست (باید با http یا https شروع شود)';
+    }
+  });
+  $('#sSave').addEventListener('click', async () => {
+    const r = await hdl.setSettings({
+      takeOver: $('#sTake').checked, autoOpen: $('#sOpen').checked, minMB: $('#sMin').value, connections: $('#sConns').value,
+      maxActive: $('#sMax').value, dir: $('#sDir').value, excludeSites: $('#sEx').value.split(/[\n,\s]+/).map((x) => x.trim()).filter(Boolean)
+    });
+    if (r) {
+      settings = r.settings;
+      defDir = r.dir;
+      fillSettings();
+      $('#sMsg').textContent = 'ذخیره شد';
+      setTimeout(() => { $('#sMsg').textContent = ''; }, 2000);
+    }
+  });
+  // Ctrl+V anywhere (not inside a text box) with a link on the clipboard opens "new download"
+  document.addEventListener('paste', (e) => {
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+    const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
+    const links = text.split(/\s+/).filter((x) => /^https?:\/\//i.test(x));
+    if (!links.length) return;
+    e.preventDefault();
+    $('#urls').value = links.join('\n');
+    $('#setPanel').hidden = true;
+    $('#addPanel').hidden = false;
+  });
+  document.addEventListener('dragover', (e) => e.preventDefault());
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const text = (e.dataTransfer && (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text'))) || '';
+    const links = text.split(/\s+/).filter((x) => /^https?:\/\//i.test(x));
+    if (!links.length) return;
+    $('#urls').value = links.join('\n');
+    $('#setPanel').hidden = true;
+    $('#addPanel').hidden = false;
+  });
+  load();
+})();
+</script>
+</body>
+</html>

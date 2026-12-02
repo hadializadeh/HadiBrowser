@@ -1,4 +1,4 @@
-const { app, protocol, nativeImage, BrowserWindow, WebContentsView, ipcMain, Menu, nativeTheme, session, dialog, shell, safeStorage, net: electronNet, clipboard, screen, globalShortcut, webContents: allWebContents } = require('electron');
+const { app, protocol, Notification, nativeImage, BrowserWindow, WebContentsView, ipcMain, Menu, nativeTheme, session, dialog, shell, safeStorage, net: electronNet, clipboard, screen, globalShortcut, webContents: allWebContents } = require('electron');
 const crypto = require('crypto');
 const net = require('net');
 const proxyLib = require('./proxy');
@@ -11,6 +11,8 @@ const history = require('./history');
 const suggest = require('./suggest');
 const logger = require('./logger');
 const updater = require('./updater'); // v42: updates from GitHub Releases
+const { Engine: HdlEngine } = require('./hdl'); // v46: the Downloader (built-in app)
+const { EventEmitter } = require('events');
 const bm = require('./bookmarks');
 const blocker = require('./blocker');
 const vault = require('./vault');
@@ -94,8 +96,10 @@ const EDITION = (() => {
 // v40: the Player lives INSIDE the browser: it is served by our own address hadiplayer://app/ (no port, no local server),
 // so another program using port 8081 (or any other port) can never be opened instead of it.
 const PLAYER_URL = 'hadiplayer://app/';
+const DOWNLOADER_URL = 'hadidl://app/'; // v46: the Downloader page, also served from inside the browser
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'hadiplayer', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true, allowServiceWorkers: true } }
+  { scheme: 'hadiplayer', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true, allowServiceWorkers: true } },
+  { scheme: 'hadidl', privileges: { standard: true, secure: true, supportFetchAPI: true } }
 ]);
 
 // v14: the apps that live in the top bar (next to the window buttons). They belong to the general space.
@@ -103,6 +107,7 @@ protocol.registerSchemesAsPrivileged([
 // { notify } = a blue dot shows when the page has something unread, { private } = only in the author's build.
 const DEFAULT_TOP_APPS = [
   { id: 'player', name: 'پلیر', url: PLAYER_URL, icon: 'App/HadiPlayer.png', mini: true },
+  { id: 'downloader', name: 'Downloader', url: DOWNLOADER_URL, icon: 'App/Downloader.png', mini: true },
   { id: 'telegram', name: 'تلگرام', url: 'https://web.telegram.org/k/', icon: 'App/Telegram.png', mini: true, size: 'large', notify: true, hidden: EDITION !== 'friend' }
 ];
 
@@ -152,7 +157,8 @@ const DEFAULTS = {
   permissions: [], // remembered answers: { profile, origin, kind, decision }
   downloads: { dir: '', ask: false },
   backupDir: '', // v44: folder last used for the settings backup (this PC only, not part of the backup)
-  fdm: { enabled: false, path: '', minMB: 0, excludeSites: ['chatgpt.com', 'claude.ai', 'instagram.com'] },
+  // v46: the built-in Downloader app: connections per file, files at once, which browser downloads it takes over (only files of at least minMB)
+  downloader: { takeOver: true, connections: 8, maxActive: 3, minMB: 20, autoOpen: true, dir: '', excludeSites: ['chatgpt.com', 'claude.ai', 'instagram.com'] },
   history: { enabled: true, max: 20000 },
   suggest: { history: true, google: true }, // address-bar suggestions
   bookmarks: [], // see bookmarks.js
@@ -241,9 +247,10 @@ function registerPlayerProtocol(ses) {
     '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav', '.flac': 'audio/flac',
     '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.vtt': 'text/vtt; charset=utf-8', '.srt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8'
   };
-  const bases = [path.resolve(builtinSrc(b)), path.resolve(builtinRoot(b))];
+  const playerBases = [path.resolve(builtinSrc(b)), path.resolve(builtinRoot(b))];
+  const dlBases = [path.resolve(path.join(__dirname, 'downloader'))]; // v46
   const plain = (code, text) => new Response(text, { status: code, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
-  ses.protocol.handle('hadiplayer', (request) => {
+  const makeHandler = (bases) => (request) => {
     try {
       if (request.method !== 'GET' && request.method !== 'HEAD') return plain(405, 'Method Not Allowed');
       let rel = decodeURIComponent(new URL(request.url).pathname);
@@ -279,7 +286,9 @@ function registerPlayerProtocol(ses) {
     } catch (e) {
       return plain(500, 'Error');
     }
-  });
+  };
+  ses.protocol.handle('hadiplayer', makeHandler(playerBases));
+  ses.protocol.handle('hadidl', makeHandler(dlBases));
 }
 
 function ensureBuiltinServers(c) {
@@ -352,7 +361,7 @@ function mergeCfg(saved) {
     v2ray: { ...DEFAULT_V2RAY, ...(saved.v2ray || {}) },
     permPolicy: { ...DEFAULTS.permPolicy, ...(saved.permPolicy || {}) },
     downloads: { ...DEFAULTS.downloads, ...(saved.downloads || {}) },
-    fdm: { ...clone(DEFAULTS.fdm), ...(saved.fdm || {}) },
+    downloader: { ...clone(DEFAULTS.downloader), ...(saved.downloader || {}) },
     history: { ...DEFAULTS.history, ...(saved.history || {}) },
     suggest: { ...DEFAULTS.suggest, ...(saved.suggest || {}) },
     blocker: { ...clone(DEFAULTS.blocker), ...(saved.blocker || {}) },
@@ -411,6 +420,7 @@ function mergeCfg(saved) {
       if (def) a.name = def.name;
     }
     if (a.id === 'player') { a.hidden = false; a.url = PLAYER_URL; } // v40: always the built-in address
+    if (a.id === 'downloader') { a.hidden = false; a.url = DOWNLOADER_URL; a.name = 'Downloader'; a.mini = true; } // v46
     if (a.private) {
       a.mini = false;
       a.size = 'normal';
@@ -418,9 +428,24 @@ function mergeCfg(saved) {
       a.pinned = false;
     }
   }
+  if (!c.topApps.some((a) => a.id === 'downloader')) {
+    // v46: the Downloader is built in: older settings get it right after the Player
+    const at = Math.max(0, c.topApps.findIndex((a) => a.id === 'player') + 1);
+    c.topApps.splice(at, 0, clone(DEFAULT_TOP_APPS.find((d) => d.id === 'downloader')));
+  }
   for (const p of c.profiles || []) if (!Array.isArray(p.startUrls)) p.startUrls = [];
   ensureBuiltinServers(c);
-  if (!Array.isArray(c.fdm.excludeSites)) c.fdm.excludeSites = [];
+  {
+    const d = c.downloader;
+    if (!Array.isArray(d.excludeSites)) d.excludeSites = [];
+    d.connections = Math.max(1, Math.min(16, parseInt(d.connections, 10) || 8));
+    d.maxActive = Math.max(1, Math.min(8, parseInt(d.maxActive, 10) || 3));
+    d.minMB = Math.max(0, Math.min(100000, parseInt(d.minMB, 10) || 0));
+    d.takeOver = d.takeOver !== false;
+    d.autoOpen = d.autoOpen !== false;
+    d.dir = typeof d.dir === 'string' ? d.dir : '';
+  }
+  delete c.fdm; // v46: the hand-over to Free Download Manager is gone
   for (const k of ['profiles', 'profileSites', 'servers']) if (!Array.isArray(c[k])) c[k] = clone(DEFAULTS[k]);
   // v0.6: ChatGPT / Claude need the VPN too; add them once to an existing list (the user can remove them again)
   if (saved.proxy && !saved.migrated60) {
@@ -2837,6 +2862,7 @@ function spaceMenuFor(key) {
 const appKey = (u) => normalizeAppUrl(u).replace(/\/+$/, '').toLowerCase();
 const appTabOf = (a) => [...tabs.values()].find((t) => t.app && t.appKey === appKey(a.url));
 const isPlayer = (a) => !!a && a.id === 'player';
+const isBuiltinApp = (a) => !!a && (a.id === 'player' || a.id === 'downloader'); // v46: built into the browser: cannot be hidden, renamed, moved or removed
 const playerApp = () => cfg.topApps.find(isPlayer);
 
 // A popup app (HadiPlayer, Telegram ...) lives in a panel inside the main window (like a Chrome extension popup).
@@ -3071,7 +3097,7 @@ function appMenu(i) {
   if (a.mini) T2.push({ label: 'سنجاق کردن (نمایش همیشگی، بسته نشدن با کلیک بیرون)', type: 'checkbox', checked: !!a.pinned, click: () => { a.pinned = !a.pinned; writeCfg(); broadcast(); if (a.pinned && !(miniOf(a) && miniOf(a).visible)) toggleMini(a, null); } });
   if (a.mini && miniOf(a)) T2.push({ label: isPlayer(a) ? 'بستن پلیر (موسیقی قطع می‌شود)' : `بستن ${a.name} (دیگر اعلان نمی‌آید)`, click: () => closeMini(a) });
   if (t) T2.push({ label: 'بستن این برنامه', click: () => closeTab(t.id) });
-  if (!isPlayer(a)) T2.push({ type: 'separator' }, { label: 'مخفی کردن از نوار (در تنظیمات > برنامه‌ها دوباره نشان بده)', click: () => { a.hidden = true; writeCfg(); broadcast(); } });
+  if (!isBuiltinApp(a)) T2.push({ type: 'separator' }, { label: 'مخفی کردن از نوار (در تنظیمات > برنامه‌ها دوباره نشان بده)', click: () => { a.hidden = true; writeCfg(); broadcast(); } });
   Menu.buildFromTemplate(T2).popup({ window: win });
 }
 
@@ -3848,7 +3874,6 @@ ipcMain.handle('s:get', (e) => {
     bg: { mode: cfg.newtabBg.mode, hasCustom: !!bgFilePath() },
     v2ray: cfg.v2ray,
     downloads: cfg.downloads,
-    fdm: cfg.fdm,
     history: { enabled: cfg.history.enabled, count: history.count() },
     permPolicy: cfg.permPolicy,
     suggest: cfg.suggest,
@@ -3907,15 +3932,6 @@ ipcMain.handle('s:save', async (e, data) => {
   }
   if (data.downloads && typeof data.downloads === 'object') {
     cfg.downloads = { dir: String(data.downloads.dir || '').trim().slice(0, 600), ask: !!data.downloads.ask };
-  }
-  if (data.fdm && typeof data.fdm === 'object') {
-    const f = data.fdm;
-    cfg.fdm = {
-      enabled: !!f.enabled,
-      path: String(f.path || '').trim().slice(0, 600),
-      minMB: Math.max(0, Math.min(100000, parseInt(f.minMB, 10) || 0)),
-      excludeSites: proxyLib.cleanList(f.excludeSites)
-    };
   }
   if (data.history && typeof data.history === 'object') cfg.history.enabled = !!data.history.enabled;
   if (typeof data.bookmarkBar === 'boolean') {
@@ -3976,7 +3992,7 @@ ipcMain.handle('sb:export', async (e) => {
   for (const k of BACKUP_SKIP) delete s[k];
   s.upstreams = (s.upstreams || []).map((u) => { const c2 = { ...u }; delete c2.passEnc; return c2; });
   if (s.downloads) s.downloads.dir = '';
-  if (s.fdm) s.fdm.path = '';
+  if (s.downloader) s.downloader.dir = '';
   if (s.newtabBg && s.newtabBg.mode === 'custom') s.newtabBg = { mode: 'default', file: '' };
   try {
     fs.writeFileSync(r.filePath, JSON.stringify({ format: 'hadibrowser-settings', version: app.getVersion(), exported: new Date().toISOString(), settings: s }, null, 2));
@@ -4008,7 +4024,8 @@ ipcMain.handle('sb:import', async (e) => {
   for (const k of BACKUP_SKIP) keep[k] = cfg[k];
   inc.upstreams = (Array.isArray(inc.upstreams) ? inc.upstreams : []).map((u) => ({ ...u, passEnc: ((cfg.upstreams || []).find((x) => x.id === u.id) || {}).passEnc || '' }));
   inc.downloads = { ...(inc.downloads || {}), dir: (cfg.downloads && cfg.downloads.dir) || '' };
-  inc.fdm = { ...(inc.fdm || {}), path: (cfg.fdm && cfg.fdm.path) || '' };
+  if (inc.downloader) inc.downloader.dir = (cfg.downloader && cfg.downloader.dir) || '';
+  delete inc.fdm;
   if (!inc.newtabBg || inc.newtabBg.mode === 'custom') inc.newtabBg = cfg.newtabBg;
   const dir = path.dirname(r.filePaths[0]);
   cfg = mergeCfg({ ...inc, ...keep });
@@ -4425,7 +4442,7 @@ const appView = (a) => {
   const sv = cfg.servers.find((s) => s.appId === a.id);
   return {
     id: a.id, name: a.name, url: a.url, icon: a.icon || '', mini: !!a.mini, size: a.size === 'large' ? 'large' : 'normal',
-    hidden: !!a.hidden, notify: !!a.notify, pinned: !!a.pinned, kind: sv ? 'local' : 'page', folder: sv ? sv.root : '', fixed: isPlayer(a) || !!a.private, player: isPlayer(a), private: !!a.private
+    hidden: !!a.hidden, notify: !!a.notify, pinned: !!a.pinned, kind: sv ? 'local' : 'page', folder: sv ? sv.root : '', fixed: isBuiltinApp(a) || !!a.private, player: isBuiltinApp(a), builtinId: isBuiltinApp(a) ? a.id : '', private: !!a.private
   };
 };
 const goodIcon = (s) => typeof s === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s) && s.length < 120000;
@@ -4459,7 +4476,7 @@ ipcMain.handle('ap:pickIcon', async (e) => {
 ipcMain.handle('ap:save', async (e, d) => {
   if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
   let a = cfg.topApps.find((x) => x.id === d.id);
-  const fixedName = !!a && (isPlayer(a) || !!a.private); // v28: built-in apps keep their title
+  const fixedName = !!a && (isBuiltinApp(a) || !!a.private); // v28: built-in apps keep their title
   const name = fixedName ? a.name : cleanName(d.name, a ? a.name : '');
   if (!name) return { ok: false, error: 'یک نام بنویس' };
   if (!a) {
@@ -4486,13 +4503,13 @@ ipcMain.handle('ap:save', async (e, d) => {
     cfg.topApps.push(a);
   } else {
     a.name = name;
-    if (!isPlayer(a) && !a.private && typeof d.url === 'string' && d.url.trim() && !cfg.servers.some((s) => s.appId === a.id)) {
+    if (!isBuiltinApp(a) && !a.private && typeof d.url === 'string' && d.url.trim() && !cfg.servers.some((s) => s.appId === a.id)) {
       const url = normalizeAppUrl(d.url.trim());
       if (/^https?:\/\/[^\s/]+/i.test(url)) a.url = url;
     }
   }
-  if (d.hidden !== undefined && !isPlayer(a)) a.hidden = !!d.hidden; // v26: the player cannot be hidden
-  if (isPlayer(a)) a.hidden = false;
+  if (d.hidden !== undefined && !isBuiltinApp(a)) a.hidden = !!d.hidden; // v26: the player cannot be hidden
+  if (isBuiltinApp(a)) a.hidden = false;
   if (a.private) {
     // v26: the author's own apps only have "show in the bar"; they always open as a web page in a tab
     a.mini = false;
@@ -4500,7 +4517,7 @@ ipcMain.handle('ap:save', async (e, d) => {
     a.notify = false;
     a.pinned = false;
   } else {
-    if (!isPlayer(a) && d.mini !== undefined) a.mini = !!d.mini;
+    if (!isBuiltinApp(a) && d.mini !== undefined) a.mini = !!d.mini;
     if (d.size !== undefined) a.size = d.size === 'large' ? 'large' : 'normal';
     if (d.notify !== undefined) a.notify = !!d.notify;
     if (d.pinned !== undefined) a.pinned = !!d.pinned;
@@ -4514,7 +4531,7 @@ ipcMain.handle('ap:save', async (e, d) => {
 ipcMain.handle('ap:delete', async (e, id) => {
   if (!fromSettings(e)) return false;
   const a = cfg.topApps.find((x) => x.id === id);
-  if (!a || isPlayer(a)) return false; // the player is part of the browser
+  if (!a || isBuiltinApp(a)) return false; // the player and the Downloader are part of the browser
   closeMini(a);
   const t = appTabOf(a);
   if (t) closeTab(t.id);
@@ -4691,31 +4708,244 @@ ipcMain.handle('dl:pickDir', async (e) => {
   return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
 });
 
-// ---- Free Download Manager hand-over
-const fdmCandidates = () =>
-  [
-    [process.env.ProgramFiles, 'Softdeluxe', 'Free Download Manager', 'fdm.exe'],
-    [process.env['ProgramFiles(x86)'], 'Softdeluxe', 'Free Download Manager', 'fdm.exe'],
-    [process.env.LOCALAPPDATA, 'Programs', 'Softdeluxe', 'Free Download Manager', 'fdm.exe'],
-    [process.env.LOCALAPPDATA, 'Softdeluxe', 'Free Download Manager', 'fdm.exe'],
-    [process.env.ProgramFiles, 'FreeDownloadManager.ORG', 'Free Download Manager', 'fdm.exe']
-  ]
-    .filter((p) => p[0])
-    .map((p) => path.join(...p));
-
-ipcMain.handle('fdm:pick', async (e) => {
-  if (!fromSettings(e)) return null;
-  const r = await dialog.showOpenDialog(win, { title: 'انتخاب fdm.exe', properties: ['openFile'], filters: [{ name: 'Programs', extensions: ['exe'] }] });
-  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+// ---- v46: Downloader (built-in app of the browser): fast multi-connection downloads with resume.
+// The page lives at hadidl://app/ and talks to this engine; browser downloads of big files are taken over (see downloads.js).
+let hdl = null;
+const hdlFile = () => path.join(app.getPath('userData'), 'downloader.json');
+const DOWNLOADER_RE = /^hadidl:\/\/app\//;
+const fromDownloader = (e) => {
+  try {
+    return DOWNLOADER_RE.test(e.senderFrame ? e.senderFrame.url : e.sender.getURL());
+  } catch {
+    return false;
+  }
+};
+const hdlDir = () => {
+  const d = cfg.downloader.dir;
+  if (d) {
+    try {
+      fs.mkdirSync(d, { recursive: true });
+      return d;
+    } catch {
+      /* fall through */
+    }
+  }
+  return cfg.downloads.dir && fs.existsSync(cfg.downloads.dir) ? cfg.downloads.dir : app.getPath('downloads');
+};
+// one HTTP request with the cookies / proxy / VPN rules of a space (Electron's own network stack, so it behaves like a tab)
+function hdlOpen(url, headers, profile) {
+  const ses = sessionOf(profile);
+  const em = new EventEmitter();
+  let dead = false;
+  let cur = url;
+  const req = electronNet.request({ url, session: ses, useSessionCookies: true, redirect: 'manual' });
+  for (const [k, v] of Object.entries(headers || {})) {
+    try {
+      req.setHeader(k, v);
+    } catch {
+      /* a header the network stack does not allow */
+    }
+  }
+  if (!headers || !headers['User-Agent']) {
+    try {
+      req.setHeader('User-Agent', ses.getUserAgent());
+    } catch {
+      /* default */
+    }
+  }
+  req.on('redirect', (_status, _method, redirectUrl) => {
+    cur = redirectUrl;
+    try {
+      req.followRedirect();
+    } catch (e) {
+      if (!dead) em.emit('error', e);
+    }
+  });
+  req.on('login', (authInfo, callback) => {
+    const u = authInfo.isProxy ? activeUpstream() : null;
+    if (u && u.user && authInfo.host === u.host && authInfo.port === u.port) return callback(u.user, upSecret(u));
+    callback();
+  });
+  req.on('response', (res) => {
+    if (dead) return;
+    const h = {};
+    for (const k of Object.keys(res.headers || {})) {
+      const v = res.headers[k];
+      h[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : String(v);
+    }
+    const w = new EventEmitter();
+    w.statusCode = res.statusCode;
+    w.headers = h;
+    w.url = cur;
+    res.on('data', (b) => w.emit('data', b));
+    res.on('end', () => w.emit('end'));
+    res.on('error', (e) => w.emit('error', e));
+    res.on('aborted', () => w.emit('error', new Error('aborted')));
+    em.emit('response', w);
+  });
+  req.on('error', (e) => {
+    if (!dead) em.emit('error', e);
+  });
+  em.abort = () => {
+    dead = true;
+    try {
+      req.abort();
+    } catch {
+      /* finished */
+    }
+  };
+  em.end = () => {};
+  req.end();
+  return em;
+}
+const hdlBypass = new Map(); // url -> until: a link the Downloader could not open goes back to the browser's own download once
+let hdlTimer = null;
+function hdlChanged() {
+  if (hdlTimer) return;
+  hdlTimer = setTimeout(() => {
+    hdlTimer = null;
+    if (!hdl) return;
+    const data = hdl.list();
+    for (const wc of allWebContents.getAllWebContents()) {
+      try {
+        if (!wc.isDestroyed() && DOWNLOADER_RE.test(wc.getURL())) wc.send('hdl:update', data);
+      } catch {
+        /* closed */
+      }
+    }
+    broadcast();
+  }, 300);
+}
+function hdlOpenApp() {
+  const a = cfg.topApps.find((x) => x.id === 'downloader');
+  if (a) showMini(a, null);
+}
+function hdlStart() {
+  hdl = new HdlEngine({
+    open: hdlOpen,
+    defaultDir: hdlDir,
+    settings: () => cfg.downloader,
+    load: () => {
+      try {
+        const j = JSON.parse(vault.readText(hdlFile()).text);
+        return Array.isArray(j) ? j : [];
+      } catch {
+        return [];
+      }
+    },
+    save: (jobs) => {
+      try {
+        vault.writeText(hdlFile(), JSON.stringify(jobs));
+      } catch {
+        /* ignore */
+      }
+    },
+    onChange: hdlChanged,
+    onDone: (j) => {
+      try {
+        const n = new Notification({ title: 'Downloader', body: path.basename(j.path) + ' ✓' });
+        n.on('click', () => hdlOpenApp());
+        n.show();
+      } catch {
+        /* notifications off */
+      }
+    },
+    onFallback: (j) => {
+      hdlBypass.set(j.url, Date.now() + 30000);
+      try {
+        sessionOf(j.profile).downloadURL(j.url);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  });
+}
+// called by downloads.js for every download the browser starts: true = the Downloader took it
+function hdlTakeOver(o) {
+  const d = cfg.downloader;
+  if (!hdl || !d.takeOver || !/^https?:\/\//i.test(o.url)) return false;
+  const until = hdlBypass.get(o.url);
+  if (until) {
+    hdlBypass.delete(o.url);
+    if (until > Date.now()) return false;
+  }
+  let host = '';
+  try {
+    host = new URL(o.url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if ((d.excludeSites || []).some((x) => host === x || host.endsWith('.' + x))) return false;
+  if (!(o.size > 0) || o.size < d.minMB * 1048576) return false; // small or unknown size: the browser's own download is fine
+  hdl.add({ url: o.url, name: o.name, referer: o.referer, profile: o.profile || null, ua: sessionOf(o.profile || null).getUserAgent(), fromBrowser: true });
+  if (d.autoOpen) hdlOpenApp();
+  return true;
+}
+const hdlGuard = (e) => fromDownloader(e) && !!hdl;
+ipcMain.handle('hdl:list', (e) => (hdlGuard(e) ? { jobs: hdl.list(), settings: cfg.downloader, dir: hdlDir() } : null));
+ipcMain.handle('hdl:add', (e, o) => {
+  if (!hdlGuard(e) || !o) return { ok: false };
+  const urls = (Array.isArray(o.urls) ? o.urls : []).map((u) => String(u || '').trim()).filter(Boolean);
+  const good = urls.filter((u) => /^https?:\/\/[^\s/]+/i.test(u));
+  const dir = typeof o.dir === 'string' && o.dir.trim() ? o.dir.trim() : '';
+  for (const u of good) {
+    hdl.add({ url: u, name: good.length === 1 ? String(o.name || '').trim() : '', dir, conns: parseInt(o.conns, 10) || 0, profile: null, ua: sessionOf(null).getUserAgent() });
+  }
+  return { ok: good.length > 0, added: good.length, bad: urls.length - good.length };
 });
-ipcMain.handle('fdm:detect', (e) => (fromSettings(e) ? fdmCandidates().find((p) => fs.existsSync(p)) || '' : ''));
-ipcMain.handle('fdm:test', (e) => {
-  if (!fromSettings(e)) return false;
-  const p = cfg.fdm.path;
-  if (!p || !fs.existsSync(p)) return false;
-  require('child_process').spawn(p, [], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+ipcMain.handle('hdl:pause', (e, id) => { if (hdlGuard(e)) hdl.pause(id); });
+ipcMain.handle('hdl:resume', (e, id) => { if (hdlGuard(e)) hdl.resume(id); });
+ipcMain.handle('hdl:remove', (e, id, delFile) => { if (hdlGuard(e)) hdl.remove(id, !!delFile); });
+ipcMain.handle('hdl:clear', (e) => { if (hdlGuard(e)) hdl.clearFinished(); });
+ipcMain.handle('hdl:open', (e, id) => {
+  if (!hdlGuard(e)) return false;
+  const j = hdl.find(id);
+  if (!j || j.state !== 'completed' || !j.path || !fs.existsSync(j.path)) return false;
+  shell.openPath(j.path);
   return true;
 });
+ipcMain.handle('hdl:show', (e, id) => {
+  if (!hdlGuard(e)) return false;
+  const j = hdl.find(id);
+  if (!j) return false;
+  const f = j.state === 'completed' ? j.path : j.part || j.path;
+  if (f && fs.existsSync(f)) shell.showItemInFolder(f);
+  else if (j.dir && fs.existsSync(j.dir)) shell.openPath(j.dir);
+  return true;
+});
+ipcMain.handle('hdl:copy', (e, id) => {
+  if (!hdlGuard(e)) return false;
+  const j = hdl.find(id);
+  if (j) clipboard.writeText(j.url);
+  return !!j;
+});
+ipcMain.handle('hdl:pickDir', async (e) => {
+  if (!hdlGuard(e)) return null;
+  const r = await dialog.showOpenDialog(win, { title: T('پوشهٔ ذخیره'), defaultPath: hdlDir(), properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+ipcMain.handle('hdl:setSettings', (e, d) => {
+  if (!hdlGuard(e) || !d || typeof d !== 'object') return null;
+  const c = cfg.downloader;
+  if (d.takeOver !== undefined) c.takeOver = !!d.takeOver;
+  if (d.autoOpen !== undefined) c.autoOpen = !!d.autoOpen;
+  if (d.connections !== undefined) c.connections = Math.max(1, Math.min(16, parseInt(d.connections, 10) || 8));
+  if (d.maxActive !== undefined) c.maxActive = Math.max(1, Math.min(8, parseInt(d.maxActive, 10) || 3));
+  if (d.minMB !== undefined) c.minMB = Math.max(0, Math.min(100000, parseInt(d.minMB, 10) || 0));
+  if (d.dir !== undefined) c.dir = String(d.dir || '').trim().slice(0, 600);
+  if (d.excludeSites !== undefined) c.excludeSites = proxyLib.cleanList(d.excludeSites);
+  writeCfg();
+  hdl.schedule();
+  return { settings: c, dir: hdlDir() };
+});
+// the settings page / downloads page can open the Downloader
+ipcMain.handle('hdl:openApp', (e) => {
+  if (!(fromSettings(e) || fromDownloader(e) || isDownloadsUrl(e.sender.getURL()))) return false;
+  hdlOpenApp();
+  return true;
+});
+
 
 // ---- export / import (settings + logins) so home and work computers stay in sync
 // Cookies are encrypted by Windows per user account, so copying the raw AppData folder to another PC
@@ -4780,11 +5010,9 @@ ipcMain.handle('bk:import', async (e, opts) => {
   let cookies = 0;
   if (opts.settings && data.config) {
     const keepV2 = cfg.v2ray.path; // program paths differ between computers
-    const keepFdm = cfg.fdm.path;
     const oldUp = cfg.upstreams;
     cfg = mergeCfg(data.config);
     if (keepV2) cfg.v2ray.path = keepV2;
-    if (keepFdm) cfg.fdm.path = keepFdm;
     for (const u of cfg.upstreams) {
       const o = oldUp.find((x) => x.id === u.id);
       if (o && o.passEnc && !u.passEnc) u.passEnc = o.passEnc;
@@ -5100,6 +5328,23 @@ ipcMain.handle('nt:suggest', async (e, text, remote) => {
   const room = Math.max(3, 9 - local.length);
   return [...local, ...g.filter((x) => !seen.has(x.toLowerCase())).slice(0, room).map((x) => ({ type: 'search', text: x }))].slice(0, 9);
 });
+// v46: the user picks his own picture for a speed dial (the site's own logo is sometimes missing or wrong)
+ipcMain.handle('nt:pickIcon', async (e) => {
+  if (!isNewtabUrl(e.sender.getURL())) return null;
+  const r = await dialog.showOpenDialog(win, { title: T('عکس سایت'), properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'ico', 'bmp', 'gif'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  try {
+    const img = nativeImage.createFromPath(r.filePaths[0]);
+    if (img.isEmpty()) return null;
+    const { width, height } = img.getSize();
+    const side = Math.min(width, height);
+    // square, centred, 96 px: sharp on a high-DPI screen and small enough to keep in the settings
+    const out = img.crop({ x: Math.floor((width - side) / 2), y: Math.floor((height - side) / 2), width: side, height: side }).resize({ width: 96, height: 96, quality: 'best' }).toDataURL();
+    return goodIcon(out) ? out : null;
+  } catch {
+    return null;
+  }
+});
 ipcMain.handle('nt:siteIcon', (e, url) => (fromNewtab(e) ? siteIcon(url) : ''));
 const fromNewtab = (e) => isNewtabUrl(e.sender.getURL());
 
@@ -5114,7 +5359,7 @@ ipcMain.handle('nt:saveApps', (e, apps) => {
     .map((a) => ({
       name: a.name.trim().slice(0, 40),
       url: normalizeAppUrl(a.url),
-      ...(typeof a.icon === 'string' && /^App\/[\w.\-]+$/.test(a.icon) ? { icon: a.icon } : {})
+      ...(typeof a.icon === 'string' && (/^App\/[\w.\-]+$/.test(a.icon) || goodIcon(a.icon)) ? { icon: a.icon } : {}) // v46: a picture the user chose (small PNG data URL) or one of ours
     }))
     .filter((a) => a.name && a.url);
   writeCfg();
@@ -5767,7 +6012,8 @@ app.whenReady().then(async () => {
   pwlib.init(app.getPath('userData'), safeStorage); // v27: no master password; the key is protected by Windows
   uiLang = cfg.language === 'en' ? 'en' : 'fa';
   registerMediaKeys();
-  downloads.init({ cfg: () => cfg, win: () => win, onChange: () => broadcast(), profileName });
+  downloads.init({ cfg: () => cfg, win: () => win, onChange: () => broadcast(), profileName, takeOver: (o) => hdlTakeOver(o) });
+  hdlStart(); // v46: the Downloader
   permissions.init({ cfg: () => cfg, save: writeCfg, win: () => win, profileName });
   applyTheme();
   await ensureSession(null); // default profile
@@ -5826,6 +6072,7 @@ app.on('before-quit', (e) => {
   if (quitting) return;
   e.preventDefault();
   quitting = true;
+  if (hdl) hdl.shutdown(); // v46: running downloads are saved as paused
   history.flush();
   Promise.allSettled([flushAll(), localServers.stopAll()]).finally(() => {
     try {

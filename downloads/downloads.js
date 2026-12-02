@@ -8,7 +8,7 @@ const fmt = (n) => {
 };
 const STATES = {
   progressing: ['در حال دانلود', ''], paused: ['متوقف شده', ''], completed: ['کامل شد', 'ok'],
-  cancelled: ['لغو شد', 'bad'], interrupted: ['قطع شد', 'bad'], fdm: ['به Free Download Manager داده شد', 'ok']
+  cancelled: ['لغو شد', 'bad'], interrupted: ['قطع شد', 'bad'], downloader: ['در Downloader', 'ok'], fdm: ['در Downloader', 'ok']
 };
 function btn(text, fn, cls) {
   const b = document.createElement('button');

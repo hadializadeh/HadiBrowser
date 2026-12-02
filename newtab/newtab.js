@@ -5,6 +5,7 @@ let apps = [];
 let editing = false;
 let dragFrom = -1; // v23: index of the speed dial being dragged
 let editIndex = -1; // tile being edited (-1 = the form adds a new one)
+let customIcon = ''; // v46: a picture the user chose from his computer (data URL) for the tile in the form
 
 function colorFor(name) {
   let h = 0;
@@ -26,7 +27,7 @@ function render() {
       ic.className = 'ic img';
       const img = document.createElement('img');
       img.alt = '';
-      img.src = new URL('../' + app.icon, location.href).href;
+      img.src = app.icon.startsWith('data:') ? app.icon : new URL('../' + app.icon, location.href).href;
       img.onerror = () => {
         img.remove();
         ic.className = 'ic';
@@ -131,6 +132,22 @@ function render() {
   });
 }
 
+// ---- v46: a picture of his own for a speed dial
+function setCustom(data) {
+  customIcon = data || '';
+  const pv = document.getElementById('addPreview');
+  pv.hidden = !customIcon;
+  if (customIcon) pv.src = customIcon;
+  else pv.removeAttribute('src');
+  document.getElementById('addPickClear').hidden = !customIcon;
+  document.getElementById('addIcon').disabled = !!customIcon; // the list is for pictures we ship; his own picture wins
+}
+document.getElementById('addPick').addEventListener('click', async () => {
+  const data = await bapi.pickIcon();
+  if (data) setCustom(data);
+});
+document.getElementById('addPickClear').addEventListener('click', () => setCustom(''));
+
 // ---- background picture (set in Settings > Appearance)
 async function loadBackground() {
   const b = await bapi.getBackground();
@@ -154,7 +171,9 @@ function startEdit(i) {
   editIndex = i;
   document.getElementById('addName').value = apps[i].name;
   document.getElementById('addUrl').value = apps[i].url;
-  document.getElementById('addIcon').value = apps[i].icon || '';
+  const ic0 = apps[i].icon || '';
+  setCustom(ic0.startsWith('data:') ? ic0 : '');
+  document.getElementById('addIcon').value = ic0.startsWith('data:') ? '' : ic0;
   document.getElementById('addSubmit').textContent = 'ذخیرهٔ تغییرات';
   document.getElementById('addCancel').hidden = false;
   addForm.hidden = false;
@@ -164,6 +183,7 @@ function startEdit(i) {
 function stopEdit() {
   editIndex = -1;
   addForm.reset();
+  setCustom('');
   document.getElementById('addSubmit').textContent = 'افزودن';
   document.getElementById('addCancel').hidden = true;
 }
@@ -176,7 +196,7 @@ addForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = document.getElementById('addName').value.trim();
   const url = document.getElementById('addUrl').value.trim();
-  const icon = document.getElementById('addIcon').value;
+  const icon = customIcon || document.getElementById('addIcon').value;
   if (!name || !url) return;
   const entry = { name, url, ...(icon ? { icon } : {}) };
   if (editIndex >= 0 && apps[editIndex]) apps[editIndex] = entry;

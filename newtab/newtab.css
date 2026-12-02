@@ -164,3 +164,9 @@ h1.logo img { width: 150px; height: 150px; border-radius: 34px; box-shadow: 0 10
 /* v23: speed dials can be dragged to a new place */
 .tile.dragging { opacity: .35; transform: scale(.96); }
 .tile.dragover { outline: 2px dashed var(--accent); outline-offset: 2px; }
+
+/* v46: his own picture for a speed dial */
+#addPreview { width: 28px; height: 28px; border-radius: 8px; object-fit: cover; border: 1px solid var(--border); background: var(--card); }
+#addPreview[hidden], #addPickClear[hidden] { display: none; }
+#addPickClear { width: 34px; padding: 0 !important; }
+#addIcon:disabled { opacity: .45; }

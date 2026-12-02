@@ -127,6 +127,24 @@ if (window.top === window) {
 
 const call = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 
+// v46: the Downloader page (hadidl://app/) controls the download engine; the main process checks the page address on every call
+if (location.protocol === 'hadidl:' && window.top === window) {
+  contextBridge.exposeInMainWorld('hdl', {
+    list: call('hdl:list'),
+    add: call('hdl:add'),
+    pause: call('hdl:pause'),
+    resume: call('hdl:resume'),
+    remove: call('hdl:remove'),
+    clear: call('hdl:clear'),
+    open: call('hdl:open'),
+    show: call('hdl:show'),
+    copy: call('hdl:copy'),
+    pickDir: call('hdl:pickDir'),
+    setSettings: call('hdl:setSettings'),
+    onUpdate: (cb) => ipcRenderer.on('hdl:update', (_e, jobs) => cb(jobs))
+  });
+}
+
 // Only local pages (start page, settings, profile picker) get this API. Regular websites get nothing,
 // and the main process checks the page address again on every call.
 if (location.protocol === 'file:') {
@@ -139,6 +157,7 @@ if (location.protocol === 'file:') {
     go: (text) => ipcRenderer.send('nt:go', text),
     open: (text) => ipcRenderer.send('nt:open', text),
     siteIcon: call('nt:siteIcon'),
+    pickIcon: call('nt:pickIcon'),
     suggest: call('nt:suggest'),
     getBackground: call('nt:background'),
     onBgChanged: (cb) => ipcRenderer.on('nt-bg-changed', () => cb()),
@@ -201,7 +220,7 @@ if (location.protocol === 'file:') {
     pwImportFile: call('pw:importFile'),
     pwSetOffer: call('pw:setOffer'),
     pwClearNever: call('pw:clearNever'),
-    // settings: servers (log), proxy servers, permissions, downloads, FDM
+    // settings: servers (log), proxy servers, permissions, downloads, Downloader
     svLog: call('sv:log'),
     svOpenFolder: call('sv:openFolder'),
     pgOpen: call('pg:open'),
@@ -213,9 +232,7 @@ if (location.protocol === 'file:') {
     pmDelete: call('pm:delete'),
     pmClear: call('pm:clear'),
     dlPickDir: call('dl:pickDir'),
-    fdmPick: call('fdm:pick'),
-    fdmDetect: call('fdm:detect'),
-    fdmTest: call('fdm:test'),
+    hdlOpenApp: call('hdl:openApp'),
     // bookmarks (manager page + settings tab)
     bmList: call('bm:list'),
     bmSave: call('bm:save'),

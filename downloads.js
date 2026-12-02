@@ -1,10 +1,9 @@
 'use strict';
-// Downloads: saves files into the chosen folder, keeps a list for the downloads page, and can hand
-// downloads over to Free Download Manager (FDM) instead.
+// Downloads: saves files into the chosen folder, keeps a list for the downloads page, and hands big files over to the
+// built-in Downloader app (many connections, resume) when that is switched on (ctx.takeOver).
 const { app, dialog, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
 const vault = require('./vault');
 
 let ctx = null; // { cfg(), win(), onChange(), profileName(id) }
@@ -65,42 +64,22 @@ function uniquePath(dir, name) {
   return p;
 }
 
-function hostMatches(host, list) {
-  return (list || []).some((d) => host === d || host.endsWith('.' + d));
-}
-
-function wantsFdm(url, total) {
-  const f = ctx.cfg().fdm;
-  if (!f || !f.enabled || !f.path || !fs.existsSync(f.path)) return false;
-  if (!/^https?:\/\//i.test(url)) return false; // blob: / data: downloads can not be handed over
-  let host = '';
-  try {
-    host = new URL(url).hostname.toLowerCase();
-  } catch {
-    return false;
-  }
-  if (hostMatches(host, f.excludeSites)) return false;
-  if (f.minMB > 0 && total > 0 && total < f.minMB * 1048576) return false;
-  return true;
-}
-
-function launchFdm(url) {
-  const child = spawn(ctx.cfg().fdm.path, ['--url', url], { detached: true, stdio: 'ignore' });
-  child.on('error', () => {});
-  child.unref();
-}
-
 function attach(ses, profileId) {
-  ses.on('will-download', (e, item) => {
+  ses.on('will-download', (e, item, wc) => {
     const chain = item.getURLChain();
     const url = (chain && chain[chain.length - 1]) || item.getURL();
     const cfg = ctx.cfg();
     const name = safeName(item.getFilename());
 
-    if (wantsFdm(url, item.getTotalBytes())) {
-      e.preventDefault(); // cancel the browser's own download
-      launchFdm(url);
-      items.unshift({ id: nextId++, filename: name, url, path: '', state: 'fdm', received: 0, total: 0, start: Date.now(), end: Date.now(), profile: profileId || null, seen: false });
+    let referer = '';
+    try {
+      if (wc && !wc.isDestroyed()) referer = wc.getURL();
+    } catch {
+      /* none */
+    }
+    if (ctx.takeOver && ctx.takeOver({ url, name, size: item.getTotalBytes(), referer, profile: profileId || null })) {
+      e.preventDefault(); // cancel the browser's own download: the Downloader has it now
+      items.unshift({ id: nextId++, filename: name, url, path: '', state: 'downloader', received: 0, total: 0, start: Date.now(), end: Date.now(), profile: profileId || null, seen: false });
       persist();
       ping(true);
       return;
@@ -152,8 +131,8 @@ function list() {
   return items.slice(0, 300).map(view);
 }
 const activeCount = () => live.size;
-// downloads that finished (or were handed to FDM) and that the user has not looked at yet
-const unseenCount = () => items.filter((i) => !i.seen && (i.state === 'completed' || i.state === 'fdm')).length;
+// downloads that finished (or were handed to the Downloader) and that the user has not looked at yet
+const unseenCount = () => items.filter((i) => !i.seen && (i.state === 'completed' || i.state === 'downloader')).length;
 function markSeen() {
   let changed = false;
   for (const i of items) {
@@ -217,4 +196,4 @@ function openDir() {
   shell.openPath(dir);
 }
 
-module.exports = { init, attach, list, activeCount, unseenCount, markSeen, cancel, pause, resume, remove, clearFinished, open, show, openDir, launchFdm };
+module.exports = { init, attach, list, activeCount, unseenCount, markSeen, cancel, pause, resume, remove, clearFinished, open, show, openDir };

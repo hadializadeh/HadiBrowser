@@ -10,7 +10,7 @@ document.querySelectorAll('#nav button[data-tab]').forEach((b) => {
   if (ic && (!ic.querySelector('svg') || ['passwords', 'downloads'].includes(b.dataset.tab)) && ICON_PATHS[b.dataset.tab]) ic.innerHTML = svgIcon(b.dataset.tab, 16);
 });
 // the app fallback icon: by kind
-const appFallbackIcon = (a) => (a.player ? 'music' : a.kind === 'local' ? 'folder' : a.notify ? 'chat' : 'globe');
+const appFallbackIcon = (a) => (a.builtinId === 'downloader' ? 'folder' : a.player ? 'music' : a.kind === 'local' ? 'folder' : a.notify ? 'chat' : 'globe');
 
 // v34: every message of the settings (saved / added / failed) shows in one place: a small note at the bottom
 let toastTimer = null;
@@ -78,8 +78,8 @@ function iconize() {
   const map = {
     bgPick: 'image', addAp: 'plus', addPf: 'plus', addPw: 'plus', bmAddFolder: 'folderplus', bmAddBookmark: 'bookmarkplus',
     upAdd: 'plus', svAdd: 'plus', workSave: 'save', saveVpn: 'save', saveDl: 'save', openBookmarks: 'open', openHistory: 'open',
-    openDownloads: 'open', dataDirOpen: 'folder', logOpen: 'folder', dlPick: 'folder', fdmPick: 'folder', v2pick: 'folder',
-    fdmDetect: 'search', test: 'check', fdmTest: 'play', v2run: 'play', refresh: 'refresh', updCheck: 'refresh',
+    openDownloads: 'open', dataDirOpen: 'folder', logOpen: 'folder', dlPick: 'folder', v2pick: 'folder',
+    test: 'check', v2run: 'play', refresh: 'refresh', updCheck: 'refresh',
     dataDirCopy: 'copy', logCopy: 'copy', logShow: 'list', permClear: 'trash', blkClear: 'trash', sbExport: 'export', sbImport: 'import'
   };
   for (const id of Object.keys(map)) {
@@ -858,15 +858,11 @@ $('#upAdd').addEventListener('click', () => {
   openModal('پروکسی جدید', (close) => [upCard(upDraft, { done: close, cancel: close })], { wide: true });
 });
 
-// ------------------------------------------------------------ downloads / FDM / history
+// ------------------------------------------------------------ downloads / Downloader / history
 function fillDownloads(s) {
   if (!s.downloads) return;
   $('#dlDir').value = s.downloads.dir || '';
   $('#dlAsk').checked = !!s.downloads.ask;
-  $('#fdmOn').checked = !!s.fdm.enabled;
-  $('#fdmPath').value = s.fdm.path || '';
-  $('#fdmMin').value = s.fdm.minMB || 0;
-  $('#fdmExclude').value = (s.fdm.excludeSites || []).join('\n');
   $('#hsOn').checked = !!s.history.enabled;
   $('#hsCount').textContent = `${s.history.count} صفحه در تاریخچه ثبت شده است.`;
 }
@@ -875,21 +871,10 @@ async function loadDownloadsTab() {
   if (s) fillDownloads(s);
 }
 $('#dlPick').addEventListener('click', async () => { const p = await bapi.dlPickDir(); if (p) $('#dlDir').value = p; });
-$('#fdmPick').addEventListener('click', async () => { const p = await bapi.fdmPick(); if (p) $('#fdmPath').value = p; });
-$('#fdmDetect').addEventListener('click', async () => {
-  const p = await bapi.fdmDetect();
-  if (p) $('#fdmPath').value = p;
-  flash($('#dlStatus'), !!p, p ? 'FDM پیدا شد' : 'FDM در مسیرهای معمول پیدا نشد؛ با «انتخاب فایل» خودت نشان بده');
-});
-$('#fdmTest').addEventListener('click', async () => {
-  await bapi.saveSettings({ fdm: { enabled: $('#fdmOn').checked, path: $('#fdmPath').value, minMB: $('#fdmMin').value, excludeSites: lines($('#fdmExclude')) } });
-  const ok = await bapi.fdmTest();
-  flash($('#dlStatus'), ok, ok ? 'FDM اجرا شد' : 'فایل FDM پیدا نشد');
-});
+$('#openDownloader').addEventListener('click', () => bapi.hdlOpenApp());
 $('#saveDl').addEventListener('click', async () => {
   const ok = await bapi.saveSettings({
     downloads: { dir: $('#dlDir').value, ask: $('#dlAsk').checked },
-    fdm: { enabled: $('#fdmOn').checked, path: $('#fdmPath').value, minMB: $('#fdmMin').value, excludeSites: lines($('#fdmExclude')) },
     history: { enabled: $('#hsOn').checked }
   });
   flash($('#dlStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
@@ -1458,7 +1443,7 @@ async function loadApps() {
     const where = a.player ? 'داخل خود مرورگر' : a.kind === 'local' ? 'محلی' : a.private ? 'اختصاصی' : 'صفحهٔ وب';
     top.appendChild(mk('span', 'count', where));
     // v38: the built-in apps (Player, Hadista, Doc, Editor) have no move / icon / delete controls
-    if (a.player) {
+    if (a.builtinId === 'player') {
       const fb = ibtn('open', 'پوشهٔ موسیقی پلیر (فایل‌ها را اینجا بگذار)');
       fb.addEventListener('click', () => bapi.apPlayerFolder());
       top.appendChild(fb);
@@ -1517,7 +1502,7 @@ async function loadApps() {
         chk('بزرگ', a.size === 'large', (v) => save(a, { size: v ? 'large' : 'normal' }), !a.mini),
         chk('سنجاق (نمایش همیشگی)', a.pinned, (v) => save(a, { pinned: v }), !a.mini)
       );
-      { const h = mk('span', 'hint', 'پلیر بخشی از مرورگر است و همیشه در نوار فعال است.'); h.style.margin = '0 8px'; opts.appendChild(h); }
+      { const h = mk('span', 'hint', (a.builtinId === 'downloader' ? 'Downloader' : 'پلیر') + ' بخشی از مرورگر است و همیشه در نوار فعال است.'); h.style.margin = '0 8px'; opts.appendChild(h); }
     } else if (a.private) {
       opts.append(chk('نمایش در نوار', !a.hidden, (v) => save(a, { hidden: !v })));
       { const h = mk('span', 'hint', 'همیشه به‌صورت صفحهٔ وب در تب باز می‌شود.'); h.style.margin = '0 8px'; opts.appendChild(h); }
