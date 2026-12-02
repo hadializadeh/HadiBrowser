@@ -351,3 +351,7 @@ body[data-density="comfortable"] .tab { flex-basis: 230px; max-width: 290px; pad
 /* v44: the route chip is a round icon button */
 .route { width: 28px !important; min-width: 28px; height: 28px !important; padding: 0 !important; border-radius: 50% !important; display: inline-grid; place-items: center; }
 .route svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+
+/* v47: progress bar under the Downloader icon in the left column */
+.appbtn .aprog { position: absolute; left: 5px; right: 5px; bottom: 2px; height: 4px; border-radius: 3px; background: var(--tab-active, rgba(128,128,128,.35)); overflow: hidden; pointer-events: none; }
+.appbtn .aprog i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .3s linear; }

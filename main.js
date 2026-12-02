@@ -1,4 +1,4 @@
-const { app, protocol, Notification, nativeImage, BrowserWindow, WebContentsView, ipcMain, Menu, nativeTheme, session, dialog, shell, safeStorage, net: electronNet, clipboard, screen, globalShortcut, webContents: allWebContents } = require('electron');
+const { app, protocol, Notification, Tray, nativeImage, BrowserWindow, WebContentsView, ipcMain, Menu, nativeTheme, session, dialog, shell, safeStorage, net: electronNet, clipboard, screen, globalShortcut, webContents: allWebContents } = require('electron');
 const crypto = require('crypto');
 const net = require('net');
 const proxyLib = require('./proxy');
@@ -1276,6 +1276,13 @@ function wireViewInner(tab) {
     broadcast();
   });
   wc.on('context-menu', (_e, params) => showContextMenu(tab, params));
+  wc.on('update-target-url', (_e, u) => { // v47: the address of the link under the mouse (the page shows it bottom right)
+    try {
+      if (!wc.isDestroyed()) wc.send('hb:linktip', String(u || ''));
+    } catch {
+      /* closing */
+    }
+  });
   wc.on('audio-state-changed', () => broadcast());
   wc.on('dom-ready', () => applyZoom(tab));
   wc.on('enter-html-full-screen', () => {
@@ -2752,7 +2759,13 @@ function createWindow() {
     }
     layout();
   });
-  win.on('close', () => {
+  win.on('close', (e) => {
+    // v47: something is downloading: do not quit, go on in the background (tray icon)
+    if (!quitting && !forceQuit && !bgMode && win && !win.isDestroyed() && activeDownloads() > 0) {
+      e.preventDefault();
+      goBackground();
+      return;
+    }
     saveSession();
     flushAll();
   });
@@ -3077,6 +3090,7 @@ function topAppsState() {
     out.push({
       i, name: a.name, icon: a.icon || '', player: isPlayer(a), notify: !!a.notify, kind: cfg.servers.some((x) => x.appId === a.id) ? 'local' : 'page', mini: !!a.mini, pinned: !!a.pinned, custom: !isPlayer(a) && !a.private, // v26: only added apps get the "open" dot
       open: !!(t || mi), active: mi ? mi.visible : !!(t && t.id === activeId),
+      progress: a.id === 'downloader' ? hdlProgress() : -1, // v47: a bar under the Downloader icon while something downloads
       playing: isPlayer(a) && playing, muted: isPlayer(a) && muted, // only HadiPlayer shows the speaker
       unread: !!(a.notify && mi && !mi.visible && (mi.unread > mi.unreadAck || mi.notif || mi.favUnread)), unreadCount: mi ? mi.unread : 0
     });
@@ -4454,14 +4468,6 @@ const freeAppPort = () => {
   return 0;
 };
 ipcMain.handle('ap:list', (e) => (fromSettings(e) ? { apps: cfg.topApps.map(appView), edition: EDITION } : null));
-// v40: the Player has no local server any more: this opens the folder where music / podcasts can be put next to it
-ipcMain.handle('ap:playerFolder', (e) => {
-  if (!fromSettings(e)) return false;
-  const dir = builtinRoot(BUILTIN_APPS[0]);
-  try { fs.mkdirSync(dir, { recursive: true }); } catch { /* exists */ }
-  shell.openPath(dir);
-  return true;
-});
 ipcMain.handle('ap:pickIcon', async (e) => {
   if (!fromSettings(e)) return null;
   const r = await dialog.showOpenDialog(win, { title: 'عکس آیکن', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'ico', 'bmp'] }] });
@@ -4816,7 +4822,7 @@ function hdlChanged() {
         /* closed */
       }
     }
-    broadcast();
+    onDownloadsChange();
   }, 300);
 }
 function hdlOpenApp() {
@@ -4885,6 +4891,132 @@ function hdlTakeOver(o) {
   if (d.autoOpen) hdlOpenApp();
   return true;
 }
+// ---- v47: tray icon while downloading, and downloads that go on in the background when the window is closed
+let tray = null;
+let bgMode = false; // the window was closed while downloads run: the app stays alive (tray icon) until they are finished
+let forceQuit = false;
+const activeDownloads = () => (hdl ? hdl.busyCount() : 0) + downloads.activeCount();
+// 0..1 over every running Downloader file (unknown sizes count as a little), -1 = nothing running
+function hdlProgress() {
+  if (!hdl) return -1;
+  let got = 0;
+  let total = 0;
+  let n = 0;
+  for (const j of hdl.jobs) {
+    if (j.state !== 'downloading' && j.state !== 'probing' && j.state !== 'queued') continue;
+    n++;
+    if (j.size > 0) {
+      total += j.size;
+      got += hdl.received(j);
+    }
+  }
+  if (!n) return -1;
+  return total > 0 ? Math.max(0.02, Math.min(1, got / total)) : 0.02;
+}
+function trayMenu() {
+  return Menu.buildFromTemplate([
+    { label: T('نمایش HadiBrowser'), click: () => showFromBackground() },
+    { label: T('باز کردن Downloader'), click: () => { showFromBackground(); hdlOpenApp(); } },
+    { type: 'separator' },
+    { label: T('توقف همهٔ دانلودها'), click: () => { if (hdl) for (const j of hdl.jobs) hdl.pause(j.id); } },
+    { label: T('خروج کامل (دانلودها متوقف می‌شوند)'), click: () => { forceQuit = true; app.quit(); } }
+  ]);
+}
+function trayUpdate() {
+  const n = activeDownloads();
+  if (n === 0 && !bgMode) {
+    if (tray) {
+      tray.destroy();
+      tray = null;
+    }
+    return;
+  }
+  if (!tray) {
+    try {
+      tray = new Tray(path.join(__dirname, 'icon.ico'));
+    } catch {
+      tray = null;
+      return;
+    }
+    tray.on('click', () => showFromBackground());
+    tray.setContextMenu(trayMenu());
+  }
+  const p = hdlProgress();
+  let sp = 0;
+  if (hdl) for (const j of hdl.jobs) if (j.state === 'downloading') sp += j.speed || 0;
+  const mb = sp / 1048576;
+  const txt = 'HadiBrowser — ' + n + ' ' + T('دانلود') + (p >= 0 ? ' · ' + Math.round(p * 100) + '%' : '') + (sp > 1 ? ' · ' + (mb >= 1 ? mb.toFixed(1) + ' MB/s' : Math.round(sp / 1024) + ' KB/s') : '');
+  try {
+    tray.setToolTip(txt.slice(0, 120));
+  } catch {
+    /* gone */
+  }
+}
+function showFromBackground() {
+  bgMode = false;
+  if (win && !win.isDestroyed()) {
+    win.show();
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  }
+  trayUpdate();
+}
+const PAUSE_MEDIA_JS = "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})";
+// the user closed the window while something is downloading: hide everything, keep downloading, show the tray icon
+function goBackground() {
+  if (!win || win.isDestroyed()) return;
+  bgMode = true;
+  saveSession();
+  flushAll();
+  for (const t of tabs.values()) {
+    try {
+      t.view.webContents.executeJavaScript(PAUSE_MEDIA_JS).catch(() => {});
+    } catch {
+      /* closing */
+    }
+  }
+  for (const m of minis.values()) {
+    try {
+      if (m.visible) hideMini(m);
+      const u = m.view.webContents.getURL();
+      if (!DOWNLOADER_RE.test(u)) m.view.webContents.executeJavaScript(PAUSE_MEDIA_JS).catch(() => {});
+    } catch {
+      /* closing */
+    }
+  }
+  win.hide();
+  trayUpdate();
+  try {
+    new Notification({ title: 'HadiBrowser', body: T('دانلودها در پس‌زمینه ادامه دارد. آیکن کنار ساعت را ببین.') }).show();
+  } catch {
+    /* notifications off */
+  }
+}
+// everything finished while the window was closed: the app closes itself
+function bgCheck() {
+  if (!bgMode || activeDownloads() > 0) return;
+  bgMode = false;
+  try {
+    new Notification({ title: 'HadiBrowser', body: T('دانلودها تمام شد') }).show();
+  } catch {
+    /* notifications off */
+  }
+  setTimeout(() => app.quit(), 1500);
+}
+const onDownloadsChange = () => {
+  broadcast();
+  trayUpdate();
+  bgCheck();
+  if (win && !win.isDestroyed() && win.isVisible()) {
+    const p = hdlProgress();
+    try {
+      win.setProgressBar(p); // the taskbar button shows the same progress
+    } catch {
+      /* ignore */
+    }
+  }
+};
+
 // right-click > "Download with Downloader": the link / picture / video of a page goes to the Downloader with that tab's cookies and space
 function hdlAddFromTab(tab, url) {
   if (!hdl || !/^https?:\/\//i.test(String(url || ''))) return;
@@ -5996,8 +6128,7 @@ const runFlag = () => path.join(app.getPath('userData'), 'running.flag');
 
 app.on('second-instance', () => {
   if (!win) return;
-  if (win.isMinimized()) win.restore();
-  win.focus();
+  showFromBackground(); // v47: also brings back a window that went to the background
 });
 
 app.whenReady().then(async () => {
@@ -6028,7 +6159,7 @@ app.whenReady().then(async () => {
   pwlib.init(app.getPath('userData'), safeStorage); // v27: no master password; the key is protected by Windows
   uiLang = cfg.language === 'en' ? 'en' : 'fa';
   registerMediaKeys();
-  downloads.init({ cfg: () => cfg, win: () => win, onChange: () => broadcast(), profileName, takeOver: (o) => hdlTakeOver(o) });
+  downloads.init({ cfg: () => cfg, win: () => win, onChange: () => onDownloadsChange(), profileName, takeOver: (o) => hdlTakeOver(o) });
   hdlStart(); // v46: the Downloader
   permissions.init({ cfg: () => cfg, save: writeCfg, win: () => win, profileName });
   applyTheme();

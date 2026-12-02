@@ -167,6 +167,11 @@ class Engine {
     return this.jobs.filter((j) => j.state === 'downloading' || j.state === 'probing').length;
   }
 
+  // downloads that are not finished and not stopped by the user: waiting, checking, running
+  busyCount() {
+    return this.jobs.filter((j) => j.state === 'queued' || j.state === 'probing' || j.state === 'downloading').length;
+  }
+
   unseenDone() {
     return this.jobs.filter((j) => j.state === 'completed' && !j.seen).length;
   }

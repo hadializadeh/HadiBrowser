@@ -1443,11 +1443,6 @@ async function loadApps() {
     const where = a.player ? 'داخل خود مرورگر' : a.kind === 'local' ? 'محلی' : a.private ? 'اختصاصی' : 'صفحهٔ وب';
     top.appendChild(mk('span', 'count', where));
     // v38: the built-in apps (Player, Hadista, Doc, Editor) have no move / icon / delete controls
-    if (a.builtinId === 'player') {
-      const fb = ibtn('open', 'پوشهٔ موسیقی پلیر (فایل‌ها را اینجا بگذار)');
-      fb.addEventListener('click', () => bapi.apPlayerFolder());
-      top.appendChild(fb);
-    }
     if (!(a.player || a.private)) {
       const up = ibtn('up', 'بالا');
       const dn = ibtn('down', 'پایین');

@@ -188,6 +188,16 @@ function renderApps(s) {
       b.title += ' — پیام خوانده‌نشده' + (a.unreadCount ? ' (' + a.unreadCount + ')' : '');
       b.append(Object.assign(document.createElement('span'), { className: 'udot' }));
     }
+    if (typeof a.progress === 'number' && a.progress >= 0) { // v47: download progress under the icon
+      const pct = Math.round(a.progress * 100);
+      const pr = document.createElement('span');
+      pr.className = 'aprog';
+      const bar = document.createElement('i');
+      bar.style.width = pct + '%';
+      pr.append(bar);
+      b.append(pr);
+      b.title += ' — ' + pct + '%';
+    }
     b.addEventListener('click', (e) => {
       const r = b.getBoundingClientRect();
       api.app(a.i, e.shiftKey, { right: r.right, bottom: r.bottom });
