@@ -1,5 +1,7 @@
 const { app, protocol, Notification, Tray, nativeImage, BrowserWindow, WebContentsView, ipcMain, Menu, nativeTheme, session, dialog, shell, safeStorage, net: electronNet, clipboard, screen, globalShortcut, webContents: allWebContents } = require('electron');
 const crypto = require('crypto');
+const os = require('os');
+const syncLib = require('./sync'); // v52: sync between computers through a cloud folder
 const net = require('net');
 const proxyLib = require('./proxy');
 const localServers = require('./localserver');
@@ -156,6 +158,8 @@ const DEFAULTS = {
   permPolicy: { camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'ask', 'clipboard-read': 'ask', openExternal: 'ask' },
   permissions: [], // remembered answers: { profile, origin, kind, decision }
   downloads: { dir: '', ask: false },
+  // v52: sync between computers through a folder kept by pCloud / Google Drive / OneDrive (see sync.js)
+  sync: { enabled: false, provider: 'pcloud', dir: '', deviceId: '', deviceName: '', interval: 10, cats: {} },
   backupDir: '', // v44: folder last used for the settings backup (this PC only, not part of the backup)
   // v46: the built-in Downloader app: connections per file, files at once, which browser downloads it takes over (only files of at least minMB)
   downloader: { takeOver: true, connections: 8, maxActive: 3, minMB: 20, autoOpen: true, dir: '', excludeSites: ['chatgpt.com', 'claude.ai', 'instagram.com'] },
@@ -367,8 +371,11 @@ function mergeCfg(saved) {
     blocker: { ...clone(DEFAULTS.blocker), ...(saved.blocker || {}) },
     crash: { ...DEFAULTS.crash, ...(saved.crash || {}) },
     popup: { ...DEFAULTS.popup, ...(saved.popup || {}) },
-    newtabBg: { ...DEFAULTS.newtabBg, ...(saved.newtabBg || {}) }
+    newtabBg: { ...DEFAULTS.newtabBg, ...(saved.newtabBg || {}) },
+    sync: { ...DEFAULTS.sync, ...(saved.sync && typeof saved.sync === 'object' ? saved.sync : {}), cats: { ...((saved.sync && saved.sync.cats) || {}) } }
   };
+  if (!c.sync.deviceId) c.sync.deviceId = crypto.randomBytes(4).toString('hex');
+  if (!c.sync.deviceName) c.sync.deviceName = String(os.hostname() || 'PC').slice(0, 40);
   if (c.newtabBg.mode === 'default2') c.newtabBg.mode = 'default'; // v37: only one default picture remains
   if (!['default', 'custom', 'none'].includes(c.newtabBg.mode)) c.newtabBg.mode = 'default';
   if (!BG_FILE_RE.test(String(c.newtabBg.file || ''))) c.newtabBg = { mode: c.newtabBg.mode === 'none' ? 'none' : 'default', file: '' };
@@ -540,10 +547,12 @@ function writeCfg() {
       body = { ...cfg, session: [] };
     }
     fs.writeFileSync(cfgPath(), JSON.stringify(body, null, 2));
+    if (syncReady) syncLib.schedule(); // v52: a change was made: sync a little later
   } catch (e) {
     console.error('config write failed', e);
   }
 }
+let syncReady = false;
 
 // ---------------------------------------------------------------- v18: self-signed certificates of devices on the own network
 // ESXi, routers, NAS ... use a certificate nobody signed. For addresses of the own network (and only those) the user is
@@ -2017,6 +2026,15 @@ function showTabMenu(id) {
   ]).popup({ window: win });
 }
 
+// v52: right-click on the empty part of the tab bar: New tab (+ bring back a closed tab)
+function showStripMenu() {
+  if (!win || win.isDestroyed()) return;
+  Menu.buildFromTemplate([
+    { label: 'تب جدید', accelerator: 'CmdOrCtrl+T', registerAccelerator: false, click: () => newBlankTab() },
+    { label: 'بازگرداندن تب بسته‌شده', accelerator: 'CmdOrCtrl+Shift+T', registerAccelerator: false, enabled: closedTabs.length > 0, click: () => reopenClosedTab() }
+  ]).popup({ window: win });
+}
+
 // ---------------------------------------------------------------- zoom (remembered per site)
 const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 function zoomKey(url) {
@@ -2769,6 +2787,11 @@ function createWindow() {
     }
     saveSession();
     flushAll();
+  });
+  // v52: the empty part of the tab bar is a window-drag area: Windows shows its own system menu there, so it is replaced by ours
+  win.on('system-context-menu', (e) => {
+    e.preventDefault();
+    showStripMenu();
   });
   win.on('session-end', () => {
     // Windows is shutting down: get everything onto the disk right now
@@ -5130,6 +5153,7 @@ ipcMain.handle('bk:export', async (e, opts) => {
   if (r.canceled || !r.filePath) return { canceled: true };
   saveSession();
   const cfgCopy = clone(cfg);
+  delete cfgCopy.sync; // v52: the sync folder / device name belong to this computer
   cfgCopy.upstreams = (cfgCopy.upstreams || []).map((u) => {
     const { passEnc, ...rest } = u; // passwords are encrypted for this Windows account only; re-enter them on the other PC
     return rest;
@@ -5165,7 +5189,9 @@ ipcMain.handle('bk:import', async (e, opts) => {
   if (opts.settings && data.config) {
     const keepV2 = cfg.v2ray.path; // program paths differ between computers
     const oldUp = cfg.upstreams;
+    const oldSync = cfg.sync;
     cfg = mergeCfg(data.config);
+    cfg.sync = oldSync; // v52
     if (keepV2) cfg.v2ray.path = keepV2;
     for (const u of cfg.upstreams) {
       const o = oldUp.find((x) => x.id === u.id);
@@ -5196,6 +5222,342 @@ ipcMain.handle('bk:import', async (e, opts) => {
   broadcast();
   return { ok: true, settings, cookies };
 });
+// ---------------------------------------------------------------- v52: sync between computers (see sync.js)
+// Every part is described by: get() (what is sent), apply(data) (what is taken), merge(local, remote) (when both computers changed it).
+const SYNC_GENERAL_KEYS = [
+  'startup', 'keepSessionCookies', 'identity', 'miniOnTop', 'pwOffer', 'pwNever', 'engines', 'defaultEngine', 'history', 'suggest', 'dateConvert',
+  'instaDl', 'typeToSearch', 'popup', 'zoom', 'mediaKeys', 'devDock', 'devSize', 'accent', 'accentCustom', 'tabDensity', 'theme', 'language',
+  'contextMenuLang', 'translateTo', 'settingsColor'
+];
+const sArr = (v) => (Array.isArray(v) ? v : []);
+const sObj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const sUnion = (a, b, keyOf) => {
+  const seen = new Set(sArr(a).map(keyOf));
+  return [...sArr(a), ...sArr(b).filter((x) => !seen.has(keyOf(x)))];
+};
+// after something was taken from the other computer: clean the settings, save, and make the running browser follow
+async function syncAfterCfg(proxyToo) {
+  cfg = mergeCfg(cfg);
+  writeCfg();
+  for (const p of cfg.profiles) await ensureSession(p.id);
+  uiLang = cfg.language === 'en' ? 'en' : 'fa';
+  applyTheme();
+  if (proxyToo) await applyProxy();
+  broadcast();
+}
+
+function syncCats() {
+  return {
+    general: {
+      label: 'تنظیمات عمومی',
+      hint: 'ظاهر، موتورهای جستجو، زبان، کلیدها، زوم سایت‌ها و ...',
+      get: () => {
+        const g = {};
+        for (const k of SYNC_GENERAL_KEYS) g[k] = clone(cfg[k]);
+        g.downloadsAsk = !!cfg.downloads.ask;
+        const { dir, ...dl } = cfg.downloader;
+        g.downloader = dl;
+        return g;
+      },
+      apply: async (d) => {
+        for (const k of SYNC_GENERAL_KEYS) if (d[k] !== undefined) cfg[k] = clone(d[k]);
+        cfg.downloads.ask = !!d.downloadsAsk;
+        cfg.downloader = { ...cfg.downloader, ...sObj(d.downloader), dir: cfg.downloader.dir };
+        await syncAfterCfg(false);
+      },
+      valid: (d) => d && typeof d === 'object'
+    },
+    apps: {
+      label: 'برنامه‌ها',
+      hint: 'برنامه‌های نوار چپ و ترتیب آن‌ها',
+      get: () => ({ topApps: clone(cfg.topApps), miniOnTop: !!cfg.miniOnTop }),
+      apply: async (d) => {
+        cfg.topApps = clone(d.topApps);
+        if (d.miniOnTop !== undefined) cfg.miniOnTop = !!d.miniOnTop;
+        await syncAfterCfg(false);
+      },
+      merge: (l, r) => ({ ...l, topApps: sUnion(l.topApps, r.topApps, (a) => a.id) }),
+      valid: (d) => d && Array.isArray(d.topApps) && d.topApps.length > 0,
+      count: (d) => sArr(d.topApps).length
+    },
+    spaces: {
+      label: 'فضاها (Spaces)',
+      hint: 'فضاها و قاعده‌های «این سایت در کدام فضا باز شود». حذف یک فضا همگام نمی‌شود.',
+      get: () => ({ profiles: clone(cfg.profiles), profileSites: clone(cfg.profileSites), generalFkey: cfg.generalFkey }),
+      apply: async (d) => {
+        const rem = sArr(d.profiles).filter((p) => p && /^[\w-]{1,40}$/.test(String(p.id)) && typeof p.name === 'string');
+        for (const rp of rem) {
+          const c2 = { ...clone(rp), avatar: avatarOk(rp.avatar) ? rp.avatar : AVATARS[0] };
+          const i = cfg.profiles.findIndex((x) => x.id === rp.id);
+          if (i >= 0) cfg.profiles[i] = { ...cfg.profiles[i], ...c2 };
+          else cfg.profiles.push(c2);
+        }
+        const pos = new Map(rem.map((p, i) => [p.id, i]));
+        cfg.profiles.sort((a, b) => (pos.has(a.id) ? pos.get(a.id) : 999) - (pos.has(b.id) ? pos.get(b.id) : 999));
+        const ids = new Set(cfg.profiles.map((p) => p.id));
+        cfg.profileSites = clone(sArr(d.profileSites)).map((r) => ({ ...r, profiles: sArr(r.profiles).filter((x) => ids.has(x)), last: ids.has(r.last) ? r.last : null }));
+        if (typeof d.generalFkey === 'string') cfg.generalFkey = d.generalFkey;
+        await syncAfterCfg(false);
+      },
+      merge: (l, r) => ({ ...l, profiles: sUnion(l.profiles, r.profiles, (p) => p.id), profileSites: sUnion(l.profileSites, r.profileSites, (x) => x.domain) }),
+      valid: (d) => d && Array.isArray(d.profiles),
+      count: (d) => sArr(d.profiles).length
+    },
+    passwords: {
+      label: 'رمزها',
+      hint: 'رمزهای ذخیره‌شده (در فایل ابری رمز می‌شوند)',
+      keepCopy: true,
+      get: () => pwlib.snapshot(),
+      apply: (list) => {
+        pwlib.replaceAll(list);
+      },
+      merge: (l, r) => {
+        const map = new Map();
+        for (const e of [...sArr(l), ...sArr(r)]) {
+          const k = pwlib.spaceKey(e.space) + '|' + e.origin + '|' + e.user;
+          const o = map.get(k);
+          if (!o || (e.updated || 0) > (o.updated || 0)) map.set(k, e);
+        }
+        return [...map.values()];
+      },
+      valid: (d) => Array.isArray(d),
+      count: (d) => sArr(d).length
+    },
+    work: {
+      label: 'مدیریت پروژه‌ها',
+      hint: 'سایت‌های کاری و مسیرها',
+      get: () => clone(cfg.work),
+      apply: async (d) => {
+        cfg.work = clone(d);
+        await syncAfterCfg(false);
+      },
+      merge: (l, r) => ({ ...r, ...l, sites: sUnion(l.sites, r.sites, (x) => stableKey(x)), spaces: { ...sObj(r.spaces), ...sObj(l.spaces) } }),
+      valid: (d) => d && typeof d === 'object',
+      count: (d) => sArr(d.sites).length
+    },
+    bookmarks: {
+      label: 'بوکمارک‌ها',
+      get: () => ({ bookmarks: clone(cfg.bookmarks), bookmarkBar: !!cfg.bookmarkBar, bookmarkMode: cfg.bookmarkMode, bookmarkShared: cfg.bookmarkShared }),
+      apply: async (d) => {
+        cfg.bookmarks = clone(d.bookmarks);
+        cfg.bookmarkBar = !!d.bookmarkBar;
+        if (['perProfile', 'shared'].includes(d.bookmarkMode)) cfg.bookmarkMode = d.bookmarkMode;
+        if (d.bookmarkShared) cfg.bookmarkShared = d.bookmarkShared;
+        await syncAfterCfg(false);
+        notifyBookmarks();
+      },
+      merge: (l, r) => {
+        const sameAs = (a, b) => a.id === b.id || (a.type === b.type && (a.space || 'general') === (b.space || 'general') && a.parent === b.parent && a.title === b.title && (a.url || '') === (b.url || ''));
+        const extra = sArr(r.bookmarks).filter((b) => !sArr(l.bookmarks).some((a) => sameAs(a, b)));
+        return { ...l, bookmarks: [...sArr(l.bookmarks), ...extra] };
+      },
+      valid: (d) => d && Array.isArray(d.bookmarks),
+      count: (d) => sArr(d.bookmarks).filter((b) => b.type === 'bookmark').length
+    },
+    permissions: {
+      label: 'مجوز سایت‌ها',
+      get: () => ({ permPolicy: clone(cfg.permPolicy), permissions: clone(cfg.permissions) }),
+      apply: async (d) => {
+        cfg.permPolicy = { ...cfg.permPolicy, ...sObj(d.permPolicy) };
+        cfg.permissions = clone(sArr(d.permissions));
+        await syncAfterCfg(false);
+      },
+      merge: (l, r) => ({ ...l, permissions: sUnion(l.permissions, r.permissions, (x) => [x.profile, x.origin, x.kind].join('|')) }),
+      valid: (d) => d && Array.isArray(d.permissions),
+      count: (d) => sArr(d.permissions).length
+    },
+    blocker: {
+      label: 'مسدودسازی عناصر',
+      get: () => clone(cfg.blocker),
+      apply: async (d) => {
+        cfg.blocker = { ...cfg.blocker, ...clone(d), rules: clone(sObj(d.rules)) };
+        await syncAfterCfg(false);
+      },
+      merge: (l, r) => {
+        const rules = { ...sObj(r.rules) };
+        for (const [host, list] of Object.entries(sObj(l.rules))) rules[host] = sUnion(list, rules[host], (x) => x.sel);
+        return { ...l, rules };
+      },
+      valid: (d) => d && typeof d === 'object',
+      count: (d) => Object.values(sObj(d.rules)).reduce((n, l) => n + sArr(l).length, 0)
+    },
+    vpn: {
+      label: 'سایت‌هایی که با VPN باز می‌شوند',
+      hint: 'فقط دو فهرست سایت‌ها (VPN و مستقیم)؛ رمز و آدرس پروکسی‌ها همگام نمی‌شود',
+      get: () => ({ proxySites: clone(sArr(cfg.proxy.proxySites)), directSites: clone(sArr(cfg.proxy.directSites)) }),
+      apply: async (d) => {
+        cfg.proxy.proxySites = proxyLib.cleanList(d.proxySites);
+        cfg.proxy.directSites = proxyLib.cleanList(d.directSites);
+        await syncAfterCfg(true);
+      },
+      merge: (l, r) => ({ proxySites: sUnion(l.proxySites, r.proxySites, (x) => x), directSites: sUnion(l.directSites, r.directSites, (x) => x) }),
+      valid: (d) => d && Array.isArray(d.proxySites) && Array.isArray(d.directSites),
+      count: (d) => sArr(d.proxySites).length + sArr(d.directSites).length
+    },
+    servers: {
+      label: 'سرورهای محلی',
+      hint: 'فهرست سرورها؛ پوشهٔ هر سرور در هر کامپیوتر جدا می‌ماند و سرور تازه خودکار شروع نمی‌شود',
+      get: () => clone(cfg.servers.filter((x) => !x.builtin)),
+      apply: async (list) => {
+        for (const rs of sArr(list)) {
+          if (!rs || rs.builtin || !/^[\w-]{1,40}$/.test(String(rs.id)) || !/^[\w.\-]+$/.test(String(rs.host || '')) || !Number.isInteger(+rs.port)) continue;
+          const i = cfg.servers.findIndex((x) => x.id === rs.id);
+          if (i >= 0) {
+            const l = cfg.servers[i];
+            if (l.builtin) continue;
+            cfg.servers[i] = { ...clone(rs), root: l.root, command: l.command, autostart: l.autostart };
+          } else {
+            cfg.servers.push({ ...clone(rs), autostart: false });
+          }
+        }
+        await syncAfterCfg(false);
+      },
+      merge: (l, r) => sUnion(l, r, (x) => x.id),
+      valid: (d) => Array.isArray(d),
+      count: (d) => sArr(d).length
+    },
+    cookies: {
+      label: 'کوکی‌ها و ورودها',
+      hint: 'ورود به سایت‌ها (گوگل و ...) در هر فضا',
+      keepCopy: false,
+      get: () => collectCookies(),
+      // what counts as "changed": the cookie itself, not a prolonged expiry date
+      view: (d) => Object.keys(sObj(d)).sort().map((k) => [k, sArr(d[k]).map((c) => [c.name, c.domain, c.path, c.value].join('|')).sort()]),
+      apply: async (d) => {
+        for (const [key, list] of Object.entries(sObj(d))) {
+          const pid = key === 'default' ? null : key;
+          if (pid && !profileById(pid)) continue;
+          const ses = await ensureSession(pid);
+          const want = new Set();
+          for (const c of sArr(list)) {
+            want.add([c.name, cookieDomain(c), c.path || '/'].join('|'));
+            try {
+              await ses.cookies.set(cookieSetDetails(c, true));
+            } catch {
+              /* skip cookies the engine rejects */
+            }
+          }
+          for (const c of await ses.cookies.get({})) {
+            if (want.has([c.name, cookieDomain(c), c.path || '/'].join('|'))) continue;
+            try {
+              await ses.cookies.remove((c.secure ? 'https://' : 'http://') + cookieDomain(c) + (c.path || '/'), c.name);
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        await flushAll();
+      },
+      merge: (l, r) => {
+        const out = {};
+        for (const key of new Set([...Object.keys(sObj(l)), ...Object.keys(sObj(r))])) {
+          const map = new Map();
+          for (const c of [...sArr(r[key]), ...sArr(l[key])]) {
+            const k = [c.name, cookieDomain(c), c.path || '/'].join('|');
+            const o = map.get(k);
+            if (!o || (c.expirationDate || 0) >= (o.expirationDate || 0)) map.set(k, c);
+          }
+          out[key] = [...map.values()];
+        }
+        return out;
+      },
+      valid: (d) => d && typeof d === 'object' && !Array.isArray(d),
+      count: (d) => Object.values(sObj(d)).reduce((n, l) => n + sArr(l).length, 0)
+    },
+    history: {
+      label: 'تاریخچه',
+      keepCopy: false,
+      get: () => ({ items: history.snapshot() }),
+      view: (d) => sArr(d.items).map((i) => (i.profile || '') + '|' + i.time + '|' + i.url),
+      apply: (d) => history.replaceAll(d.items, cfg.history.max),
+      merge: (l, r) => {
+        const map = new Map();
+        for (const i of [...sArr(r.items), ...sArr(l.items)]) map.set((i.profile || '') + '|' + i.time + '|' + i.url, i);
+        return { items: [...map.values()] };
+      },
+      valid: (d) => d && Array.isArray(d.items),
+      count: (d) => sArr(d.items).length
+    },
+    session: {
+      label: 'تب‌های باز',
+      hint: 'فقط هنگام باز شدن مرورگر گرفته می‌شود: تب‌های کامپیوتری که آخر استفاده شده',
+      startOnly: true,
+      keepCopy: false,
+      get: () => ({ session: clone(sArr(cfg.session)), activeIndex: cfg.activeIndex || 0 }),
+      view: (d) => d.session,
+      apply: (d) => {
+        cfg.session = clone(sArr(d.session));
+        cfg.activeIndex = Math.max(0, parseInt(d.activeIndex, 10) || 0);
+        writeCfg();
+      },
+      valid: (d) => d && Array.isArray(d.session),
+      count: (d) => sArr(d.session).length
+    }
+  };
+}
+const stableKey = (x) => JSON.stringify(x);
+
+// folders where a cloud program keeps its files (found only if they exist on this computer)
+function syncCandidates() {
+  const out = [];
+  const home = app.getPath('home');
+  const add = (provider, p) => {
+    try {
+      if (p && fs.existsSync(p) && fs.statSync(p).isDirectory() && !out.some((o) => o.path.toLowerCase() === p.toLowerCase())) out.push({ provider, path: p });
+    } catch {
+      /* ignore */
+    }
+  };
+  add('pcloud', path.join(home, 'pCloudDrive'));
+  add('pcloud', 'P:\\');
+  if (cfg.backupDir) add('pcloud', cfg.backupDir);
+  for (const L of 'DEFGHIJKLMNOQRSTUVWXYZ') add('gdrive', L + ':\\My Drive');
+  add('gdrive', path.join(home, 'Google Drive'));
+  add('onedrive', process.env.OneDrive || '');
+  add('onedrive', path.join(home, 'OneDrive'));
+  return out;
+}
+
+ipcMain.handle('sy:state', (e) => {
+  if (!fromSettings(e)) return null;
+  return { cfg: cfg.sync, view: syncLib.view(), candidates: syncCandidates(), now: Date.now() };
+});
+ipcMain.handle('sy:pickDir', async (e) => {
+  if (!fromSettings(e)) return null;
+  const r = await dialog.showOpenDialog(win, { title: T('پوشهٔ برنامهٔ ابری (پی‌کلود / گوگل درایو / وان‌درایو)'), properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+ipcMain.handle('sy:save', (e, d) => {
+  if (!fromSettings(e) || !d || typeof d !== 'object') return { ok: false, error: 'نامعتبر' };
+  const s = cfg.sync;
+  if (d.dir !== undefined) s.dir = String(d.dir || '').trim().slice(0, 500);
+  if (d.provider !== undefined) s.provider = ['pcloud', 'gdrive', 'onedrive', 'other'].includes(d.provider) ? d.provider : 'other';
+  if (d.deviceName !== undefined) s.deviceName = String(d.deviceName || '').trim().slice(0, 40) || String(os.hostname() || 'PC').slice(0, 40);
+  if (d.interval !== undefined) s.interval = Math.max(1, Math.min(240, parseInt(d.interval, 10) || 10));
+  if (d.cats && typeof d.cats === 'object') {
+    for (const id of Object.keys(syncCats())) if (d.cats[id] !== undefined) s.cats[id] = !!d.cats[id];
+  }
+  if (d.enabled !== undefined) {
+    const on = !!d.enabled;
+    if (on && (!s.dir || !fs.existsSync(s.dir))) return { ok: false, error: 'اول پوشهٔ برنامهٔ ابری را انتخاب کن (پوشه باید روی این کامپیوتر وجود داشته باشد)' };
+    s.enabled = on;
+  }
+  writeCfg();
+  syncLib.restartTimer();
+  if (s.enabled) syncLib.schedule(d.enabled !== undefined ? 1500 : 8000);
+  return { ok: true };
+});
+ipcMain.handle('sy:run', async (e) => {
+  if (!fromSettings(e)) return null;
+  const r = await syncLib.run('manual');
+  return { result: r, view: syncLib.view() };
+});
+ipcMain.handle('sy:clearLog', (e) => {
+  if (!fromSettings(e)) return false;
+  syncLib.clearLog();
+  return true;
+});
+
 ipcMain.handle('s:dataDir', (e) => (fromSettings(e) ? app.getPath('userData') : ''));
 ipcMain.handle('bk:openFolder', (e) => {
   if (!fromSettings(e)) return false;
@@ -5829,6 +6191,7 @@ ipcMain.on('ui:starClick', (e, rect) => {
   if (it) showBookmarkPopup(it.id, rect);
 });
 ipcMain.on('ui:tabMenu', (e, id) => fromUI(e) && showTabMenu(id));
+ipcMain.on('ui:stripMenu', (e) => fromUI(e) && showStripMenu());
 ipcMain.on('ui:toggleMute', (e, id) => fromUI(e) && toggleMute(id));
 ipcMain.on('ui:zoomReset', (e) => fromUI(e) && stepZoom(0));
 
@@ -6163,6 +6526,8 @@ app.whenReady().then(async () => {
   registerPlayerProtocol(session.defaultSession); // the Player runs in the general space
   history.init(app.getPath('userData'));
   pwlib.init(app.getPath('userData'), safeStorage); // v27: no master password; the key is protected by Windows
+  syncLib.init({ userData: app.getPath('userData'), getCfg: () => cfg.sync, cats: syncCats(), onChange: () => {} }); // v52
+  syncReady = true;
   uiLang = cfg.language === 'en' ? 'en' : 'fa';
   registerMediaKeys();
   downloads.init({ cfg: () => cfg, win: () => win, onChange: () => onDownloadsChange(), profileName, takeOver: (o) => hdlTakeOver(o) });
@@ -6211,7 +6576,10 @@ app.whenReady().then(async () => {
     });
     forceRestore = r.response === 0;
   }
+  // v52: the open tabs of the other computer (if it was used last) are taken before the tabs are restored
+  if (cfg.sync.enabled && cfg.sync.cats.session !== false) await syncLib.withTimeout(syncLib.run('start', { only: ['session'] }), 8000);
   restoreTabs(forceRestore);
+  if (cfg.sync.enabled) setTimeout(() => syncLib.run('startup').catch(() => {}), 20000);
 
   // cookies are written to disk in the background; force it regularly so a power-off / shutdown loses nothing
   setInterval(() => {
@@ -6227,7 +6595,7 @@ app.on('before-quit', (e) => {
   quitting = true;
   if (hdl) hdl.shutdown(); // v46: running downloads are saved as paused
   history.flush();
-  Promise.allSettled([flushAll(), localServers.stopAll()]).finally(() => {
+  Promise.allSettled([flushAll(), localServers.stopAll(), syncReady ? syncLib.withTimeout(syncLib.run('quit'), 20000) : null]).finally(() => {
     try {
       fs.rmSync(runFlag(), { force: true }); // normal exit: remove the flag
     } catch {

@@ -31,6 +31,7 @@
       <button data-tab="blocker"><span class="nav-icon">⊘</span><span>مسدودسازی عناصر</span></button>
       <button data-tab="vpn"><span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8 4.8 5.7v5.7c0 4.5 3 8 7.2 9.7 4.2-1.7 7.2-5.2 7.2-9.7V5.7z"/><path d="m8.6 12.1 2.4 2.5 4.4-5"/></svg></span><span>VPN</span></button>
       <button data-tab="servers"><span class="nav-icon">⌘</span><span>سرورهای محلی</span></button>
+      <button data-tab="sync"><span class="nav-icon">⇄</span><span>همگام‌سازی</span></button>
       <button data-tab="data"><span class="nav-icon">◫</span><span>تاریخچه و کوکی‌ها</span></button>
       <button data-tab="about"><span class="nav-icon">ⓘ</span><span>درباره ما</span></button>
     </nav>
@@ -362,6 +363,55 @@
 
     <!-- Downloads + history -->
     <!-- History + session / cookies / storage + data folder + backup (one page, v50) -->
+    <section id="tab-sync" class="panel" hidden>
+      <div class="panel-actions"><button id="syRun" type="button" class="primary">همگام‌سازی اکنون</button></div>
+      <h2>همگام‌سازی</h2>
+      <p class="hint">تنظیمات و اطلاعات مرورگر را بین کامپیوتر خانه و محل کار یکی نگه می‌دارد. سرور لازم نیست: از پوشه‌ای استفاده می‌شود که برنامهٔ <b>پی‌کلود</b>، <b>گوگل درایو</b> یا <b>وان‌درایو</b> روی همین کامپیوتر دارد؛ مرورگر فایل‌ها را آنجا می‌گذارد و آن برنامه به کامپیوتر دیگر می‌رساند. روی کامپیوتر دیگر هم همین بخش را با همان سرویس روشن کن. رمز لازم نیست.</p>
+
+      <div class="box">
+        <label class="check"><input type="checkbox" id="syOn"> همگام‌سازی روشن باشد</label>
+        <div class="status" id="syStatus"></div>
+      </div>
+
+      <div class="box">
+        <h3>سرویس ابری و پوشه</h3>
+        <p class="hint">برنامهٔ ابری را روی این کامپیوتر نصب و وارد حساب کن، بعد پوشهٔ آن را انتخاب کن. اگر پیدا شد، دکمهٔ آن پایین می‌آید. داخل آن پوشهٔ <span dir="ltr">HadiBrowser-Sync</span> ساخته می‌شود.</p>
+        <div id="syCands" class="actions wrap"></div>
+        <div class="row fields">
+          <input id="syDir" type="text" dir="ltr" spellcheck="false" placeholder="مثلاً P:\ یا C:\Users\...\OneDrive">
+          <button id="syPick" type="button">انتخاب پوشه…</button>
+        </div>
+        <div class="row fields">
+          <label>نام این کامپیوتر: <input id="syDev" type="text" maxlength="40"></label>
+          <label>همگام‌سازی خودکار هر
+            <select id="syInt"><option value="2">۲ دقیقه</option><option value="5">۵ دقیقه</option><option value="10">۱۰ دقیقه</option><option value="30">۳۰ دقیقه</option><option value="60">یک ساعت</option></select>
+          </label>
+        </div>
+        <p class="hint">هنگام باز شدن و بسته شدن مرورگر و چند لحظه بعد از هر تغییر تنظیمات هم همگام می‌شود.</p>
+      </div>
+
+      <div class="box">
+        <h3>چه چیزهایی همگام شود</h3>
+        <div id="syCats" class="sycats"></div>
+      </div>
+
+      <div class="box">
+        <h3>تاریخچهٔ همگام‌سازی</h3>
+        <p class="hint">چه چیزی، چه زمانی و از کجا فرستاده یا گرفته شده.</p>
+        <div class="sylog-wrap"><table class="sylog"><thead><tr><th>تاریخ</th><th>بخش</th><th>کار</th><th>تعداد</th><th>کامپیوتر</th><th>توضیح</th></tr></thead><tbody id="syLog"></tbody></table></div>
+        <p class="hint" id="syLogEmpty" hidden>هنوز همگام‌سازی انجام نشده است.</p>
+        <div class="actions"><button id="syClear" type="button" class="danger">پاک کردن تاریخچه</button></div>
+      </div>
+
+      <div class="box">
+        <h3>نکته‌ها</h3>
+        <p class="hint">• <b>ورود به سایت‌ها (مثلاً گوگل):</b> کوکی‌ها هم همگام می‌شوند، پس بعد از یک بار همگام‌سازی روی کامپیوتر دیگر معمولاً بدون ورود دوباره وارد می‌شوی. ولی گوگل و بعضی سایت‌ها ممکن است به‌خاطر دستگاه یا IP تازه دوباره تأیید بخواهند، یا اگر هم‌زمان از دو جا باز باشی یکی را خارج کنند.<br>
+        • فایل‌های ابری شامل رمزها و کوکی‌ها هستند (رمز شده‌اند)؛ پوشهٔ ابری را فقط برای خودت نگه دار و حساب ابری را با تأیید دو مرحله‌ای محافظت کن.<br>
+        • حذف یک فضا یا یک سرور محلی همگام نمی‌شود. مسیر پوشهٔ هر سرور و رمز پروکسی‌ها همان کامپیوتر می‌ماند.<br>
+        • قبل از اینکه چیزی از کامپیوتر دیگر جایگزین شود، یک نسخهٔ پشتیبان (۳ تای آخر) در پوشهٔ <span dir="ltr">sync-backup</span> داخل پوشهٔ داده‌ها می‌ماند.</p>
+      </div>
+    </section>
+
     <section id="tab-data" class="panel" hidden>
       <h2>تاریخچه و کوکی‌ها</h2>
 

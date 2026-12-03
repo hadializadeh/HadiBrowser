@@ -114,4 +114,17 @@ function dayCounts(from, to) {
 
 const count = () => items.length;
 
-module.exports = { init, add, setTitle, list, remove, clear, count, dayCounts, flush };
+// v52: sync between computers: every entry without its local number, and a replacement of the whole list
+function snapshot() {
+  return items.map((i) => ({ url: i.url, title: i.title || '', time: i.time, profile: i.profile || null }));
+}
+function replaceAll(list, max) {
+  if (!Array.isArray(list)) return;
+  const sorted = list.filter((i) => i && /^https?:\/\//i.test(i.url) && i.time).sort((a, b) => a.time - b.time);
+  const cap = Math.max(500, max || 20000);
+  items = sorted.slice(-cap).map((i, n) => ({ id: n + 1, url: i.url, title: i.title || '', time: i.time, profile: i.profile || null }));
+  nextId = items.length + 1;
+  flush();
+}
+
+module.exports = { snapshot, replaceAll, init, add, setTitle, list, remove, clear, count, dayCounts, flush };

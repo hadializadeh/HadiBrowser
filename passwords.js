@@ -473,4 +473,26 @@ function importForeign(file, space, dry) {
   return { ok: true, added, updated: 0, duplicate, total: r.items.length, skipped: r.skipped, foreign: true };
 }
 
-module.exports = { exportCopy, readExternal, adopt, importFrom, importForeign, parseForeign, init, exists, isUnlocked, needsMaster, lock, setup, unlock, save, forSite, find, list, get, touch, remove, removeSpace, spaceKey };
+// v52: sync between computers: the whole list (null while locked) and a replacement of it
+function snapshot() {
+  return key ? entries.map((e) => ({ ...e })) : null;
+}
+function replaceAll(list) {
+  if (!key || !Array.isArray(list)) return false;
+  entries = list
+    .filter((e) => e && e.origin && e.pass)
+    .map((e) => ({
+      id: String(e.id || crypto.randomBytes(6).toString('hex')),
+      space: spaceKey(e.space),
+      origin: clip(e.origin, 300),
+      user: clip(e.user, 300),
+      pass: clip(e.pass, 600),
+      created: e.created || Date.now(),
+      updated: e.updated || Date.now(),
+      used: e.used || 0
+    }));
+  persist();
+  return true;
+}
+
+module.exports = { snapshot, replaceAll, exportCopy, readExternal, adopt, importFrom, importForeign, parseForeign, init, exists, isUnlocked, needsMaster, lock, setup, unlock, save, forSite, find, list, get, touch, remove, removeSpace, spaceKey };

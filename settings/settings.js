@@ -2,7 +2,7 @@ const $ = (s) => document.querySelector(s);
 const radio = (name) => document.querySelector(`input[name="${name}"]:checked`);
 const lines = (el) => el.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
 // v35: real icons everywhere (no text glyphs)
-const ICON_PATHS = {"appearance": "<path d=\"M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.8-.5-1.2-.3-.4-.5-.8-.5-1.3 0-.9.8-1.6 1.7-1.6H17a4 4 0 0 0 4-4c0-4.4-4-8.2-9-8.2Z\"/><circle cx=\"7.5\" cy=\"11\" r=\"1\"/><circle cx=\"10.5\" cy=\"7\" r=\"1\"/><circle cx=\"15.5\" cy=\"7.5\" r=\"1\"/>", "general": "<path d=\"M4 7h9M17 7h3M4 17h3M11 17h9\"/><circle cx=\"15\" cy=\"7\" r=\"2\"/><circle cx=\"9\" cy=\"17\" r=\"2\"/>", "apps": "<rect x=\"4\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"4\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/>", "profiles": "<path d=\"M12 3 3 8l9 5 9-5-9-5Z\"/><path d=\"m3 12.5 9 5 9-5M3 16.5l9 5 9-5\"/>", "bookmarks": "<path d=\"M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1Z\"/>", "permissions": "<path d=\"M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z\"/><path d=\"m9 12 2.2 2.2L15 10.5\"/>", "blocker": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m6 6 12 12\"/>", "servers": "<rect x=\"3.5\" y=\"4\" width=\"17\" height=\"6.5\" rx=\"2\"/><rect x=\"3.5\" y=\"13.5\" width=\"17\" height=\"6.5\" rx=\"2\"/><path d=\"M7 7.2h.01M7 16.7h.01\"/>", "data": "<ellipse cx=\"12\" cy=\"6\" rx=\"7.5\" ry=\"3\"/><path d=\"M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6\"/>", "about": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "passwords": "<circle cx=\"15.5\" cy=\"8.5\" r=\"4.2\"/><path d=\"m12.5 11.5-8 8V22h2.5v-2h2v-2h2l1.2-1.2\"/>", "downloads": "<path d=\"M14.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5Z\"/><path d=\"M14.5 3v4.5H19M12 10.8v5.4m-2.2-2.2 2.2 2.2 2.2-2.2\"/>", "info": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "globe": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z\"/>", "folder": "<path d=\"M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5Z\"/>", "music": "<path d=\"M9 18V6l10-2v12\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/>", "chat": "<path d=\"M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5v-8Z\"/>"};
+const ICON_PATHS = {"appearance": "<path d=\"M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.8-.5-1.2-.3-.4-.5-.8-.5-1.3 0-.9.8-1.6 1.7-1.6H17a4 4 0 0 0 4-4c0-4.4-4-8.2-9-8.2Z\"/><circle cx=\"7.5\" cy=\"11\" r=\"1\"/><circle cx=\"10.5\" cy=\"7\" r=\"1\"/><circle cx=\"15.5\" cy=\"7.5\" r=\"1\"/>", "general": "<path d=\"M4 7h9M17 7h3M4 17h3M11 17h9\"/><circle cx=\"15\" cy=\"7\" r=\"2\"/><circle cx=\"9\" cy=\"17\" r=\"2\"/>", "apps": "<rect x=\"4\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"4\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/>", "profiles": "<path d=\"M12 3 3 8l9 5 9-5-9-5Z\"/><path d=\"m3 12.5 9 5 9-5M3 16.5l9 5 9-5\"/>", "bookmarks": "<path d=\"M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1Z\"/>", "permissions": "<path d=\"M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z\"/><path d=\"m9 12 2.2 2.2L15 10.5\"/>", "blocker": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m6 6 12 12\"/>", "servers": "<rect x=\"3.5\" y=\"4\" width=\"17\" height=\"6.5\" rx=\"2\"/><rect x=\"3.5\" y=\"13.5\" width=\"17\" height=\"6.5\" rx=\"2\"/><path d=\"M7 7.2h.01M7 16.7h.01\"/>", "data": "<ellipse cx=\"12\" cy=\"6\" rx=\"7.5\" ry=\"3\"/><path d=\"M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6\"/>", "about": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "passwords": "<circle cx=\"15.5\" cy=\"8.5\" r=\"4.2\"/><path d=\"m12.5 11.5-8 8V22h2.5v-2h2v-2h2l1.2-1.2\"/>", "downloads": "<path d=\"M14.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5Z\"/><path d=\"M14.5 3v4.5H19M12 10.8v5.4m-2.2-2.2 2.2 2.2 2.2-2.2\"/>", "sync": "<path d=\"M20 11a8 8 0 0 0-14.5-3.5M4 5v4h4M4 13a8 8 0 0 0 14.5 3.5M20 19v-4h-4\"/>", "info": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "globe": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z\"/>", "folder": "<path d=\"M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5Z\"/>", "music": "<path d=\"M9 18V6l10-2v12\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/>", "chat": "<path d=\"M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5v-8Z\"/>"};
 const svgIcon = (name, size) => '<svg viewBox="0 0 24 24" width="' + (size || 16) + '" height="' + (size || 16) + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[name] || ICON_PATHS.globe) + '</svg>';
 // the sidebar tabs
 document.querySelectorAll('#nav button[data-tab]').forEach((b) => {
@@ -80,7 +80,7 @@ function iconize() {
     upAdd: 'plus', svAdd: 'plus', workSave: 'save', saveVpn: 'save', saveDl: 'save', openBookmarks: 'open', openHistory: 'open',
     openDownloads: 'open', dataDirOpen: 'folder', logOpen: 'folder', dlPick: 'folder', v2pick: 'folder',
     test: 'check', v2run: 'play', refresh: 'refresh', updCheck: 'refresh',
-    dataDirCopy: 'copy', logCopy: 'copy', logShow: 'list', permClear: 'trash', blkClear: 'trash', sbExport: 'export', sbImport: 'import'
+    dataDirCopy: 'copy', logCopy: 'copy', logShow: 'list', permClear: 'trash', blkClear: 'trash', sbExport: 'export', sbImport: 'import', syRun: 'refresh', syPick: 'folder', syClear: 'trash'
   };
   for (const id of Object.keys(map)) {
     const el = document.getElementById(id);
@@ -154,6 +154,8 @@ function openTab(name) {
   if (name === 'servers') loadServers();
   if (name === 'work') loadWork();
   if (name === 'data') loadDataTab();
+  if (name === 'sync') loadSync();
+  else stopSyncPoll();
   if (name === 'about') { if (!loaded.about) { loaded.about = true; loadAbout(); } loadLogInfo(); }
 }
 document.querySelectorAll('#nav button').forEach((b) => b.addEventListener('click', () => openTab(b.dataset.tab)));
@@ -715,6 +717,116 @@ $('#sbImport').addEventListener('click', async () => {
   if (r && r.ok) toast(true, 'تنظیمات بازگردانی شد');
   else if (r && r.error) toast(false, r.error);
 });
+
+
+// ------------------------------------------------------------ v52: sync between computers
+const SY_PROVIDERS = { pcloud: 'پی‌کلود', gdrive: 'گوگل درایو', onedrive: 'وان‌درایو', other: 'پوشهٔ دلخواه' };
+const SY_ACTIONS = { send: 'ارسال به ابر', receive: 'دریافت از ابر', merge: 'ادغام', error: 'خطا' };
+const SY_NAMES = { general: 'تنظیمات عمومی', apps: 'برنامه‌ها', spaces: 'فضاها', passwords: 'رمزها', work: 'مدیریت پروژه‌ها', bookmarks: 'بوکمارک‌ها', permissions: 'مجوز سایت‌ها', blocker: 'مسدودسازی عناصر', vpn: 'سایت‌های VPN', servers: 'سرورهای محلی', cookies: 'کوکی‌ها و ورودها', history: 'تاریخچه', session: 'تب‌های باز' };
+const syDate = (t) => (t ? new Date(t).toLocaleString('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+let syPoll = null;
+let syBuilt = false;
+function stopSyncPoll() { clearInterval(syPoll); syPoll = null; }
+
+function syRender(st) {
+  const c = st.cfg;
+  $('#syOn').checked = !!c.enabled;
+  if (document.activeElement !== $('#syDir')) $('#syDir').value = c.dir || '';
+  if (document.activeElement !== $('#syDev')) $('#syDev').value = c.deviceName || '';
+  $('#syInt').value = String(c.interval || 10);
+  if (![...$('#syInt').options].some((o) => o.value === String(c.interval))) {
+    const o = mk('option', '', c.interval + ' دقیقه'); o.value = String(c.interval); $('#syInt').append(o); $('#syInt').value = String(c.interval);
+  }
+  const v = st.view;
+  let msg = '';
+  if (v.running) msg = 'در حال همگام‌سازی…';
+  else if (!c.enabled) msg = 'خاموش است';
+  else if (v.lastError) msg = v.lastError;
+  else if (v.lastOk) msg = 'آخرین همگام‌سازی موفق: ' + syDate(v.lastOk);
+  else msg = 'هنوز همگام‌سازی نشده است';
+  const sEl = $('#syStatus');
+  sEl.textContent = msg;
+  sEl.className = 'status' + (v.lastError && c.enabled ? ' bad' : '');
+  $('#syRun').disabled = !!v.running;
+  // the cloud folders that were found
+  const cd = $('#syCands');
+  cd.textContent = '';
+  for (const k of st.candidates) {
+    const b = mk('button', '', (SY_PROVIDERS[k.provider] || 'پوشه') + ': ' + k.path);
+    b.type = 'button';
+    b.dir = 'ltr';
+    b.addEventListener('click', async () => { await syPersist({ dir: k.path, provider: k.provider }); });
+    cd.append(b);
+  }
+  // the parts
+  if (!syBuilt) {
+    syBuilt = true;
+    const box = $('#syCats');
+    box.textContent = '';
+    for (const k of v.cats) {
+      const lab = mk('label', 'check');
+      const inp = mk('input');
+      inp.type = 'checkbox';
+      inp.dataset.cat = k.id;
+      inp.addEventListener('change', () => syPersist({ cats: { [k.id]: inp.checked } }));
+      const t = mk('span', '', k.label);
+      lab.append(inp, t);
+      if (k.hint) { const h = mk('small', 'hint', ' — ' + k.hint); h.style.margin = '0'; lab.append(h); }
+      box.append(lab);
+    }
+  }
+  for (const inp of document.querySelectorAll('#syCats input[data-cat]')) inp.checked = c.cats[inp.dataset.cat] !== false;
+  // the history
+  const body = $('#syLog');
+  body.textContent = '';
+  $('#syLogEmpty').hidden = v.log.length > 0;
+  for (const e of v.log) {
+    const tr = mk('tr', 'sy-' + e.action);
+    tr.append(mk('td', '', syDate(e.t)), mk('td', '', SY_NAMES[e.cat] || e.cat || '—'), mk('td', '', SY_ACTIONS[e.action] || e.action),
+      mk('td', '', e.count !== undefined && e.count !== null ? String(e.count) : ''), mk('td', '', e.device || ''), mk('td', '', e.note || ''));
+    body.append(tr);
+  }
+}
+async function syRefresh() {
+  const st = await bapi.syState();
+  if (st) syRender(st);
+  return st;
+}
+async function syPersist(d) {
+  const r = await bapi.sySave(d);
+  if (r && r.ok === false) { toast(false, r.error || 'ذخیره نشد'); await syRefresh(); return r; }
+  await syRefresh();
+  return r;
+}
+async function loadSync() {
+  await syRefresh();
+  stopSyncPoll();
+  syPoll = setInterval(() => { if (!$('#tab-sync').hidden) syRefresh(); }, 3000);
+}
+$('#syOn').addEventListener('change', async () => {
+  const on = $('#syOn').checked;
+  const r = await syPersist({ enabled: on, dir: $('#syDir').value });
+  if (on && r && r.ok) toast(true, 'همگام‌سازی روشن شد');
+});
+$('#syDir').addEventListener('change', () => syPersist({ dir: $('#syDir').value, provider: 'other' }));
+$('#syDev').addEventListener('change', () => syPersist({ deviceName: $('#syDev').value }));
+$('#syInt').addEventListener('change', () => syPersist({ interval: $('#syInt').value }));
+$('#syPick').addEventListener('click', async () => {
+  const p = await bapi.syPickDir();
+  if (p) await syPersist({ dir: p, provider: 'other' });
+});
+$('#syRun').addEventListener('click', async () => {
+  if (!$('#syOn').checked) { toast(false, 'اول همگام‌سازی را روشن کن'); return; }
+  $('#syRun').disabled = true;
+  const r = await bapi.syRun();
+  if (r && r.view) { const st = await bapi.syState(); if (st) syRender(st); }
+  const x = r && r.result;
+  if (x && x.ok) toast(true, 'همگام‌سازی انجام شد');
+  else if (x && x.busy) toast(false, 'همگام‌سازی در حال انجام است');
+  else toast(false, (x && x.error) || 'بعضی بخش‌ها همگام نشدند؛ تاریخچه را ببین');
+  $('#syRun').disabled = false;
+});
+$('#syClear').addEventListener('click', async () => { await bapi.syClearLog(); await syRefresh(); });
 
 // ------------------------------------------------------------ permissions
 const PERM_ROWS = [
@@ -1337,6 +1449,7 @@ function openFromHash() {
   else if (h === 'work') openTab('work');
   else if (h === 'vpn') openTab('vpn');
   else if (h === 'data' || h === 'history') openTab('data');
+  else if (h === 'sync') openTab('sync');
 }
 window.addEventListener('hashchange', openFromHash);
 openFromHash();

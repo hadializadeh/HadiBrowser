@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('api', {
   bmContext: (id, rect) => ipcRenderer.send('ui:bmContext', id, rect),
   starClick: (rect) => ipcRenderer.send('ui:starClick', rect),
   tabMenu: (id) => ipcRenderer.send('ui:tabMenu', id),
+  stripMenu: () => ipcRenderer.send('ui:stripMenu'),
   toggleMute: (id) => ipcRenderer.send('ui:toggleMute', id),
   zoomReset: () => ipcRenderer.send('ui:zoomReset'),
   onBookmarksChanged: (cb) => ipcRenderer.on('bm-changed', () => cb()),

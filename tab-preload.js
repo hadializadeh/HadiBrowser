@@ -261,6 +261,12 @@ if (location.protocol === 'file:') {
     getAbout: call('s:about'),
     sbExport: call('sb:export'),
     sbImport: call('sb:import'),
+    // v52: sync between computers
+    syState: call('sy:state'),
+    sySave: call('sy:save'),
+    syPickDir: call('sy:pickDir'),
+    syRun: call('sy:run'),
+    syClearLog: call('sy:clearLog'),
     updState: call('upd:state'),
     updCheck: call('upd:check'),
     onUpdState: (cb) => ipcRenderer.on('upd:state', (_e, st) => cb(st)),

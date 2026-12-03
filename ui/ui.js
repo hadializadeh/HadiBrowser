@@ -475,6 +475,14 @@ const rectOf = (node) => {
   return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
 };
 $('#work').addEventListener('click', () => api.workToggle());
+// v52: right-click on the tab bar (not on a tab): New tab
+for (const el of [$('#tabbar'), $('#tabs')]) {
+  el.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.tab, #navgrp')) return;
+    e.preventDefault();
+    api.stripMenu();
+  });
+}
 $('#work').addEventListener('contextmenu', (e) => { e.preventDefault(); api.workMenu(); });
 $('#star').addEventListener('click', () => api.starClick(rectOf($('#star'))));
 $('#zoom').addEventListener('click', () => api.zoomReset());
