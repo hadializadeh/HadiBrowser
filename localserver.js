@@ -7,6 +7,7 @@ const http = require('http');
 const net = require('net');
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const MIME = {
@@ -166,6 +167,30 @@ function portOpen(host, port) {
   });
 }
 
+// v52: apps that start with "node server.js" work even when Node.js is not installed: a small node.cmd that runs HadiBrowser
+// itself as Node (ELECTRON_RUN_AS_NODE) is put at the END of PATH, so an installed Node.js is always preferred.
+let systemNode = null;
+function hasSystemNode() {
+  return new Promise((resolve) => {
+    if (systemNode !== null) return resolve(systemNode);
+    execFile(process.platform === 'win32' ? 'where' : 'which', ['node'], { windowsHide: true }, (err) => {
+      systemNode = !err;
+      resolve(systemNode);
+    });
+  });
+}
+function nodeShimDir() {
+  if (process.platform !== 'win32') return '';
+  try {
+    const dir = path.join(os.tmpdir(), 'hadibrowser-node');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'node.cmd'), `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${process.execPath}" %*\r\n`);
+    return dir;
+  } catch {
+    return '';
+  }
+}
+
 async function startCommand(def) {
   const old = procs.get(def.id);
   if (old && old.alive) return { ok: true };
@@ -188,9 +213,19 @@ async function startCommand(def) {
     for (const line of String(chunk).split(/\r?\n/)) if (line.trim()) entry.log.push(line.slice(0, 400));
     if (entry.log.length > 300) entry.log.splice(0, entry.log.length - 300);
   };
+  // the app must never open a browser window of its own (HadiBrowser is the browser): HADI_NO_BROWSER for apps that know it
+  const env = { ...process.env, HADI_NO_BROWSER: '1', BROWSER: 'none' };
+  if (/\bnode(\.exe)?\b/i.test(def.command) && !(await hasSystemNode())) {
+    const dir = nodeShimDir();
+    if (dir) {
+      const key = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH';
+      env[key] = (env[key] ? env[key] + path.delimiter : '') + dir;
+      push('[Node.js روی این کامپیوتر نصب نیست؛ با Node داخلی HadiBrowser اجرا می‌شود]');
+    }
+  }
   try {
     entry.proc = spawn(def.command, [], {
-      cwd: root, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd: root, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env,
       detached: process.platform !== 'win32'
     });
   } catch (e) {
@@ -250,4 +285,4 @@ const isRunning = (id) => running.has(id) || (procs.has(id) && procs.get(id).ali
 const errorOf = (id) => lastError.get(id) || '';
 const stopAll = () => Promise.all([...new Set([...running.keys(), ...procs.keys()])].map(stop));
 
-module.exports = { start, stop, stopAll, isRunning, errorOf, logOf, portOpen };
+module.exports = { start, stop, stopAll, isRunning, errorOf, logOf, portOpen, hasSystemNode };
