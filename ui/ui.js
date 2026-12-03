@@ -162,7 +162,7 @@ function renderApps(s) {
   for (const a of s.apps || []) {
     const b = document.createElement('button');
     b.className = 'appbtn' + (a.open ? ' open' : '') + (a.active ? ' active' : '');
-    b.title = a.name + (a.mini ? ' (پاپ‌آپ)' : '') + (a.open ? ' — باز است' : '');
+    b.title = a.name + (a.mini ? ' (پاپ‌آپ)' : '') + (a.open ? (a.downloader ? ' — در حال دانلود' : ' — باز است') : '');
     if (a.icon) {
       const img = document.createElement('img');
       img.src = /^data:image\//.test(a.icon) ? a.icon : '../' + a.icon;

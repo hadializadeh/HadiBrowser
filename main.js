@@ -158,7 +158,7 @@ const DEFAULTS = {
   downloads: { dir: '', ask: false },
   backupDir: '', // v44: folder last used for the settings backup (this PC only, not part of the backup)
   // v46: the built-in Downloader app: connections per file, files at once, which browser downloads it takes over (only files of at least minMB)
-  downloader: { takeOver: true, connections: 8, maxActive: 3, minMB: 20, autoOpen: true, alwaysShow: false, dir: '', excludeSites: ['chatgpt.com', 'claude.ai', 'instagram.com'] },
+  downloader: { takeOver: true, connections: 8, maxActive: 3, minMB: 20, autoOpen: true, dir: '', excludeSites: ['chatgpt.com', 'claude.ai', 'instagram.com'] },
   history: { enabled: true, max: 20000 },
   suggest: { history: true, google: true }, // address-bar suggestions
   bookmarks: [], // see bookmarks.js
@@ -443,7 +443,6 @@ function mergeCfg(saved) {
     d.minMB = Math.max(0, Math.min(100000, parseInt(d.minMB, 10) || 0));
     d.takeOver = d.takeOver !== false;
     d.autoOpen = d.autoOpen !== false;
-    d.alwaysShow = d.alwaysShow === true;
     d.dir = typeof d.dir === 'string' ? d.dir : '';
     if (!d.dir && c.downloads && c.downloads.dir) d.dir = c.downloads.dir; // v49: one folder for the Downloader and the browser's own downloads
   }
@@ -3076,11 +3075,6 @@ function topAppsState() {
   const out = [];
   cfg.topApps.forEach((a, i) => {
     if (a.hidden) return;
-    // v50: the Downloader icon is in the bar only while a download is running or its window is open (unless "always" is chosen in its settings)
-    if (a.id === 'downloader' && !cfg.downloader.alwaysShow) {
-      const op = miniOf(a);
-      if (!(hdl && hdl.busyCount() > 0) && !(op && op.visible)) return;
-    }
     const t = appTabOf(a);
     const mi = a.mini ? miniOf(a) : null;
     const wc = mi ? mi.view.webContents : t ? t.view.webContents : null;
@@ -3096,7 +3090,9 @@ function topAppsState() {
     }
     out.push({
       i, name: a.name, icon: a.icon || '', player: isPlayer(a), notify: !!a.notify, kind: cfg.servers.some((x) => x.appId === a.id) ? 'local' : 'page', mini: !!a.mini, pinned: !!a.pinned, custom: !isPlayer(a) && !a.private, // v26: only added apps get the "open" dot
-      open: !!(t || mi), active: mi ? mi.visible : !!(t && t.id === activeId),
+      // v51: the blue dot of the Downloader icon means "a file is downloading" (for the other apps it still means "open")
+      open: a.id === 'downloader' ? !!(hdl && hdl.busyCount() > 0) : !!(t || mi), active: mi ? mi.visible : !!(t && t.id === activeId),
+      downloader: a.id === 'downloader',
       progress: a.id === 'downloader' ? hdlProgress() : -1, // v47: a bar under the Downloader icon while something downloads
       playing: isPlayer(a) && playing, muted: isPlayer(a) && muted, // only HadiPlayer shows the speaker
       unread: !!(a.notify && mi && !mi.visible && (mi.unread > mi.unreadAck || mi.notif || mi.favUnread)), unreadCount: mi ? mi.unread : 0
@@ -5087,7 +5083,6 @@ ipcMain.handle('hdl:setSettings', (e, d) => {
   const c = cfg.downloader;
   if (d.takeOver !== undefined) c.takeOver = !!d.takeOver;
   if (d.autoOpen !== undefined) c.autoOpen = !!d.autoOpen;
-  if (d.alwaysShow !== undefined) c.alwaysShow = !!d.alwaysShow;
   if (d.connections !== undefined) c.connections = Math.max(1, Math.min(16, parseInt(d.connections, 10) || 8));
   if (d.maxActive !== undefined) c.maxActive = Math.max(1, Math.min(8, parseInt(d.maxActive, 10) || 3));
   if (d.minMB !== undefined) c.minMB = Math.max(0, Math.min(100000, parseInt(d.minMB, 10) || 0));
