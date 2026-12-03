@@ -186,3 +186,6 @@ $('#calType').addEventListener('click', () => {
 
 renderCal();
 load(false);
+
+// v50: history / cookie / session / storage settings are a tab of Settings
+$('#goSettings').addEventListener('click', () => bapi.pgOpen('settings-data'));

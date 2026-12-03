@@ -81,3 +81,6 @@ $('#openDir').addEventListener('click', () => bapi.dlOpenDir());
 $('#clear').addEventListener('click', async () => { await bapi.dlClear(); render(); });
 render();
 setInterval(render, 1000);
+
+// v50: the Downloader icon is only in the bar while something downloads: open it from here
+document.getElementById('openDl').addEventListener('click', () => bapi.hdlOpenApp());

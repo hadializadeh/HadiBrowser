@@ -127,21 +127,24 @@ if (window.top === window) {
 
 const call = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 
-// v47: the address of the link under the mouse is shown at the bottom right of the page
+// v47/v50: the address of the link under the mouse is shown at the bottom LEFT of the page.
+// Besides normal links (Chromium tells main, which sends 'hb:linktip') it also reads the links that business platforms hide in
+// script: ShowPage('link',''), ShowRun('link',''), ShowDialog('link','','',''), ShowRefresh('link','') in onclick, and ultra-action="..."
 if (/^https?:$/.test(location.protocol) && window.top === window) {
   let host = null;
   let box = null;
   let timer = null;
+  let custom = false; // the mouse is over an element whose link comes from script / ultra-action
   const ensure = () => {
     if (host && host.isConnected) return true;
     const root = document.documentElement;
     if (!root) return false;
     host = document.createElement('hb-linktip');
-    for (const [k, v] of Object.entries({ position: 'fixed', right: '0', bottom: '0', 'z-index': '2147483647', 'pointer-events': 'none' })) host.style.setProperty(k, v, 'important');
+    for (const [k, v] of Object.entries({ position: 'fixed', left: '0', bottom: '0', 'z-index': '2147483647', 'pointer-events': 'none' })) host.style.setProperty(k, v, 'important');
     const sh = host.attachShadow({ mode: 'closed' });
     try {
       const css = new CSSStyleSheet();
-      css.replaceSync('.t{box-sizing:border-box;max-width:min(70vw,760px);margin:0 8px 8px 0;padding:5px 11px;border-radius:9px;font:12px/1.5 "Segoe UI",Tahoma,sans-serif;color:#e9f1ef;background:rgba(28,38,36,.94);border:1px solid rgba(255,255,255,.16);box-shadow:0 2px 10px rgba(0,0,0,.35);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:left;opacity:0;transition:opacity .12s}.t.on{opacity:1}');
+      css.replaceSync('.t{box-sizing:border-box;max-width:min(70vw,760px);margin:0 0 8px 8px;padding:5px 11px;border-radius:9px;font:12px/1.5 "Segoe UI",Tahoma,sans-serif;color:#e9f1ef;background:rgba(28,38,36,.94);border:1px solid rgba(255,255,255,.16);box-shadow:0 2px 10px rgba(0,0,0,.35);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:left;opacity:0;transition:opacity .12s}.t.on{opacity:1}');
       sh.adoptedStyleSheets = [css];
     } catch {
       /* no style: the bubble is still readable */
@@ -152,24 +155,66 @@ if (/^https?:$/.test(location.protocol) && window.top === window) {
     root.appendChild(host);
     return true;
   };
-  ipcRenderer.on('hb:linktip', (_e, url) => {
+  const hide = () => {
     clearTimeout(timer);
-    if (!url) {
-      if (box) box.classList.remove('on');
-      return;
-    }
+    if (box) box.classList.remove('on');
+  };
+  const show = (url) => {
+    clearTimeout(timer);
     timer = setTimeout(() => {
       if (!ensure()) return;
-      let shown = url;
-      try {
-        shown = decodeURI(url);
-      } catch {
-        /* keep the raw address */
+      let shown = String(url);
+      if (/^https?:/i.test(shown)) {
+        try {
+          shown = decodeURI(shown);
+        } catch {
+          /* keep the raw address */
+        }
       }
-      box.textContent = shown;
+      box.textContent = shown.length > 400 ? shown.slice(0, 400) + '…' : shown;
       box.classList.add('on');
     }, 60);
+  };
+  ipcRenderer.on('hb:linktip', (_e, url) => {
+    if (custom) return; // the script link under the mouse wins over the page address
+    if (!url) hide();
+    else show(url);
   });
+  const CALL_RE = /\bShow(?:Page|Run|Dialog|Refresh)\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/i;
+  const URLISH_RE = /(['"])((?:https?:)?\/\/[^'"\s]+|\/[^'"\s]+|[^'"\s]+\.(?:aspx?|php|html?|jsp|do|cgi)(?:\?[^'"\s]*)?)\1/i;
+  const customLink = (el) => {
+    for (let n = el, i = 0; n && n.nodeType === 1 && i < 6; n = n.parentElement, i++) {
+      const ua = n.getAttribute('ultra-action');
+      if (ua && ua.trim()) return ua.trim();
+      const oc = n.getAttribute('onclick');
+      if (oc) {
+        let m = CALL_RE.exec(oc);
+        if (m && m[2]) return m[2];
+        m = URLISH_RE.exec(oc);
+        if (m) return m[2];
+      }
+    }
+    return '';
+  };
+  document.addEventListener('mouseover', (e) => {
+    let l = '';
+    try {
+      l = customLink(e.target);
+    } catch {
+      l = '';
+    }
+    if (l) {
+      custom = true;
+      show(l);
+    } else if (custom) {
+      custom = false;
+      hide();
+    }
+  }, true);
+  document.addEventListener('mouseleave', () => {
+    custom = false;
+    hide();
+  }, true);
 }
 
 // v46: the Downloader page (hadidl://app/) controls the download engine; the main process checks the page address on every call

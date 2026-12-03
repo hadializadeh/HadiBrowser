@@ -870,3 +870,14 @@ button.ibtn:hover:not(:disabled) { transform: translateY(-1px); }
 #workSites .pfrow button.ibtn { width: 28px; min-width: 28px; height: 28px; border-radius: 8px; }
 #workSites .pfrow button.ibtn svg { width: 15px; height: 15px; }
 #workSites > .hint { grid-column: 1 / -1; }
+
+/* v50: project-management sites and saved permission answers: three per row (two on a narrow window, one on a very narrow one) */
+#workSites, #permList { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: start; }
+@media (max-width: 1100px) { #workSites, #permList { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { #workSites, #permList { grid-template-columns: 1fr; } }
+#workSites > .hint, #permList > .hint { grid-column: 1 / -1; }
+#permList .perm { margin: 0; padding: 8px 10px; border-radius: 12px; flex-wrap: wrap; gap: 4px 8px; }
+#permList .perm .o { flex: 1 1 100%; font-weight: 600; font-size: 12.5px; }
+#permList .perm .k { flex: 1; min-width: 0; }
+#permList .perm button.ibtn { width: 28px; min-width: 28px; height: 28px; border-radius: 8px; }
+#permList .perm button.ibtn svg { width: 15px; height: 15px; }

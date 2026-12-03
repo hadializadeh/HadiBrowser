@@ -79,6 +79,7 @@ textarea:focus, input:focus, select:focus { outline: 2px solid var(--acc); outli
     <label class="check"><input type="checkbox" id="sTake"> دانلودهای بزرگ مرورگر را خودش بگیرد</label>
     <div class="row"><label>فقط فایل‌های بزرگ‌تر از <input type="number" id="sMin" class="small" min="0" dir="ltr"> مگابایت</label></div>
     <label class="check"><input type="checkbox" id="sOpen"> با شروع دانلود، همین پنجره باز شود</label>
+    <label class="check"><input type="checkbox" id="sAlways"> آیکن Downloader همیشه در نوار باشد (وگرنه فقط وقتی دانلود در جریان است یا باز است)</label>
     <label class="check"><input type="checkbox" id="sAsk"> برای دانلودهای کوچک و عادی مرورگر هر بار محل ذخیره را بپرس</label>
     <div class="row">
       <label>اتصال برای هر فایل <input type="number" id="sConns" class="small" min="1" max="16" dir="ltr"></label>
@@ -271,6 +272,7 @@ textarea:focus, input:focus, select:focus { outline: 2px solid var(--acc); outli
     $('#sTake').checked = !!settings.takeOver;
     $('#sOpen').checked = !!settings.autoOpen;
     $('#sAsk').checked = !!settings.askNative;
+    $('#sAlways').checked = !!settings.alwaysShow;
     $('#sMin').value = settings.minMB;
     $('#sConns').value = settings.connections;
     $('#sMax').value = settings.maxActive;
@@ -317,7 +319,7 @@ textarea:focus, input:focus, select:focus { outline: 2px solid var(--acc); outli
   });
   $('#sSave').addEventListener('click', async () => {
     const r = await hdl.setSettings({
-      takeOver: $('#sTake').checked, autoOpen: $('#sOpen').checked, askNative: $('#sAsk').checked, minMB: $('#sMin').value, connections: $('#sConns').value,
+      takeOver: $('#sTake').checked, autoOpen: $('#sOpen').checked, askNative: $('#sAsk').checked, alwaysShow: $('#sAlways').checked, minMB: $('#sMin').value, connections: $('#sConns').value,
       maxActive: $('#sMax').value, dir: $('#sDir').value, excludeSites: $('#sEx').value.split(/[\n,\s]+/).map((x) => x.trim()).filter(Boolean)
     });
     if (r) {
