@@ -1,7 +1,7 @@
 {
   "name": "hadibrowser",
   "productName": "HadiBrowser",
-  "version": "53.0.0",
+  "version": "54.0.0",
   "description": "HadiBrowser",
   "main": "main.js",
   "scripts": {

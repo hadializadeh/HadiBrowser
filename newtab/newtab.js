@@ -199,6 +199,8 @@ addForm.addEventListener('submit', async (e) => {
   const icon = customIcon || document.getElementById('addIcon').value;
   if (!name || !url) return;
   const entry = { name, url, ...(icon ? { icon } : {}) };
+  // v54: the shared picture of this site was removed / replaced by one of our own pictures
+  if (editIndex >= 0 && apps[editIndex] && String(apps[editIndex].icon || '').startsWith('data:') && !customIcon) entry.clearPic = true;
   if (editIndex >= 0 && apps[editIndex]) apps[editIndex] = entry;
   else apps.push(entry);
   await bapi.saveApps(apps);

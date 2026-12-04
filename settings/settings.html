@@ -127,6 +127,13 @@
     <section id="tab-general" class="panel" hidden>
       <h2>عمومی</h2>
 
+      <div class="group" id="defGroup">
+        <h3>مرورگر پیش‌فرض (ویندوز)</h3>
+        <div class="card">
+          <div class="setting"><span class="stext"><b id="defTitle">…</b><small id="defHint"></small></span><button id="defBtn" type="button" class="primary">پیش‌فرض کردن HadiBrowser</button></div>
+        </div>
+      </div>
+
       <div class="group">
         <h3>شروع مرورگر</h3>
         <div class="card">
@@ -254,6 +261,19 @@
       <p class="hint">با ستارهٔ کنار نوار آدرس (یا Ctrl+D) بوکمارک اضافه می‌شود. بوکمارکی که داخل یک پروفایل ذخیره شود، همان‌جا با همان پروفایل (و لاگین‌هایش) باز می‌شود. می‌توانی پوشه بسازی، ویرایش و حذف کنی و با ↑ ↓ ترتیب را عوض کنی.</p>
       <div id="bmRoot"></div>
       <div class="actions"><button id="openBookmarks" type="button">باز کردن در صفحهٔ کامل</button></div>
+
+      <div class="box" id="sdBox">
+        <h3>اسپید دیال‌ها (صفحهٔ تب جدید)</h3>
+        <p class="hint">اسپید دیال‌ها برای هر <b>کامپیوتر</b> جدا هستند (نه برای هر فضا یا پروفایل). نام کامپیوتر را در بخش «همگام‌سازی» تعیین می‌کنی. <b>عکس هر سایت برای همهٔ کامپیوترها یکی است</b>: اگر در یک کامپیوتر عوض کنی، در بقیه هم عوض می‌شود.</p>
+        <div class="row fields">
+          <label>کامپیوتر: <select id="sdDev"></select></label>
+          <button id="sdAdd" type="button" class="primary">+ افزودن سایت</button>
+          <button id="sdCopyAll" type="button" hidden>افزودن همه به این کامپیوتر</button>
+        </div>
+        <div id="sdList" class="sdlist"></div>
+        <p class="hint" id="sdNote"></p>
+        <div class="status" id="sdStatus"></div>
+      </div>
     </section>
 
     <!-- Permissions -->
@@ -391,6 +411,12 @@
       </div>
 
       <div class="box">
+        <h3>کامپیوترها</h3>
+        <p class="hint">کامپیوترهایی که با این پوشه همگام شده‌اند. اسپید دیال هر کامپیوتر جدا نگه داشته می‌شود (مدیریتش در بوکمارک‌ها است).</p>
+        <div id="syComputers" class="sycomputers"></div>
+      </div>
+
+      <div class="box">
         <h3>چه چیزهایی همگام شود</h3>
         <div id="syCats" class="sycats"></div>
       </div>
@@ -486,5 +512,6 @@
   </main>
   <script src="../bookmarks/manager.js"></script>
   <script src="settings.js"></script>
+  <script src="speeddial.js"></script>
 </body>
 </html>

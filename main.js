@@ -15,6 +15,7 @@ const logger = require('./logger');
 const updater = require('./updater'); // v42: updates from GitHub Releases
 const { Engine: HdlEngine } = require('./hdl'); // v46: the Downloader (built-in app)
 const { EventEmitter } = require('events');
+const { execFile } = require('child_process');
 const bm = require('./bookmarks');
 const blocker = require('./blocker');
 const vault = require('./vault');
@@ -159,7 +160,11 @@ const DEFAULTS = {
   permissions: [], // remembered answers: { profile, origin, kind, decision }
   downloads: { dir: '', ask: false },
   // v52: sync between computers through a folder kept by pCloud / Google Drive / OneDrive (see sync.js)
-  sync: { enabled: false, provider: 'pcloud', dir: '', deviceId: '', deviceName: '', interval: 10, cats: {} },
+  sync: { enabled: false, provider: 'pcloud', dir: '', deviceId: '', deviceName: '', interval: 10, cats: {}, computers: [] },
+  // v54: speed dials belong to the COMPUTER (not to a Space): the other computers' lists are only a copy kept here, own = when this computer's list last changed
+  sdDevices: {},
+  sdOwn: { hash: '', t: 0 },
+  defaultReg: '', // v54: the browser path that was last registered with Windows as an installed browser
   backupDir: '', // v44: folder last used for the settings backup (this PC only, not part of the backup)
   // v46: the built-in Downloader app: connections per file, files at once, which browser downloads it takes over (only files of at least minMB)
   downloader: { takeOver: true, connections: 8, maxActive: 3, minMB: 20, autoOpen: true, dir: '', excludeSites: ['chatgpt.com', 'claude.ai', 'instagram.com'] },
@@ -366,6 +371,9 @@ function mergeCfg(saved) {
     permPolicy: { ...DEFAULTS.permPolicy, ...(saved.permPolicy || {}) },
     downloads: { ...DEFAULTS.downloads, ...(saved.downloads || {}) },
     downloader: { ...clone(DEFAULTS.downloader), ...(saved.downloader || {}) },
+    sdDevices: saved.sdDevices && typeof saved.sdDevices === 'object' && !Array.isArray(saved.sdDevices) ? saved.sdDevices : {},
+    sdOwn: { ...DEFAULTS.sdOwn, ...(saved.sdOwn && typeof saved.sdOwn === 'object' ? saved.sdOwn : {}) },
+    defaultReg: typeof saved.defaultReg === 'string' ? saved.defaultReg : '',
     history: { ...DEFAULTS.history, ...(saved.history || {}) },
     suggest: { ...DEFAULTS.suggest, ...(saved.suggest || {}) },
     blocker: { ...clone(DEFAULTS.blocker), ...(saved.blocker || {}) },
@@ -374,6 +382,7 @@ function mergeCfg(saved) {
     newtabBg: { ...DEFAULTS.newtabBg, ...(saved.newtabBg || {}) },
     sync: { ...DEFAULTS.sync, ...(saved.sync && typeof saved.sync === 'object' ? saved.sync : {}), cats: { ...((saved.sync && saved.sync.cats) || {}) } }
   };
+  if (!Array.isArray(c.sync.computers)) c.sync.computers = [];
   if (!c.sync.deviceId) c.sync.deviceId = crypto.randomBytes(4).toString('hex');
   if (!c.sync.deviceName) c.sync.deviceName = String(os.hostname() || 'PC').slice(0, 40);
   if (c.newtabBg.mode === 'default2') c.newtabBg.mode = 'default'; // v37: only one default picture remains
@@ -5246,6 +5255,73 @@ async function syncAfterCfg(proxyToo) {
   broadcast();
 }
 
+// ================================================================ v54: speed dials per COMPUTER, pictures shared by all computers
+// - the list of tiles (cfg.apps) belongs to this computer; the lists of the other computers are copies (cfg.sdDevices), synced by computer
+// - the picture of a site (96 px) is one for all computers: a change on one computer reaches the others (newer wins)
+let sdPics = {}; // site (host without www) -> { d: data URL ('' = picture removed), t: when }
+const sdPicsFile = () => path.join(app.getPath('userData'), 'sd-pics.json');
+function loadSdPics() {
+  try {
+    const j = JSON.parse(fs.readFileSync(sdPicsFile(), 'utf8'));
+    if (j && typeof j === 'object' && !Array.isArray(j)) sdPics = j;
+  } catch {
+    /* none yet */
+  }
+}
+let sdSaveTimer = null;
+function saveSdPics() {
+  clearTimeout(sdSaveTimer);
+  sdSaveTimer = setTimeout(() => {
+    try {
+      fs.writeFileSync(sdPicsFile(), JSON.stringify(sdPics));
+    } catch {
+      /* ignore */
+    }
+  }, 400);
+}
+const picKey = (u) => {
+  try {
+    return new URL(normalizeAppUrl(u)).hostname.replace(/^www\./, '').toLowerCase();
+  } catch {
+    return '';
+  }
+};
+const sdPicOf = (u) => {
+  const e = sdPics[picKey(u)];
+  return e && e.d ? e.d : '';
+};
+function sdSetPic(u, data) {
+  const k = picKey(u);
+  if (!k || (data && !goodIcon(data))) return false;
+  if (((sdPics[k] && sdPics[k].d) || '') === (data || '')) return false;
+  sdPics[k] = { d: data || '', t: Date.now() };
+  saveSdPics();
+  if (syncReady) syncLib.schedule();
+  return true;
+}
+// a tile list that came from a file / another computer / the manager: only the fields we know
+const sdCleanApps = (list) =>
+  sArr(list)
+    .filter((a) => a && typeof a.name === 'string' && typeof a.url === 'string')
+    .map((a) => ({ name: a.name.trim().slice(0, 40), url: normalizeAppUrl(a.url), ...(typeof a.icon === 'string' && /^App\/[\w.\-]+$/.test(a.icon) ? { icon: a.icon } : {}) }))
+    .filter((a) => a.name && a.url)
+    .slice(0, 200);
+const sdHash = (apps) => crypto.createHash('sha1').update(JSON.stringify(sArr(apps).map((a) => [a.name, a.url, a.icon || '']))).digest('hex');
+// this computer's own list and when it last changed (found out the first time it is looked at after the change)
+function sdOwnEntry() {
+  const h = sdHash(cfg.apps);
+  if (cfg.sdOwn.hash !== h) cfg.sdOwn = { hash: h, t: Date.now() };
+  return { name: cfg.sync.deviceName, t: cfg.sdOwn.t, apps: clone(cfg.apps) };
+}
+function sdAll() {
+  // every known computer, this one first
+  const me = cfg.sync.deviceId;
+  const out = [{ id: me, name: cfg.sync.deviceName, me: true, t: sdOwnEntry().t, apps: cfg.apps }];
+  for (const [id, e] of Object.entries(sObj(cfg.sdDevices))) if (id !== me && e) out.push({ id, name: e.name || id, me: false, t: e.t || 0, apps: sArr(e.apps) });
+  return out;
+}
+const withPics = (apps) => sArr(apps).map((a) => ({ name: a.name, url: a.url, icon: a.icon || '', pic: sdPicOf(a.url) }));
+
 function syncCats() {
   return {
     general: {
@@ -5266,6 +5342,92 @@ function syncCats() {
         await syncAfterCfg(false);
       },
       valid: (d) => d && typeof d === 'object'
+    },
+    computers: {
+      label: 'فهرست کامپیوترها',
+      hint: 'نام کامپیوترهایی که با این پوشه همگام شده‌اند (نام را در همین صفحه تعیین می‌کنی)',
+      keepCopy: false,
+      get: () => {
+        const me = cfg.sync.deviceId;
+        const day = Math.floor(Date.now() / 86400000) * 86400000; // "seen" changes at most once a day, so it does not cause a send every time
+        const others = sArr(cfg.sync.computers).filter((x) => x && x.id !== me);
+        return { list: [...others, { id: me, name: cfg.sync.deviceName, seen: day }] };
+      },
+      apply: async (d) => {
+        const map = new Map(sArr(cfg.sync.computers).filter((x) => x && x.id).map((x) => [x.id, x]));
+        for (const e of sArr(d.list)) {
+          if (!e || !/^[\w-]{1,40}$/.test(String(e.id))) continue;
+          const o = map.get(e.id);
+          if (!o || (e.seen || 0) >= (o.seen || 0)) map.set(e.id, { id: e.id, name: String(e.name || '').slice(0, 40), seen: e.seen || 0 });
+        }
+        cfg.sync.computers = [...map.values()].filter((x) => x.id !== cfg.sync.deviceId);
+        await syncAfterCfg(false);
+      },
+      merge: (l, r) => {
+        const map = new Map();
+        for (const e of [...sArr(l.list), ...sArr(r.list)]) {
+          const o = map.get(e.id);
+          if (!o || (e.seen || 0) >= (o.seen || 0)) map.set(e.id, e);
+        }
+        return { list: [...map.values()] };
+      },
+      valid: (d) => d && Array.isArray(d.list),
+      count: (d) => sArr(d.list).length
+    },
+    speeddial: {
+      label: 'اسپید دیال‌ها (هر کامپیوتر جدا)',
+      hint: 'اسپید دیال‌های هر کامپیوتر جدا ذخیره می‌شود؛ لیست کامپیوتر دیگر را در تنظیمات ← بوکمارک‌ها می‌بینی و می‌توانی کپی کنی',
+      keepCopy: false,
+      get: () => ({ byDevice: { ...clone(sObj(cfg.sdDevices)), [cfg.sync.deviceId]: sdOwnEntry() } }),
+      apply: async (d) => {
+        const me = cfg.sync.deviceId;
+        const next = {};
+        for (const [id, e] of Object.entries(sObj(d.byDevice))) {
+          if (!e || typeof e !== 'object' || !/^[\w-]{1,40}$/.test(id)) continue;
+          const apps = sdCleanApps(e.apps);
+          if (id === me) {
+            // this computer's own list was edited elsewhere (the manager of another computer): newer wins
+            if ((e.t || 0) > (cfg.sdOwn.t || 0) && sdHash(apps) !== sdHash(cfg.apps)) {
+              cfg.apps = apps;
+              cfg.sdOwn = { hash: sdHash(apps), t: e.t };
+            }
+            continue;
+          }
+          next[id] = { name: String(e.name || '').slice(0, 40), t: e.t || 0, apps };
+        }
+        cfg.sdDevices = next;
+        await syncAfterCfg(false);
+        notifyNewtabs();
+      },
+      merge: (l, r) => {
+        const by = { ...sObj(l.byDevice) };
+        for (const [id, e] of Object.entries(sObj(r.byDevice))) if (!by[id] || (e.t || 0) > (by[id].t || 0)) by[id] = e;
+        return { byDevice: by };
+      },
+      valid: (d) => d && typeof d.byDevice === 'object' && !Array.isArray(d.byDevice),
+      count: (d) => Object.keys(sObj(d.byDevice)).length
+    },
+    sdpics: {
+      label: 'عکس اسپید دیال‌ها (برای همهٔ کامپیوترها یکی)',
+      hint: 'اگر عکس یک سایت را در یک کامپیوتر عوض کنی، در بقیه هم عوض می‌شود',
+      keepCopy: false,
+      get: () => ({ pics: clone(sdPics) }),
+      apply: async (d) => {
+        for (const [k, e] of Object.entries(sObj(d.pics))) {
+          if (!/^[a-z0-9.\-]{1,100}$/.test(k) || !e || typeof e !== 'object') continue;
+          const cur = sdPics[k];
+          if ((e.t || 0) > ((cur && cur.t) || 0) && (e.d === '' || goodIcon(e.d))) sdPics[k] = { d: e.d || '', t: e.t };
+        }
+        saveSdPics();
+        notifyNewtabs();
+      },
+      merge: (l, r) => {
+        const pics = { ...sObj(l.pics) };
+        for (const [k, e] of Object.entries(sObj(r.pics))) if (!pics[k] || (e.t || 0) > (pics[k].t || 0)) pics[k] = e;
+        return { pics };
+      },
+      valid: (d) => d && typeof d.pics === 'object' && !Array.isArray(d.pics),
+      count: (d) => Object.values(sObj(d.pics)).filter((e) => e && e.d).length
     },
     apps: {
       label: 'برنامه‌ها',
@@ -5861,23 +6023,90 @@ ipcMain.handle('nt:pickIcon', async (e) => {
     return null;
   }
 });
+// ---- v54: manager of the speed dials (Settings > Bookmarks): every computer's list and the shared pictures
+ipcMain.handle('sd:get', (e) => {
+  if (!fromSettings(e)) return null;
+  return { me: cfg.sync.deviceId, syncOn: !!cfg.sync.enabled, devices: sdAll().map((d) => ({ id: d.id, name: d.name, me: d.me, t: d.t, apps: withPics(d.apps) })) };
+});
+ipcMain.handle('sd:save', (e, id, apps) => {
+  if (!fromSettings(e) || typeof id !== 'string') return false;
+  const list = sdCleanApps(apps);
+  if (id === cfg.sync.deviceId) {
+    cfg.apps = list;
+  } else if (cfg.sdDevices[id]) {
+    cfg.sdDevices[id] = { ...cfg.sdDevices[id], t: Date.now(), apps: list }; // another computer's list: it takes it at its next sync
+  } else {
+    return false;
+  }
+  writeCfg();
+  notifyNewtabs();
+  return true;
+});
+ipcMain.handle('sd:pickPic', async (e, url) => {
+  if (!fromSettings(e) || typeof url !== 'string') return null;
+  const r = await dialog.showOpenDialog(win, { title: T('عکس سایت'), properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'ico', 'bmp', 'gif'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  try {
+    const img = nativeImage.createFromPath(r.filePaths[0]);
+    if (img.isEmpty()) return null;
+    const { width, height } = img.getSize();
+    const side = Math.min(width, height);
+    const out = img.crop({ x: Math.floor((width - side) / 2), y: Math.floor((height - side) / 2), width: side, height: side }).resize({ width: 96, height: 96, quality: 'best' }).toDataURL();
+    if (!goodIcon(out)) return null;
+    sdSetPic(url, out);
+    notifyNewtabs();
+    return out;
+  } catch {
+    return null;
+  }
+});
+ipcMain.handle('sd:clearPic', (e, url) => {
+  if (!fromSettings(e) || typeof url !== 'string') return false;
+  const ok = sdSetPic(url, '');
+  notifyNewtabs();
+  return ok;
+});
+// take tiles of another computer into this one (urls = which ones; none = all); tiles that exist already are skipped
+ipcMain.handle('sd:copy', (e, fromId, urls) => {
+  if (!fromSettings(e) || typeof fromId !== 'string' || !cfg.sdDevices[fromId]) return -1;
+  const want = Array.isArray(urls) ? new Set(urls.map((u) => sdKey(String(u)))) : null;
+  let n = 0;
+  for (const a of sdCleanApps(cfg.sdDevices[fromId].apps)) {
+    if (want && !want.has(sdKey(a.url))) continue;
+    if (cfg.apps.some((x) => sdKey(x.url) === sdKey(a.url))) continue;
+    cfg.apps.push(a);
+    n++;
+  }
+  if (n) {
+    writeCfg();
+    notifyNewtabs();
+  }
+  return n;
+});
 ipcMain.handle('nt:siteIcon', (e, url) => (fromNewtab(e) ? siteIcon(url) : ''));
 const fromNewtab = (e) => isNewtabUrl(e.sender.getURL());
 
 ipcMain.handle('nt:getConfig', (e) => {
   if (!fromNewtab(e)) return null;
-  return { apps: cfg.apps, engines: Object.keys(cfg.engines), defaultEngine: cfg.defaultEngine, typeToSearch: cfg.typeToSearch };
+  return { apps: cfg.apps.map((a) => ({ ...a, icon: sdPicOf(a.url) || a.icon || '' })), engines: Object.keys(cfg.engines), defaultEngine: cfg.defaultEngine, typeToSearch: cfg.typeToSearch };
 });
 ipcMain.handle('nt:saveApps', (e, apps) => {
   if (!fromNewtab(e) || !Array.isArray(apps)) return false;
-  cfg.apps = apps
-    .filter((a) => a && typeof a.name === 'string' && typeof a.url === 'string')
-    .map((a) => ({
-      name: a.name.trim().slice(0, 40),
-      url: normalizeAppUrl(a.url),
-      ...(typeof a.icon === 'string' && (/^App\/[\w.\-]+$/.test(a.icon) || goodIcon(a.icon)) ? { icon: a.icon } : {}) // v46: a picture the user chose (small PNG data URL) or one of ours
-    }))
-    .filter((a) => a.name && a.url);
+  const clean = [];
+  for (const a of apps) {
+    if (!a || typeof a.name !== 'string' || typeof a.url !== 'string') continue;
+    const name = a.name.trim().slice(0, 40);
+    const url = normalizeAppUrl(a.url);
+    if (!name || !url) continue;
+    // v54: a picture he chose goes to the store shared by all computers; "clearPic" removes it; the tile keeps only our own App/ pictures
+    if (typeof a.icon === 'string' && goodIcon(a.icon)) {
+      if (a.icon !== sdPicOf(url)) sdSetPic(url, a.icon);
+    } else if (a.clearPic) {
+      sdSetPic(url, '');
+    }
+    clean.push({ name, url, ...(typeof a.icon === 'string' && /^App\/[\w.\-]+$/.test(a.icon) ? { icon: a.icon } : {}) });
+  }
+  cfg.apps = clean;
   writeCfg();
   return true;
 });
@@ -6495,9 +6724,85 @@ app.on('child-process-gone', (_e, d) => logger.log('error', 'child process gone'
 
 const runFlag = () => path.join(app.getPath('userData'), 'running.flag');
 
-app.on('second-instance', () => {
+// ================================================================ v54: default browser (Windows)
+// Windows does not let a program make itself the default browser (that choice belongs to the user), but it must be registered as a browser:
+// then it is listed in Settings > Default apps. We write the registry keys for the current user (no administrator needed) and open that page.
+const DEF_PROGID_URL = 'HadiBrowserURL';
+const DEF_PROGID_HTML = 'HadiBrowserHTML';
+const regRun = (args) => new Promise((resolve) => execFile('reg', args, { windowsHide: true }, (err, out) => resolve(err ? null : String(out || ''))));
+const regAdd = (key, name, value) => regRun(['add', key, ...(name ? ['/v', name] : ['/ve']), '/t', 'REG_SZ', '/d', value, '/f']);
+async function registerAsBrowser() {
+  if (process.platform !== 'win32') return false;
+  const exe = process.execPath;
+  const open = `"${exe}" "%1"`;
+  const icon = `${exe},0`;
+  const C = 'HKCU\\Software\\Classes\\';
+  const SM = 'HKCU\\Software\\Clients\\StartMenuInternet\\HadiBrowser';
+  const jobs = [
+    [C + DEF_PROGID_URL, null, 'HadiBrowser URL'],
+    [C + DEF_PROGID_URL, 'URL Protocol', ''],
+    [C + DEF_PROGID_URL + '\\DefaultIcon', null, icon],
+    [C + DEF_PROGID_URL + '\\shell\\open\\command', null, open],
+    [C + DEF_PROGID_HTML, null, 'HadiBrowser HTML Document'],
+    [C + DEF_PROGID_HTML + '\\DefaultIcon', null, icon],
+    [C + DEF_PROGID_HTML + '\\shell\\open\\command', null, open],
+    [SM, null, 'HadiBrowser'],
+    [SM + '\\DefaultIcon', null, icon],
+    [SM + '\\shell\\open\\command', null, `"${exe}"`],
+    [SM + '\\Capabilities', 'ApplicationName', 'HadiBrowser'],
+    [SM + '\\Capabilities', 'ApplicationDescription', 'HadiBrowser'],
+    [SM + '\\Capabilities', 'ApplicationIcon', icon],
+    [SM + '\\Capabilities\\URLAssociations', 'http', DEF_PROGID_URL],
+    [SM + '\\Capabilities\\URLAssociations', 'https', DEF_PROGID_URL],
+    [SM + '\\Capabilities\\FileAssociations', '.htm', DEF_PROGID_HTML],
+    [SM + '\\Capabilities\\FileAssociations', '.html', DEF_PROGID_HTML],
+    [SM + '\\Capabilities\\FileAssociations', '.xhtml', DEF_PROGID_HTML],
+    ['HKCU\\Software\\RegisteredApplications', 'HadiBrowser', 'Software\\Clients\\StartMenuInternet\\HadiBrowser\\Capabilities']
+  ];
+  let ok = true;
+  for (const [k, n, v] of jobs) if ((await regAdd(k, n, v)) === null) ok = false;
+  if (ok) {
+    cfg.defaultReg = exe;
+    writeCfg();
+  }
+  return ok;
+}
+// is HadiBrowser the one Windows uses for http / https right now?
+async function defaultBrowserStatus() {
+  if (process.platform !== 'win32') return { supported: false };
+  const q = async (proto) => {
+    const out = await regRun(['query', `HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\${proto}\\UserChoice`, '/v', 'ProgId']);
+    const m = out && /ProgId\s+REG_SZ\s+(\S+)/i.exec(out);
+    return m ? m[1] : '';
+  };
+  const [http, https] = [await q('http'), await q('https')];
+  return { supported: true, registered: cfg.defaultReg === process.execPath, packaged: app.isPackaged, http: http === DEF_PROGID_URL, https: https === DEF_PROGID_URL, current: http || '' };
+}
+ipcMain.handle('def:status', (e) => (fromSettings(e) ? defaultBrowserStatus() : null));
+ipcMain.handle('def:register', async (e) => {
+  if (!fromSettings(e)) return null;
+  const ok = await registerAsBrowser();
+  if (ok) shell.openExternal('ms-settings:defaultapps'); // the user chooses HadiBrowser there (Windows asks him on purpose)
+  return { ok };
+});
+// a link / .html file given by Windows (another program opened it with the default browser)
+function externalTargetFromArgs(args) {
+  for (const a of (args || []).slice(1)) {
+    const s = String(a || '').replace(/^"|"$/g, '');
+    if (!s || s.startsWith('-')) continue;
+    if (/^https?:\/\//i.test(s)) return s;
+    if (/\.(html?|xhtml)$/i.test(s) && fs.existsSync(s)) return require('url').pathToFileURL(s).href;
+  }
+  return '';
+}
+function openExternalTarget(u) {
+  if (!u || !win || win.isDestroyed()) return;
+  createTab(u, true, { profile: activeSpace });
+}
+app.on('second-instance', (_e, argv) => {
   if (!win) return;
   showFromBackground(); // v47: also brings back a window that went to the background
+  openExternalTarget(externalTargetFromArgs(argv)); // v54: a link opened from another program
 });
 
 app.whenReady().then(async () => {
@@ -6532,6 +6837,19 @@ app.whenReady().then(async () => {
   registerMediaKeys();
   downloads.init({ cfg: () => cfg, win: () => win, onChange: () => onDownloadsChange(), profileName, takeOver: (o) => hdlTakeOver(o) });
   hdlStart(); // v46: the Downloader
+  loadSdPics();
+  {
+    // v54: pictures that older versions kept inside the tile move to the store shared by all computers
+    let moved = false;
+    for (const a of cfg.apps) {
+      if (typeof a.icon === 'string' && a.icon.startsWith('data:')) {
+        if (goodIcon(a.icon) && !sdPicOf(a.url)) sdSetPic(a.url, a.icon);
+        delete a.icon;
+        moved = true;
+      }
+    }
+    if (moved) writeCfg();
+  }
   permissions.init({ cfg: () => cfg, save: writeCfg, win: () => win, profileName });
   applyTheme();
   await ensureSession(null); // default profile
@@ -6579,6 +6897,9 @@ app.whenReady().then(async () => {
   // v52: the open tabs of the other computer (if it was used last) are taken before the tabs are restored
   if (cfg.sync.enabled && cfg.sync.cats.session !== false) await syncLib.withTimeout(syncLib.run('start', { only: ['session'] }), 8000);
   restoreTabs(forceRestore);
+  openExternalTarget(externalTargetFromArgs(process.argv)); // v54: the browser was started by a link (it is the default browser)
+  // v54: after an install or an update the registered path may have changed: register again (quietly), so Windows keeps listing HadiBrowser
+  if (process.platform === 'win32' && app.isPackaged && cfg.defaultReg && cfg.defaultReg !== process.execPath) registerAsBrowser().catch(() => {});
   if (cfg.sync.enabled) setTimeout(() => syncLib.run('startup').catch(() => {}), 20000);
 
   // cookies are written to disk in the background; force it regularly so a power-off / shutdown loses nothing

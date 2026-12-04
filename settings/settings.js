@@ -154,6 +154,8 @@ function openTab(name) {
   if (name === 'servers') loadServers();
   if (name === 'work') loadWork();
   if (name === 'data') loadDataTab();
+  if (name === 'general') loadDefaultBrowser();
+  if (name === 'bookmarks' && window.loadSpeedDials) window.loadSpeedDials();
   if (name === 'sync') loadSync();
   else stopSyncPoll();
   if (name === 'about') { if (!loaded.about) { loaded.about = true; loadAbout(); } loadLogInfo(); }
@@ -614,6 +616,27 @@ $('#svAdd').addEventListener('click', () => {
   openModal('سرور جدید', (close) => [serverCard(draft, { done: close, cancel: close })], { wide: true });
 });
 
+// ------------------------------------------------------------ default browser (Windows, v54)
+async function loadDefaultBrowser() {
+  const st = await bapi.defStatus();
+  const g = $('#defGroup');
+  if (!st || !st.supported) { g.hidden = true; return; }
+  g.hidden = false;
+  const is = st.http && st.https;
+  $('#defTitle').textContent = is ? 'HadiBrowser مرورگر پیش‌فرض است ✓' : 'HadiBrowser مرورگر پیش‌فرض نیست';
+  $('#defHint').textContent = is
+    ? 'لینک‌هایی که از برنامه‌های دیگر (ایمیل، چت، ...) باز می‌شوند، در HadiBrowser باز می‌شوند.'
+    : st.packaged
+      ? 'دکمه را بزن؛ صفحهٔ «برنامه‌های پیش‌فرض» ویندوز باز می‌شود. آنجا HadiBrowser را برای HTTP و HTTPS (و در صورت دلخواه فایل‌های HTML) انتخاب کن. ویندوز عمداً اجازه نمی‌دهد برنامه خودش را پیش‌فرض کند.'
+      : 'این گزینه فقط در نسخهٔ نصب‌شده (Setup) کار می‌کند، نه با npm start.';
+  $('#defBtn').disabled = !st.packaged;
+}
+$('#defBtn').addEventListener('click', async () => {
+  const r = await bapi.defRegister();
+  toast(!!(r && r.ok), r && r.ok ? 'HadiBrowser ثبت شد؛ در صفحهٔ ویندوز آن را انتخاب کن' : 'ثبت در ویندوز انجام نشد');
+  setTimeout(loadDefaultBrowser, 4000);
+});
+
 // ------------------------------------------------------------ history + session / cookies / storage + data folder + backup (v50)
 const fmtSize = (n) => {
   if (n < 1024) return n + ' B';
@@ -722,14 +745,27 @@ $('#sbImport').addEventListener('click', async () => {
 // ------------------------------------------------------------ v52: sync between computers
 const SY_PROVIDERS = { pcloud: 'پی‌کلود', gdrive: 'گوگل درایو', onedrive: 'وان‌درایو', other: 'پوشهٔ دلخواه' };
 const SY_ACTIONS = { send: 'ارسال به ابر', receive: 'دریافت از ابر', merge: 'ادغام', error: 'خطا' };
-const SY_NAMES = { general: 'تنظیمات عمومی', apps: 'برنامه‌ها', spaces: 'فضاها', passwords: 'رمزها', work: 'مدیریت پروژه‌ها', bookmarks: 'بوکمارک‌ها', permissions: 'مجوز سایت‌ها', blocker: 'مسدودسازی عناصر', vpn: 'سایت‌های VPN', servers: 'سرورهای محلی', cookies: 'کوکی‌ها و ورودها', history: 'تاریخچه', session: 'تب‌های باز' };
+const SY_NAMES = { computers: 'فهرست کامپیوترها', speeddial: 'اسپید دیال‌ها', sdpics: 'عکس اسپید دیال‌ها', general: 'تنظیمات عمومی', apps: 'برنامه‌ها', spaces: 'فضاها', passwords: 'رمزها', work: 'مدیریت پروژه‌ها', bookmarks: 'بوکمارک‌ها', permissions: 'مجوز سایت‌ها', blocker: 'مسدودسازی عناصر', vpn: 'سایت‌های VPN', servers: 'سرورهای محلی', cookies: 'کوکی‌ها و ورودها', history: 'تاریخچه', session: 'تب‌های باز' };
 const syDate = (t) => (t ? new Date(t).toLocaleString('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 let syPoll = null;
 let syBuilt = false;
 function stopSyncPoll() { clearInterval(syPoll); syPoll = null; }
 
+function syRenderComputers(c) {
+  const box = $('#syComputers');
+  if (!box) return;
+  box.textContent = '';
+  const rows = [{ id: c.deviceId, name: c.deviceName, me: true, seen: 0 }, ...(c.computers || []).map((x) => ({ ...x, me: false }))];
+  for (const r of rows) {
+    const d = mk('div', 'syc' + (r.me ? ' me' : ''));
+    d.append(mk('b', '', r.name || r.id), mk('span', 'muted', r.me ? 'این کامپیوتر' : r.seen ? 'آخرین بار دیده شد: ' + syDate(r.seen) : ''));
+    box.append(d);
+  }
+  if (rows.length === 1) box.append(mk('p', 'hint', 'هنوز کامپیوتر دیگری با این پوشه همگام نشده است.'));
+}
 function syRender(st) {
   const c = st.cfg;
+  syRenderComputers(c);
   $('#syOn').checked = !!c.enabled;
   if (document.activeElement !== $('#syDir')) $('#syDir').value = c.dir || '';
   if (document.activeElement !== $('#syDev')) $('#syDev').value = c.deviceName || '';
