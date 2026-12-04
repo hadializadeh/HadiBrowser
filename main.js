@@ -14,6 +14,7 @@ const suggest = require('./suggest');
 const logger = require('./logger');
 const updater = require('./updater'); // v42: updates from GitHub Releases
 const { Engine: HdlEngine } = require('./hdl'); // v46: the Downloader (built-in app)
+const driveMgrLib = require('./drivemgr'); // v56: Hadi Drive (encrypted cloud drive on Telegram): starts / watches HadiDrive.exe
 const { EventEmitter } = require('events');
 const { execFile } = require('child_process');
 const bm = require('./bookmarks');
@@ -100,9 +101,11 @@ const EDITION = (() => {
 // so another program using port 8081 (or any other port) can never be opened instead of it.
 const PLAYER_URL = 'hadiplayer://app/';
 const DOWNLOADER_URL = 'hadidl://app/'; // v46: the Downloader page, also served from inside the browser
+const DRIVE_URL = 'hadidrive://app/'; // v56: the Hadi Drive page (file explorer); the engine is the separate HadiDrive.exe
 protocol.registerSchemesAsPrivileged([
   { scheme: 'hadiplayer', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true, allowServiceWorkers: true } },
-  { scheme: 'hadidl', privileges: { standard: true, secure: true, supportFetchAPI: true } }
+  { scheme: 'hadidl', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  { scheme: 'hadidrive', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }
 ]);
 
 // v14: the apps that live in the top bar (next to the window buttons). They belong to the general space.
@@ -111,6 +114,7 @@ protocol.registerSchemesAsPrivileged([
 const DEFAULT_TOP_APPS = [
   { id: 'player', name: 'پلیر', url: PLAYER_URL, icon: 'App/HadiPlayer.png', mini: true },
   { id: 'downloader', name: 'Downloader', url: DOWNLOADER_URL, icon: 'App/Downloader.png', mini: true },
+  { id: 'drive', name: 'Hadi Drive', url: DRIVE_URL, icon: 'App/HadiDrive.png', mini: true, size: 'large' }, // v56
   { id: 'telegram', name: 'تلگرام', url: 'https://web.telegram.org/k/', icon: 'App/Telegram.png', mini: true, size: 'large', notify: true, hidden: EDITION !== 'friend' }
 ];
 
@@ -163,6 +167,9 @@ const DEFAULTS = {
   sync: { enabled: false, provider: 'proton', dir: '', deviceId: '', deviceName: '', interval: 10, cats: {}, computers: [] },
   // v55: the cloud programs of this computer: start them when the browser opens if they are not running (exe '' = find it automatically)
   cloudApps: { proton: { auto: true, exe: '' }, pcloud: { auto: true, exe: '' } },
+  // v56: Hadi Drive. auto = start the engine together with the browser (otherwise it starts when the blue icon is opened);
+  // exe = HadiDrive.exe chosen by hand; proxy = 'auto' (the browser's SOCKS server) | 'off' | 'socks5://host:port'; pw = remembered drive password (encrypted by Windows, only on this computer)
+  drive: { auto: false, exe: '', proxy: 'auto', pw: '' },
   // v54: speed dials belong to the COMPUTER (not to a Space): the other computers' lists are only a copy kept here, own = when this computer's list last changed
   sdDevices: {},
   sdOwn: { hash: '', t: 0 },
@@ -259,6 +266,7 @@ function registerPlayerProtocol(ses) {
   };
   const playerBases = [path.resolve(builtinSrc(b)), path.resolve(builtinRoot(b))];
   const dlBases = [path.resolve(path.join(__dirname, 'downloader'))]; // v46
+  const driveBases = [path.resolve(path.join(__dirname, 'drive'))]; // v56
   const plain = (code, text) => new Response(text, { status: code, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   const makeHandler = (bases) => (request) => {
     try {
@@ -299,6 +307,7 @@ function registerPlayerProtocol(ses) {
   };
   ses.protocol.handle('hadiplayer', makeHandler(playerBases));
   ses.protocol.handle('hadidl', makeHandler(dlBases));
+  ses.protocol.handle('hadidrive', makeHandler(driveBases));
 }
 
 function ensureBuiltinServers(c) {
@@ -385,7 +394,8 @@ function mergeCfg(saved) {
     cloudApps: {
       proton: { ...DEFAULTS.cloudApps.proton, ...((saved.cloudApps && saved.cloudApps.proton) || {}) },
       pcloud: { ...DEFAULTS.cloudApps.pcloud, ...((saved.cloudApps && saved.cloudApps.pcloud) || {}) }
-    }
+    },
+    drive: { ...DEFAULTS.drive, ...(saved.drive && typeof saved.drive === 'object' ? saved.drive : {}) }
   };
   // v55: Proton Drive is the only sync service; a sync that used pCloud / Google Drive / OneDrive is switched off until its folder is chosen again
   if (c.sync.provider !== 'proton') {
@@ -453,6 +463,7 @@ function mergeCfg(saved) {
     }
     if (a.id === 'player') { a.hidden = false; a.url = PLAYER_URL; } // v40: always the built-in address
     if (a.id === 'downloader') { a.hidden = false; a.url = DOWNLOADER_URL; a.name = 'Downloader'; a.mini = true; } // v46
+    if (a.id === 'drive') { a.hidden = false; a.url = DRIVE_URL; a.name = 'Hadi Drive'; a.mini = true; a.size = 'large'; a.icon = 'App/HadiDrive.png'; } // v56
     if (a.private) {
       a.mini = false;
       a.size = 'normal';
@@ -464,6 +475,11 @@ function mergeCfg(saved) {
     // v46: the Downloader is built in: older settings get it right after the Player
     const at = Math.max(0, c.topApps.findIndex((a) => a.id === 'player') + 1);
     c.topApps.splice(at, 0, clone(DEFAULT_TOP_APPS.find((d) => d.id === 'downloader')));
+  }
+  if (!c.topApps.some((a) => a.id === 'drive')) {
+    // v56: Hadi Drive is built in: older settings get it right after the Downloader
+    const at = Math.max(0, c.topApps.findIndex((a) => a.id === 'downloader') + 1);
+    c.topApps.splice(at, 0, clone(DEFAULT_TOP_APPS.find((d) => d.id === 'drive')));
   }
   for (const p of c.profiles || []) if (!Array.isArray(p.startUrls)) p.startUrls = [];
   ensureBuiltinServers(c);
@@ -2927,7 +2943,7 @@ function spaceMenuFor(key) {
 const appKey = (u) => normalizeAppUrl(u).replace(/\/+$/, '').toLowerCase();
 const appTabOf = (a) => [...tabs.values()].find((t) => t.app && t.appKey === appKey(a.url));
 const isPlayer = (a) => !!a && a.id === 'player';
-const isBuiltinApp = (a) => !!a && (a.id === 'player' || a.id === 'downloader'); // v46: built into the browser: cannot be hidden, renamed, moved or removed
+const isBuiltinApp = (a) => !!a && (a.id === 'player' || a.id === 'downloader' || a.id === 'drive'); // v46: built into the browser: cannot be hidden, renamed, moved or removed
 const playerApp = () => cfg.topApps.find(isPlayer);
 
 // A popup app (HadiPlayer, Telegram ...) lives in a panel inside the main window (like a Chrome extension popup).
@@ -3139,7 +3155,8 @@ function topAppsState() {
     out.push({
       i, name: a.name, icon: a.icon || '', player: isPlayer(a), notify: !!a.notify, kind: cfg.servers.some((x) => x.appId === a.id) ? 'local' : 'page', mini: !!a.mini, pinned: !!a.pinned, custom: !isPlayer(a) && !a.private, // v26: only added apps get the "open" dot
       // v51: the blue dot of the Downloader icon means "a file is downloading" (for the other apps it still means "open")
-      open: a.id === 'downloader' ? !!(hdl && hdl.busyCount() > 0) : !!(t || mi), active: mi ? mi.visible : !!(t && t.id === activeId),
+      open: a.id === 'downloader' ? !!(hdl && hdl.busyCount() > 0) : a.id === 'drive' ? driveMgr.current() === 'running' : !!(t || mi), // v56: the dot of Hadi Drive = the engine is running
+      active: mi ? mi.visible : !!(t && t.id === activeId),
       downloader: a.id === 'downloader',
       progress: a.id === 'downloader' ? hdlProgress() : -1, // v47: a bar under the Downloader icon while something downloads
       playing: isPlayer(a) && playing, muted: isPlayer(a) && muted, // only HadiPlayer shows the speaker
@@ -5557,6 +5574,95 @@ ipcMain.handle('ca:launch', async (e, kind) => {
   return { ok: true, already: r.running && !r.launched };
 });
 
+// ---- v56: Hadi Drive. The page (hadidrive://app/) shows the files; HadiDrive.exe does the work. This is the bridge between them.
+const DRIVE_RE = /^hadidrive:\/\/app\//;
+const fromDrive = (e) => {
+  try {
+    return DRIVE_RE.test(e.senderFrame ? e.senderFrame.url : e.sender.getURL());
+  } catch {
+    return false;
+  }
+};
+let driveReal = null;
+const driveMgr = new Proxy({}, {
+  get: (_t, k) => {
+    if (!driveReal) {
+      driveReal = driveMgrLib.create({
+        app,
+        getCfg: () => cfg,
+        dataDir: app.getPath('userData'),
+        log: (lvl, msg) => logger.log(lvl, msg),
+        notify: (st) => { for (const wc of allWebContents.getAllWebContents()) { try { if (!wc.isDestroyed() && DRIVE_RE.test(wc.getURL())) wc.send('hdrive:engine', st); } catch { /* closing */ } } },
+        savedPassword: () => {
+          try { return cfg.drive.pw && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(cfg.drive.pw, 'base64')) : ''; } catch { return ''; }
+        }
+      });
+    }
+    return driveReal[k];
+  }
+});
+ipcMain.handle('hdrive:info', async (e) => {
+  if (!fromDrive(e)) return { ok: false, error: 'not allowed' };
+  const r = await driveMgr.ensure();
+  return r.ok ? { ok: true, port: r.port, token: r.token } : { ok: false, error: r.error, hint: r.hint };
+});
+const drivePick = async (e, title, props, filters) => {
+  if (!fromDrive(e)) return null;
+  const r = await dialog.showOpenDialog(win, { title: T(title), properties: props, filters, defaultPath: app.getPath('downloads') });
+  return r.canceled ? [] : r.filePaths;
+};
+ipcMain.handle('hdrive:pickFiles', (e) => drivePick(e, 'آپلود فایل', ['openFile', 'multiSelections']));
+ipcMain.handle('hdrive:pickFolder', (e) => drivePick(e, 'آپلود پوشه', ['openDirectory', 'multiSelections']));
+ipcMain.handle('hdrive:pickSaveDir', async (e) => { const r = await drivePick(e, 'ذخیره در پوشهٔ…', ['openDirectory', 'createDirectory']); return r && r[0] ? r[0] : null; });
+ipcMain.handle('hdrive:pickExe', async (e) => {
+  const r = await drivePick(e, 'برنامهٔ Hadi Drive', ['openFile'], [{ name: 'EXE', extensions: ['exe'] }]);
+  if (!r || !r[0]) return null;
+  cfg.drive.exe = r[0];
+  writeCfg();
+  return r[0];
+});
+ipcMain.handle('hdrive:remember', (e, pw) => {
+  if (!fromDrive(e) || typeof pw !== 'string' || !pw || !safeStorage.isEncryptionAvailable()) return false;
+  cfg.drive.pw = safeStorage.encryptString(pw).toString('base64'); // encrypted by Windows for this user on this computer only
+  writeCfg();
+  return true;
+});
+ipcMain.handle('hdrive:forget', (e) => { if (!fromDrive(e)) return false; cfg.drive.pw = ''; writeCfg(); return true; });
+ipcMain.handle('hdrive:hasSaved', (e) => fromDrive(e) && !!cfg.drive.pw);
+ipcMain.handle('hdrive:engine', async (e, action) => {
+  if (!fromDrive(e)) return false;
+  if (action === 'restart') return driveMgr.restart();
+  if (action === 'log') return shell.openPath(driveMgr.logFile());
+  return false;
+});
+// settings page
+ipcMain.handle('dr:state', async (e) => {
+  if (!fromSettings(e)) return null;
+  return { cfg: { auto: !!cfg.drive.auto, exe: cfg.drive.exe, proxy: cfg.drive.proxy, saved: !!cfg.drive.pw }, status: await driveMgr.status() };
+});
+ipcMain.handle('dr:save', (e, d) => {
+  if (!fromSettings(e) || !d || typeof d !== 'object') return false;
+  if (d.auto !== undefined) cfg.drive.auto = !!d.auto;
+  if (d.exe !== undefined) cfg.drive.exe = String(d.exe || '').trim().slice(0, 500);
+  if (d.proxy !== undefined) cfg.drive.proxy = String(d.proxy || 'auto').trim().slice(0, 200) || 'auto';
+  if (d.forgetPw) cfg.drive.pw = '';
+  writeCfg();
+  return true;
+});
+ipcMain.handle('dr:pickExe', async (e) => {
+  if (!fromSettings(e)) return null;
+  const r = await dialog.showOpenDialog(win, { title: T('برنامهٔ Hadi Drive'), properties: ['openFile'], filters: [{ name: 'EXE', extensions: ['exe'] }] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+ipcMain.handle('dr:action', async (e, action) => {
+  if (!fromSettings(e)) return { ok: false };
+  if (action === 'start') { const r = await driveMgr.ensure(); return { ok: !!r.ok, error: r.error, hint: r.hint }; }
+  if (action === 'stop') { await driveMgr.stop(); return { ok: true }; }
+  if (action === 'restart') { const r = await driveMgr.restart(); return { ok: !!r.ok, error: r.error, hint: r.hint }; }
+  if (action === 'log') { await shell.openPath(driveMgr.logFile()); return { ok: true }; }
+  return { ok: false };
+});
+
 ipcMain.handle('sy:state', (e) => {
   if (!fromSettings(e)) return null;
   return { cfg: cfg.sync, view: syncLib.view(), candidates: syncCandidates(), now: Date.now() };
@@ -6730,6 +6836,7 @@ app.whenReady().then(async () => {
   registerMediaKeys();
   downloads.init({ cfg: () => cfg, win: () => win, onChange: () => onDownloadsChange(), profileName, takeOver: (o) => hdlTakeOver(o) });
   hdlStart(); // v46: the Downloader
+  if (cfg.drive.auto) driveMgr.ensure().catch(() => {}); // v56: Hadi Drive engine together with the browser (if chosen)
   loadSdPics();
   {
     // v54: pictures that older versions kept inside the tile move to the store shared by all computers
@@ -6808,6 +6915,7 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   quitting = true;
   if (hdl) hdl.shutdown(); // v46: running downloads are saved as paused
+  driveMgr.detach(); // v56: the engine finishes its transfers and closes itself
   history.flush();
   Promise.allSettled([flushAll(), localServers.stopAll(), syncReady ? syncLib.withTimeout(syncLib.run('quit'), 20000) : null]).finally(() => {
     try {

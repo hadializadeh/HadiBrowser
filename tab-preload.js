@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, webFrame } = require('electron');
+const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 
 // "Block this element": hide the elements the user blocked on this site, before the page is drawn.
 if (/^https?:$/.test(location.protocol) && window.top === window) {
@@ -235,6 +235,24 @@ if (location.protocol === 'hadidl:' && window.top === window) {
   });
 }
 
+// v56: the Hadi Drive page (hadidrive://app/): the engine's address and secret token, file dialogs, the remembered password.
+// The main process checks the page address again on every call.
+if (location.protocol === 'hadidrive:' && window.top === window) {
+  contextBridge.exposeInMainWorld('hdrive', {
+    info: call('hdrive:info'),
+    pickFiles: call('hdrive:pickFiles'),
+    pickFolder: call('hdrive:pickFolder'),
+    pickSaveDir: call('hdrive:pickSaveDir'),
+    pickExe: call('hdrive:pickExe'),
+    remember: call('hdrive:remember'),
+    forget: call('hdrive:forget'),
+    hasSaved: call('hdrive:hasSaved'),
+    engine: call('hdrive:engine'),
+    pathsOf: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } }, // dropped files -> their path on disk
+    onEngine: (cb) => ipcRenderer.on('hdrive:engine', (_e, st) => cb(st))
+  });
+}
+
 // Only local pages (start page, settings, profile picker) get this API. Regular websites get nothing,
 // and the main process checks the page address again on every call.
 if (location.protocol === 'file:') {
@@ -269,6 +287,10 @@ if (location.protocol === 'file:') {
     caSave: call('ca:save'),
     caPickExe: call('ca:pickExe'),
     caLaunch: call('ca:launch'),
+    drState: call('dr:state'),
+    drSave: call('dr:save'),
+    drPickExe: call('dr:pickExe'),
+    drAction: call('dr:action'),
     defStatus: call('def:status'),
     defRegister: call('def:register'),
     sdGet: call('sd:get'),

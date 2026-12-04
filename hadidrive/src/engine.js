@@ -1,0 +1,656 @@
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const C = require('./crypto');
+const { DriveIndex, ROOT } = require('./index');
+const { LocalBackend } = require('./backends/local');
+
+const MIME = {
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.mov': 'video/quicktime', '.avi': 'video/x-msvideo',
+  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav', '.flac': 'audio/flac',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.avif': 'image/avif',
+  '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.json': 'application/json', '.zip': 'application/zip'
+};
+const mimeOf = (name) => MIME[path.extname(String(name)).toLowerCase()] || 'application/octet-stream';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class Engine {
+  constructor({ dataDir, log, partMax, allowLocal, proxy }) {
+    this.dataDir = dataDir;
+    this.log = log || (() => {});
+    this.partMax = partMax || 1900 * 1000 * 1000; // a Telegram file may be 2 GB (4 GB with Premium); stay below
+    this.allowLocal = !!allowLocal;
+    this.proxy = proxy || '';
+    this.tmpDir = path.join(dataDir, 'tmp');
+    fs.mkdirSync(this.tmpDir, { recursive: true });
+    this.cfgFile = path.join(dataDir, 'config.json');
+    this.vaultFile = path.join(dataDir, 'vault.bin');
+    this.cfg = null;
+    this.readConfig();
+    this.master = null;
+    this.keys = null;
+    this.vault = null;
+    this.backend = null;
+    this.index = null;
+    this.indexRef = null;
+    this.dirty = false;
+    this.saveTimer = null;
+    this.saveError = '';
+    this.lock_ = Promise.resolve();
+    this.jobs = new Map();
+    this.queue = [];
+    this.running = 0;
+    this.streams = 0;
+    this.fails = 0;
+    this.nextTry = 0;
+    this.login = null; // telegram login in progress
+    this.cleanTmp();
+  }
+
+  // ---------------------------------------------------------------- state
+  readConfig() {
+    try {
+      this.cfg = JSON.parse(fs.readFileSync(this.cfgFile, 'utf8'));
+    } catch {
+      this.cfg = null;
+    }
+  }
+  state() {
+    if (this.index && this.backend) return 'ready';
+    return this.cfg && fs.existsSync(this.vaultFile) ? 'locked' : 'needs-setup';
+  }
+  status() {
+    const st = this.state();
+    const out = { state: st, busy: this.busy(), allowLocal: this.allowLocal, proxy: this.proxy ? 'on' : 'off' };
+    if (st === 'ready') {
+      out.backend = this.vault.backend;
+      out.channel = this.vault.channel ? this.vault.channel.title : this.vault.dir || '';
+      out.stats = this.index.stats();
+      out.saveError = this.saveError;
+      out.dirty = this.dirty;
+    }
+    if (this.login) out.login = this.login.status();
+    return out;
+  }
+  busy() {
+    return this.streams + this.queue.length + this.running + (this.dirty ? 1 : 0);
+  }
+  cleanTmp() {
+    try {
+      for (const f of fs.readdirSync(this.tmpDir)) fs.rmSync(path.join(this.tmpDir, f), { force: true, recursive: true });
+    } catch { /* nothing */ }
+  }
+
+  // ---------------------------------------------------------------- password, vault, backend
+  async keysFor(password, salt) {
+    const master = await C.deriveMaster(password, salt);
+    return { master, index: C.sub(master, 'index'), vault: C.sub(master, 'vault') };
+  }
+  async writeVault(vault, keys, salt) {
+    const cfg = { v: 1, salt: salt.toString('base64'), kdf: C.KDF, backend: vault.backend, created: (this.cfg && this.cfg.created) || Date.now() };
+    fs.writeFileSync(this.vaultFile + '.tmp', C.seal(keys.vault, Buffer.from(JSON.stringify(vault)), 'vault'));
+    fs.renameSync(this.vaultFile + '.tmp', this.vaultFile);
+    fs.writeFileSync(this.cfgFile, JSON.stringify(cfg));
+    this.cfg = cfg;
+  }
+  makeBackend(vault, client) {
+    if (vault.backend === 'local') return new LocalBackend({ dir: vault.dir });
+    const { TelegramBackend } = require('./backends/telegram');
+    return new TelegramBackend({ apiId: vault.apiId, apiHash: vault.apiHash, session: vault.session, channel: vault.channel, proxy: this.proxy, client, log: this.log });
+  }
+  checkPassword(password) {
+    if (String(password || '').length < 8) throw this.err('weak-password', 'پسورد باید حداقل ۸ حرف باشد');
+  }
+  err(code, message) {
+    const e = new Error(message || code);
+    e.code = code;
+    return e;
+  }
+
+  // first run with a plain folder as the storage (tests / development only)
+  async setupLocal(dir, password) {
+    if (!this.allowLocal) throw this.err('forbidden', 'فقط برای آزمایش');
+    if (this.state() !== 'needs-setup') throw this.err('already', 'قبلاً راه‌اندازی شده');
+    this.checkPassword(password);
+    const salt = C.randomBytes(16);
+    const keys = await this.keysFor(password, salt);
+    const vault = { backend: 'local', dir: path.resolve(dir) };
+    const backend = this.makeBackend(vault);
+    await backend.connect();
+    const existing = await backend.getIndex();
+    let index;
+    if (existing) {
+      const k2 = await this.keysFor(password, existing.salt);
+      try {
+        index = DriveIndex.open(k2.index, existing.blob);
+      } catch {
+        throw this.err('wrong-password', 'پسورد این درایو درست نیست');
+      }
+      return this.finish(vault, k2, existing.salt, backend, index, existing.ref);
+    }
+    index = DriveIndex.empty();
+    return this.finish(vault, keys, salt, backend, index, null, true);
+  }
+
+  async finish(vault, keys, salt, backend, index, ref, saveNow) {
+    await this.writeVault(vault, keys, salt);
+    this.keys = keys;
+    this.salt = salt;
+    this.vault = vault;
+    this.backend = backend;
+    this.index = index;
+    this.indexRef = ref;
+    if (saveNow) {
+      this.dirty = true;
+      await this.saveIndex();
+    }
+    this.log('info', 'drive ready: ' + vault.backend);
+    return this.status();
+  }
+
+  // ---- Telegram first run: login -> channel -> password
+  async tgStart({ apiId, apiHash, phone }) {
+    if (this.state() === 'ready') throw this.err('already', 'قبلاً وارد شده‌ای');
+    const { TelegramLogin } = require('./backends/telegram');
+    if (this.login) await this.login.close();
+    this.login = new TelegramLogin({ apiId: Number(apiId), apiHash: String(apiHash || '').trim(), phone: String(phone || '').trim(), proxy: this.proxy, log: this.log });
+    this.login.begin();
+    return this.login.status();
+  }
+  async tgSubmit(kind, value) {
+    if (!this.login) throw this.err('no-login', 'ورود شروع نشده');
+    this.login.submit(kind, String(value || ''));
+    await sleep(400);
+    return this.login.status();
+  }
+  async tgChannels() {
+    if (!this.login || this.login.status().step !== 'done') throw this.err('no-login', 'اول وارد تلگرام شو');
+    return this.login.channels();
+  }
+  // channel: { id, accessHash, title } or { create: 'title' }
+  async tgFinish({ channel, password }) {
+    this.checkPassword(password);
+    if (!this.login || this.login.status().step !== 'done') throw this.err('no-login', 'اول وارد تلگرام شو');
+    let ch = channel;
+    if (channel && channel.create) ch = await this.login.createChannel(String(channel.create).slice(0, 100) || 'Hadi Drive');
+    if (!ch || !ch.id) throw this.err('no-channel', 'کانال انتخاب نشده');
+    const vault = { backend: 'telegram', apiId: this.login.apiId, apiHash: this.login.apiHash, session: this.login.sessionString(), channel: { id: String(ch.id), accessHash: String(ch.accessHash), title: ch.title } };
+    const backend = this.makeBackend(vault, this.login.client);
+    this.login.handedOver = true;
+    await backend.connect();
+    const existing = await backend.getIndex();
+    let result;
+    if (existing) {
+      const keys = await this.keysFor(password, existing.salt);
+      let index;
+      try {
+        index = DriveIndex.open(keys.index, existing.blob);
+      } catch {
+        throw this.err('wrong-password', 'این کانال قبلاً درایو بوده و پسورد درست نیست');
+      }
+      result = await this.finish(vault, keys, existing.salt, backend, index, existing.ref);
+    } else {
+      const salt = C.randomBytes(16);
+      const keys = await this.keysFor(password, salt);
+      result = await this.finish(vault, keys, salt, backend, DriveIndex.empty(), null, true);
+    }
+    this.login = null;
+    return result;
+  }
+
+  async unlock(password, newPassword) {
+    if (this.state() === 'ready') return this.status();
+    if (this.state() !== 'locked') throw this.err('needs-setup', 'اول راه‌اندازی کن');
+    if (Date.now() < this.nextTry) throw this.err('too-fast', 'کمی صبر کن و دوباره امتحان کن');
+    const salt = Buffer.from(this.cfg.salt, 'base64');
+    let keys = await this.keysFor(password, salt);
+    let vault;
+    try {
+      vault = JSON.parse(C.open(keys.vault, fs.readFileSync(this.vaultFile), 'vault').toString('utf8'));
+    } catch {
+      this.fails++;
+      this.nextTry = Date.now() + Math.min(5000, 400 * this.fails);
+      throw this.err('wrong-password', 'پسورد درست نیست');
+    }
+    this.fails = 0;
+    const backend = this.makeBackend(vault);
+    try {
+      await backend.connect();
+    } catch (e) {
+      throw this.err('offline', 'به تلگرام وصل نشد: ' + (e.message || e));
+    }
+    const remote = await backend.getIndex();
+    let index;
+    let useSalt = salt;
+    if (!remote) {
+      index = DriveIndex.empty();
+      this.log('warn', 'index missing in storage: starting an empty one');
+    } else {
+      try {
+        index = DriveIndex.open(keys.index, remote.blob);
+      } catch {
+        // the password was changed on another computer: the index uses the new password and a new salt
+        if (!newPassword) {
+          await backend.close();
+          throw this.err('password-changed', 'پسورد درایو در کامپیوتر دیگری عوض شده؛ پسورد جدید را هم وارد کن');
+        }
+        const k2 = await this.keysFor(newPassword, remote.salt);
+        try {
+          index = DriveIndex.open(k2.index, remote.blob);
+        } catch {
+          await backend.close();
+          throw this.err('wrong-password', 'پسورد جدید درست نیست');
+        }
+        keys = k2;
+        useSalt = remote.salt;
+        await this.writeVault(vault, keys, useSalt); // this computer now uses the new password
+      }
+    }
+    this.keys = keys;
+    this.salt = useSalt;
+    this.vault = vault;
+    this.backend = backend;
+    this.index = index;
+    this.indexRef = remote ? remote.ref : null;
+    if (!remote) {
+      this.dirty = true;
+      await this.saveIndex();
+    }
+    this.log('info', 'unlocked');
+    return this.status();
+  }
+
+  async lock() {
+    await this.flush();
+    if (this.backend) await this.backend.close().catch(() => {});
+    this.backend = null;
+    this.index = null;
+    this.keys = null;
+    this.vault = null;
+    this.readConfig();
+    return this.status();
+  }
+
+  async changePassword(oldPassword, newPassword) {
+    this.need();
+    this.checkPassword(newPassword);
+    const k = await this.keysFor(oldPassword, this.salt);
+    if (!crypto.timingSafeEqual(k.master, this.keys.master)) throw this.err('wrong-password', 'پسورد فعلی درست نیست');
+    const salt = C.randomBytes(16);
+    const keys = await this.keysFor(newPassword, salt);
+    await this.exclusive(async () => {
+      this.keys = keys;
+      this.salt = salt;
+      await this.writeVault(this.vault, keys, salt);
+      this.dirty = true;
+      await this.saveIndex();
+    });
+    return this.status();
+  }
+
+  need() {
+    if (!this.index || !this.backend) throw this.err('locked', 'درایو قفل است');
+  }
+
+  // ---------------------------------------------------------------- index storage (one writer at a time)
+  exclusive(fn) {
+    const run = this.lock_.then(fn, fn);
+    this.lock_ = run.catch(() => {});
+    return run;
+  }
+  async refresh() {
+    if (this.dirty) return; // unsaved changes of ours: do not throw them away
+    let ref;
+    try {
+      ref = await this.backend.getIndexRef();
+    } catch {
+      return;
+    }
+    if (ref && ref !== this.indexRef) {
+      const r = await this.backend.getIndex();
+      if (r) {
+        this.index = DriveIndex.open(this.keys.index, r.blob);
+        this.indexRef = r.ref;
+        this.log('info', 'index reloaded (changed on another computer)');
+      }
+    }
+  }
+  async saveIndex() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    if (!this.dirty || !this.index) return;
+    try {
+      const blob = this.index.seal(this.keys.index);
+      this.indexRef = await this.backend.putIndex(this.salt, blob);
+      this.dirty = false;
+      this.saveError = '';
+    } catch (e) {
+      this.saveError = e.message || String(e);
+      this.log('error', 'index save failed: ' + this.saveError);
+      this.saveTimer = setTimeout(() => this.exclusive(() => this.saveIndex()), 15000);
+      throw e;
+    }
+  }
+  scheduleSave(ms = 2000) {
+    this.dirty = true;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.exclusive(() => this.saveIndex()).catch(() => {}), ms);
+  }
+  async flush() {
+    if (this.index && this.dirty) await this.exclusive(() => this.saveIndex()).catch(() => {});
+  }
+  // change the index: fresh copy first, then the change, then it is saved (now, or a bit later when `later`)
+  mutate(fn, later) {
+    this.need();
+    return this.exclusive(async () => {
+      await this.refresh();
+      const r = fn(this.index);
+      this.dirty = true;
+      if (later) this.scheduleSave();
+      else await this.saveIndex();
+      return r;
+    });
+  }
+
+  // ---------------------------------------------------------------- browsing
+  list(folder) {
+    this.need();
+    const id = folder || ROOT;
+    if (!this.index.folder(id)) throw this.err('not-found', 'پوشه پیدا نشد');
+    return { folder: id, path: this.index.pathOf(id), ...this.index.list(id) };
+  }
+  tree() {
+    this.need();
+    return this.index.tree();
+  }
+  search(q) {
+    this.need();
+    return this.index.search(q);
+  }
+  async reload() {
+    this.need();
+    await this.exclusive(async () => {
+      this.dirty = false;
+      this.indexRef = null;
+      await this.refresh();
+    });
+  }
+  mkdir(parent, name) {
+    return this.mutate((ix) => ix.mkdir(parent || ROOT, name));
+  }
+  rename(kind, id, name) {
+    return this.mutate((ix) => ix.rename(kind, id, name));
+  }
+  move(items, to) {
+    return this.mutate((ix) => ix.move(items, to || ROOT));
+  }
+  async remove(items) {
+    const gone = await this.mutate((ix) => ix.remove(items));
+    const ids = gone.flatMap((f) => f.parts.map((p) => p.msg));
+    if (ids.length) this.backend.deleteParts(ids).catch((e) => this.log('warn', 'could not delete parts: ' + e.message));
+    return { removed: gone.length };
+  }
+
+  // ---------------------------------------------------------------- reading file contents (decrypt on the fly)
+  async *readPlain(file, start, end) {
+    this.need();
+    const size = file.size;
+    const key = Buffer.from(file.key, 'base64');
+    const prefix = Buffer.from(file.prefix, 'base64');
+    const total = C.frameCount(size);
+    const { first, last } = C.planRange(size, start, end);
+    const pf = file.pf;
+    const encLen = (i) => (i === total - 1 ? size - i * C.FRAME : C.FRAME) + C.TAG;
+    this.streams++;
+    try {
+      let f = first;
+      while (f <= last) {
+        const p = Math.floor(f / pf);
+        const part = file.parts[p];
+        if (!part) throw new Error('missing-part');
+        const lastInPart = Math.min(last, (p + 1) * pf - 1);
+        const a = (f - p * pf) * C.FRAME_ENC;
+        const b = Math.min(part.size, (lastInPart - p * pf + 1) * C.FRAME_ENC) - 1;
+        let buf = Buffer.alloc(0);
+        let next = f;
+        for await (const chunk of this.backend.getRange(part.msg, a, b)) {
+          buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+          while (next <= lastInPart && buf.length >= encLen(next)) {
+            const L = encLen(next);
+            const plain = C.decryptFrame(key, prefix, next, next === total - 1, buf.subarray(0, L));
+            buf = buf.subarray(L);
+            const fs0 = next * C.FRAME;
+            const from = Math.max(start, fs0) - fs0;
+            const to = Math.min(end, fs0 + plain.length - 1) - fs0;
+            yield plain.subarray(from, to + 1);
+            next++;
+          }
+        }
+        if (next <= lastInPart) throw new Error('truncated-download');
+        f = lastInPart + 1;
+      }
+    } finally {
+      this.streams--;
+    }
+  }
+
+  // ---------------------------------------------------------------- jobs
+  jobList() {
+    return [...this.jobs.values()].map((j) => ({ id: j.id, kind: j.kind, name: j.name, size: j.size, progress: j.size ? Math.min(1, j.progress()) : j.state === 'done' ? 1 : 0, state: j.state, error: j.error, started: j.started }));
+  }
+  clearJobs() {
+    for (const [id, j] of this.jobs) if (['done', 'error', 'cancelled'].includes(j.state)) this.jobs.delete(id);
+  }
+  cancel(id) {
+    const j = this.jobs.get(id);
+    if (!j) return false;
+    if (j.state === 'queued') j.state = 'cancelled';
+    else if (j.state === 'running') j.cancelled = true;
+    return true;
+  }
+  addJob(kind, name, size, run, extra) {
+    const j = { id: crypto.randomBytes(6).toString('hex'), kind, name, size, state: 'queued', error: '', started: Date.now(), cancelled: false, read: 0, sent: 0, progress: () => (j.read + j.sent) / (2 * Math.max(1, j.size)), run, ...extra };
+    this.jobs.set(j.id, j);
+    this.queue.push(j);
+    this.pump();
+    return j;
+  }
+  pump() {
+    while (this.running < 2 && this.queue.length) {
+      const j = this.queue.shift();
+      if (j.state !== 'queued') continue;
+      this.running++;
+      j.state = 'running';
+      Promise.resolve()
+        .then(() => j.run(j))
+        .then(() => {
+          j.state = j.cancelled ? 'cancelled' : 'done';
+        })
+        .catch((e) => {
+          j.state = j.cancelled ? 'cancelled' : 'error';
+          j.error = j.cancelled ? '' : e.message || String(e);
+          if (!j.cancelled) this.log('error', `${j.kind} failed (${j.name}): ${j.error}`);
+        })
+        .finally(() => {
+          this.running--;
+          this.pump();
+        });
+    }
+  }
+
+  // upload local files / folders (paths come from the native file dialog or from drag & drop)
+  async uploadPaths(paths, folder) {
+    this.need();
+    const out = [];
+    const target = folder || ROOT;
+    const walk = async (p, parent) => {
+      let st;
+      try {
+        st = fs.statSync(p);
+      } catch {
+        return;
+      }
+      if (st.isDirectory()) {
+        const f = await this.mutate((ix) => ix.mkdir(parent, path.basename(p)), true);
+        for (const n of fs.readdirSync(p)) await walk(path.join(p, n), f.id);
+      } else if (st.isFile()) {
+        out.push(this.queueUpload(p, parent, st));
+      }
+    };
+    for (const p of paths) await walk(String(p), target);
+    return out.map((j) => j.id);
+  }
+  uploadStream(req, folder, name, size) {
+    this.need();
+    const tmp = path.join(this.tmpDir, 'in-' + crypto.randomBytes(6).toString('hex'));
+    return new Promise((resolve, reject) => {
+      const w = fs.createWriteStream(tmp);
+      req.pipe(w);
+      w.on('finish', () => {
+        const st = fs.statSync(tmp);
+        const j = this.queueUpload(tmp, folder || ROOT, st, name, true);
+        resolve(j.id);
+      });
+      w.on('error', reject);
+      req.on('error', reject);
+    });
+  }
+  queueUpload(p, parent, st, name, tmp) {
+    const fname = name || path.basename(p);
+    return this.addJob('upload', fname, st.size, (j) => this.runUpload(j, p, parent, fname, st, tmp));
+  }
+  async runUpload(j, p, parent, name, st, isTmp) {
+    const size = st.size;
+    const key = C.randomBytes(32);
+    const prefix = C.randomBytes(4);
+    const pf = Math.max(1, Math.floor(this.partMax / C.FRAME_ENC));
+    const partBytes = pf * C.FRAME_ENC;
+    const enc = new C.FrameEncryptor(key, prefix, size);
+    const parts = [];
+    let cur = null;
+    const cleanup = async () => {
+      if (cur) {
+        try { cur.fh.close(); } catch { /* closed */ }
+        fs.rmSync(cur.path, { force: true });
+      }
+      if (isTmp) fs.rmSync(p, { force: true });
+    };
+    const sendPart = async () => {
+      await cur.fh.close();
+      const file = cur;
+      cur = null;
+      let last;
+      for (let a = 1; a <= 3; a++) {
+        if (j.cancelled) break;
+        try {
+          const before = j.sent;
+          const ratio = C.FRAME / C.FRAME_ENC; // encrypted bytes -> file bytes
+          const id = await this.backend.putPart(file.path, file.written, (n) => { j.sent = before + n * ratio; });
+          parts.push({ msg: String(id), size: file.written });
+          j.sent = before + file.written * ratio;
+          last = null;
+          break;
+        } catch (e) {
+          last = e;
+          await sleep(1500 * a);
+        }
+      }
+      fs.rmSync(file.path, { force: true });
+      if (last) throw last;
+    };
+    const write = async (buf) => {
+      while (buf.length) {
+        if (!cur) {
+          const fp = path.join(this.tmpDir, `up-${j.id}-${parts.length}.part`);
+          cur = { path: fp, fh: await fs.promises.open(fp, 'w'), written: 0 };
+        }
+        const piece = buf.subarray(0, partBytes - cur.written);
+        await cur.fh.write(piece);
+        cur.written += piece.length;
+        buf = buf.subarray(piece.length);
+        if (cur.written === partBytes) await sendPart();
+      }
+    };
+    try {
+      if (size > 0) {
+        for await (const chunk of fs.createReadStream(p, { highWaterMark: 1 << 20 })) {
+          if (j.cancelled) throw new Error('cancelled');
+          j.read += chunk.length;
+          const out = enc.push(chunk);
+          if (out.length) await write(out);
+        }
+      }
+      if (j.cancelled) throw new Error('cancelled');
+      await write(enc.end());
+      if (cur && cur.written > 0) await sendPart();
+      if (j.cancelled) throw new Error('cancelled');
+      await this.mutate((ix) => ix.addFile({ name, parent, size, mime: mimeOf(name), mtime: Math.round(st.mtimeMs), key: key.toString('base64'), prefix: prefix.toString('base64'), pf, parts }), true);
+      if (isTmp) fs.rmSync(p, { force: true });
+    } catch (e) {
+      await cleanup();
+      if (parts.length) this.backend.deleteParts(parts.map((x) => x.msg)).catch(() => {});
+      throw e;
+    }
+  }
+
+  // save files / folders from the drive onto this computer
+  exportTo(items, dir) {
+    this.need();
+    const list = [];
+    for (const it of items) {
+      if (it.kind === 'folder') {
+        const fo = this.index.folder(it.id);
+        if (!fo) continue;
+        for (const x of this.index.filesUnder(it.id)) list.push({ file: x.file, rel: path.join(fo.name, ...x.rel.split('/')) });
+      } else {
+        const f = this.index.file(it.id);
+        if (f) list.push({ file: f, rel: f.name });
+      }
+    }
+    const total = list.reduce((a, x) => a + x.file.size, 0);
+    const label = list.length === 1 ? list[0].file.name : `${list.length} files`;
+    const j = this.addJob('download', label, total, async (job) => {
+      for (const x of list) {
+        let dest = path.join(dir, x.rel);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        if (fs.existsSync(dest)) {
+          const ext = path.extname(dest);
+          let n = 2;
+          while (fs.existsSync(`${dest.slice(0, dest.length - ext.length)} (${n})${ext}`)) n++;
+          dest = `${dest.slice(0, dest.length - ext.length)} (${n})${ext}`;
+        }
+        const tmp = dest + '.hdpart';
+        const w = fs.createWriteStream(tmp);
+        try {
+          if (x.file.size > 0) {
+            for await (const b of this.readPlain(x.file, 0, x.file.size - 1)) {
+              if (job.cancelled) throw new Error('cancelled');
+              job.read += b.length;
+              job.sent += b.length;
+              if (!w.write(b)) await new Promise((r) => w.once('drain', r));
+            }
+          }
+          await new Promise((r, e) => { w.end(r); w.on('error', e); });
+          fs.renameSync(tmp, dest);
+        } catch (e) {
+          w.destroy();
+          fs.rmSync(tmp, { force: true });
+          throw e;
+        }
+      }
+    });
+    return j.id;
+  }
+
+  async shutdown() {
+    clearTimeout(this.saveTimer);
+    for (const j of this.jobs.values()) if (j.state === 'running') j.cancelled = true;
+    await this.flush();
+    if (this.login) await this.login.close().catch(() => {});
+    if (this.backend) await this.backend.close().catch(() => {});
+    this.cleanTmp();
+  }
+}
+
+module.exports = { Engine, mimeOf };

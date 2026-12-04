@@ -30,6 +30,7 @@
       "history/**",
       "downloads/**",
       "downloader/**",
+      "drive/**",
       "suggest/**",
       "bookmarks/**",
       "bmpop/**",
@@ -62,7 +63,13 @@
     },
     "releaseInfo": {
       "releaseNotesFile": "release-notes.md"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "hadidrive/dist/HadiDrive.exe",
+        "to": "hadidrive/HadiDrive.exe"
+      }
+    ]
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",

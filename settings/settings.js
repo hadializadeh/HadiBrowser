@@ -863,11 +863,65 @@ async function caRefresh() {
     box.append(row);
   }
 }
+// v56: Hadi Drive engine (HadiDrive.exe) status and settings
+let drBusy = false;
+const DR_STATES = { running: 'در حال اجرا', starting: 'در حال اجرا شدن…', stopped: 'بسته است', error: 'خطا' };
+async function drRefresh() {
+  const box = $('#drRow');
+  if (!box || drBusy || box.contains(document.activeElement)) return;
+  const st = await bapi.drState();
+  if (!st) return;
+  const s = st.status;
+  box.textContent = '';
+  const row = mk('div', 'syc');
+  const head = mk('div', 'row fields');
+  head.append(mk('b', '', 'موتور'), mk('span', 'muted', (DR_STATES[s.state] || s.state) + (s.state === 'running' ? (s.busy ? ' — انتقال در جریان' : '') : '') + (s.error ? ' — ' + s.error : '')));
+  const lab = mk('label', 'check');
+  const inp = mk('input'); inp.type = 'checkbox'; inp.checked = !!st.cfg.auto;
+  inp.addEventListener('change', () => bapi.drSave({ auto: inp.checked }));
+  lab.append(inp, mk('span', '', 'همراه با باز شدن مرورگر اجرا شود (وگرنه با باز کردن آیکون آبی)'));
+  head.append(lab);
+  const exe = mk('input'); exe.type = 'text'; exe.dir = 'ltr'; exe.spellcheck = false;
+  exe.placeholder = s.exe ? s.exe : 'HadiDrive.exe پیدا نشد؛ مسیرش را انتخاب کن';
+  exe.value = st.cfg.exe || '';
+  exe.addEventListener('change', async () => { await bapi.drSave({ exe: exe.value }); drRefresh(); });
+  const pick = mk('button', '', 'انتخاب برنامه…'); pick.type = 'button';
+  pick.addEventListener('click', async () => { const p = await bapi.drPickExe(); if (p) { await bapi.drSave({ exe: p }); drRefresh(); } });
+  const line = mk('div', 'row fields'); line.append(exe, pick);
+  const prx = mk('input'); prx.type = 'text'; prx.dir = 'ltr'; prx.spellcheck = false;
+  prx.placeholder = 'auto = پروکسی SOCKS خود مرورگر | off = بدون پروکسی | socks5://127.0.0.1:10808';
+  prx.value = st.cfg.proxy || 'auto';
+  prx.addEventListener('change', async () => { await bapi.drSave({ proxy: prx.value }); toast(true, 'با اجرای بعدی موتور اعمال می‌شود'); });
+  const pl = mk('label', ''); pl.append('پروکسی تلگرام: ', prx);
+  const act = mk('div', 'row fields');
+  const mkBtn = (label, action, msg) => {
+    const b = mk('button', '', label); b.type = 'button';
+    b.addEventListener('click', async () => {
+      drBusy = true; b.disabled = true;
+      const r = await bapi.drAction(action);
+      drBusy = false; b.disabled = false;
+      if (r && r.ok === false) toast(false, r.error || 'انجام نشد'); else if (msg) toast(true, msg);
+      drRefresh();
+    });
+    return b;
+  };
+  act.append(mkBtn('اجرا', 'start', 'موتور آماده است'), mkBtn('اجرای دوباره', 'restart', 'موتور دوباره اجرا شد'), mkBtn('توقف', 'stop', 'موتور بسته شد'), mkBtn('باز کردن لاگ', 'log'));
+  if (st.cfg.saved) {
+    const f = mk('button', '', 'فراموش کردن پسورد ذخیره‌شده روی این کامپیوتر'); f.type = 'button';
+    f.addEventListener('click', async () => { await bapi.drSave({ forgetPw: true }); toast(true, 'پسورد پاک شد'); drRefresh(); });
+    act.append(f);
+  }
+  const info = mk('p', 'hint', (s.exe ? 'برنامه: ' + s.exe + (s.exeKind === 'node' ? ' (حالت توسعه با Node)' : '') : '') + (s.hint ? ' — ' + s.hint : ''));
+  info.dir = 'auto';
+  row.append(head, line, pl, act, info);
+  box.append(row);
+}
 async function loadSync() {
   caRefresh();
+  drRefresh();
   await syRefresh();
   stopSyncPoll();
-  syPoll = setInterval(() => { if (!$('#tab-sync').hidden) { syRefresh(); caRefresh(); } }, 3000);
+  syPoll = setInterval(() => { if (!$('#tab-sync').hidden) { syRefresh(); caRefresh(); drRefresh(); } }, 3000);
 }
 $('#syOn').addEventListener('change', async () => {
   const on = $('#syOn').checked;
