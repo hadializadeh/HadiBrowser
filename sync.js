@@ -1,6 +1,6 @@
 'use strict';
 // v52: Sync between computers (home / work) through a folder that a cloud program keeps in step
-// (pCloud Drive, Google Drive for desktop, OneDrive ...). No server, no account in the browser:
+// (v55: Proton Drive only). No server, no account in the browser:
 // the browser only reads / writes files in <folder>/HadiBrowser-Sync/<part>.hsync, the cloud program moves them.
 //
 // Every part (settings, passwords, bookmarks, cookies ...) is its own file: gzip(JSON) -> AES-256-GCM.
@@ -34,6 +34,7 @@ let again = false;
 let debounce = null;
 let timer = null;
 let onChange = () => {};
+let ensureDir = async () => false; // v55: starts Proton Drive and waits for the folder
 
 const stateFile = () => path.join(userData, 'sync-state.json');
 const getKey = () => key || (key = crypto.scryptSync(SECRET, 'hadisync-v1', 32, { N: 16384, r: 8, p: 1 }));
@@ -230,9 +231,14 @@ async function run(reason, opts) {
     again = true;
     return { ok: false, busy: true };
   }
+  // v55: the folder is missing (Proton Drive is not running): start it and wait a little. Not when the browser is closing.
+  if (cfg.dir && !fs.existsSync(cfg.dir) && reason !== 'quit') {
+    const wait = reason === 'start' ? 6000 : 45000;
+    try { await ensureDir(cfg.dir, wait); } catch { /* handled below */ }
+  }
   if (!cfg.dir || !fs.existsSync(cfg.dir)) {
     state.lastRun = Date.now();
-    state.lastError = 'پوشهٔ همگام‌سازی پیدا نشد؛ برنامهٔ پی‌کلود / گوگل درایو / وان‌درایو باز و وصل است؟';
+    state.lastError = 'پوشهٔ همگام‌سازی پیدا نشد؛ برنامهٔ Proton Drive باز و وصل است؟';
     log('', 'error', state.lastError);
     saveState();
     onChange();
@@ -296,6 +302,7 @@ function init(o) {
   saveCfg = o.saveCfg || (() => {});
   cats = o.cats;
   onChange = o.onChange || (() => {});
+  ensureDir = o.ensureDir || (async () => false);
   loadState();
   restartTimer();
 }

@@ -382,11 +382,11 @@
     </section>
 
     <!-- Downloads + history -->
-    <!-- History + session / cookies / storage + data folder + backup (one page, v50) -->
+    <!-- History + session / cookies / storage + data folder (one page, v50; v55: the settings backup was removed) -->
     <section id="tab-sync" class="panel" hidden>
       <div class="panel-actions"><button id="syRun" type="button" class="primary">همگام‌سازی اکنون</button></div>
       <h2>همگام‌سازی</h2>
-      <p class="hint">تنظیمات و اطلاعات مرورگر را بین کامپیوتر خانه و محل کار یکی نگه می‌دارد. سرور لازم نیست: از پوشه‌ای استفاده می‌شود که برنامهٔ <b>پی‌کلود</b>، <b>گوگل درایو</b> یا <b>وان‌درایو</b> روی همین کامپیوتر دارد؛ مرورگر فایل‌ها را آنجا می‌گذارد و آن برنامه به کامپیوتر دیگر می‌رساند. روی کامپیوتر دیگر هم همین بخش را با همان سرویس روشن کن. رمز لازم نیست.</p>
+      <p class="hint">تنظیمات و اطلاعات مرورگر را بین کامپیوتر خانه و محل کار یکی نگه می‌دارد. سرور لازم نیست: از پوشهٔ برنامهٔ <b>Proton Drive</b> روی همین کامپیوتر استفاده می‌شود؛ مرورگر فایل‌ها را آنجا می‌گذارد و Proton Drive به کامپیوتر دیگر می‌رساند. روی کامپیوتر دیگر هم همین بخش را روشن کن. رمز لازم نیست.</p>
 
       <div class="box">
         <label class="check"><input type="checkbox" id="syOn"> همگام‌سازی روشن باشد</label>
@@ -394,11 +394,12 @@
       </div>
 
       <div class="box">
-        <h3>سرویس ابری و پوشه</h3>
-        <p class="hint">برنامهٔ ابری را روی این کامپیوتر نصب و وارد حساب کن، بعد پوشهٔ آن را انتخاب کن. اگر پیدا شد، دکمهٔ آن پایین می‌آید. داخل آن پوشهٔ <span dir="ltr">HadiBrowser-Sync</span> ساخته می‌شود.</p>
+        <h3>پوشهٔ Proton Drive</h3>
+        <p class="hint" id="syMoved" hidden>همگام‌سازی قبلی (با سرویس دیگر) خاموش شد. همهٔ همگام‌سازی‌ها فقط با Proton Drive است؛ پوشهٔ آن را انتخاب کن و دوباره روشن کن.</p>
+        <p class="hint">برنامهٔ Proton Drive را روی این کامپیوتر نصب و وارد حساب کن، بعد پوشهٔ آن را انتخاب کن. اگر پیدا شد، دکمهٔ آن پایین می‌آید. داخل آن پوشهٔ <span dir="ltr">HadiBrowser-Sync</span> ساخته می‌شود.</p>
         <div id="syCands" class="actions wrap"></div>
         <div class="row fields">
-          <input id="syDir" type="text" dir="ltr" spellcheck="false" placeholder="مثلاً P:\ یا C:\Users\...\OneDrive">
+          <input id="syDir" type="text" dir="ltr" spellcheck="false" placeholder="مثلاً C:\Users\...\Proton Drive">
           <button id="syPick" type="button">انتخاب پوشه…</button>
         </div>
         <div class="row fields">
@@ -408,6 +409,12 @@
           </label>
         </div>
         <p class="hint">هنگام باز شدن و بسته شدن مرورگر و چند لحظه بعد از هر تغییر تنظیمات هم همگام می‌شود.</p>
+      </div>
+
+      <div class="box">
+        <h3>برنامه‌های ابری</h3>
+        <p class="hint">اگر برنامه بسته باشد، با باز شدن مرورگر (و هر وقت همگام‌سازی به پوشه‌اش نیاز داشته باشد) خودکار اجرا می‌شود و مرورگر منتظر می‌ماند پوشه یا درایوش بالا بیاید. اگر برنامه پیدا نشد، فایل <span dir="ltr">.exe</span> آن را خودت انتخاب کن.</p>
+        <div id="caRows" class="carows"></div>
       </div>
 
       <div class="box">
@@ -469,21 +476,13 @@
 
       <div class="box">
         <h3>پوشهٔ داده‌ها</h3>
-        <p class="hint">همهٔ اطلاعات مرورگر (تنظیمات، رمزها، پروفایل‌ها، تاریخچه، پشتیبان) در این پوشه است؛ یعنی همان <span dir="ltr">%APPDATA%\HadiBrowser</span>.</p>
+        <p class="hint">همهٔ اطلاعات مرورگر (تنظیمات، رمزها، پروفایل‌ها، تاریخچه) در این پوشه است؛ یعنی همان <span dir="ltr">%APPDATA%\HadiBrowser</span>.</p>
         <div class="row fields">
           <input id="dataDirPath" type="text" dir="ltr" readonly spellcheck="false">
           <button id="dataDirOpen" type="button" class="primary">باز کردن پوشه</button>
           <button id="dataDirCopy" type="button">کپی مسیر</button>
         </div>
         <div class="status" id="dataDirStatus"></div>
-      </div>
-      <div class="box">
-        <h3>پشتیبان تنظیمات</h3>
-        <p class="hint">همهٔ تنظیمات (ظاهر، برنامه‌ها، فضاها، بوکمارک‌ها، سایت‌های کاری، مجوزها و ...) را در یک فایل ذخیره می‌کند تا روی کامپیوتر دیگر یا بعد از نصب دوباره برگردانی. <b>رمزها، تب‌های باز، پوشه‌های همین کامپیوتر و رمز پروکسی‌ها در فایل نیست</b>؛ رمزها را با «دریافت فایل رمزها» در بخش رمزها منتقل کن. پوشهٔ پیش‌فرض ذخیره، پوشهٔ پی‌کلود (اگر باشد) است.</p>
-        <div class="row fields">
-          <button id="sbExport" type="button" class="primary">ذخیرهٔ پشتیبان</button>
-          <button id="sbImport" type="button">بازگردانی از فایل</button>
-        </div>
       </div>
     </section>
 

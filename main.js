@@ -2,11 +2,11 @@ const { app, protocol, Notification, Tray, nativeImage, BrowserWindow, WebConten
 const crypto = require('crypto');
 const os = require('os');
 const syncLib = require('./sync'); // v52: sync between computers through a cloud folder
+const cloudApps = require('./cloudapps'); // v55: starts the Proton Drive / pCloud programs when they are not running
 const net = require('net');
 const proxyLib = require('./proxy');
 const localServers = require('./localserver');
 const v2ray = require('./v2ray');
-const backup = require('./backup');
 const permissions = require('./permissions');
 const downloads = require('./downloads');
 const history = require('./history');
@@ -159,13 +159,14 @@ const DEFAULTS = {
   permPolicy: { camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'ask', 'clipboard-read': 'ask', openExternal: 'ask' },
   permissions: [], // remembered answers: { profile, origin, kind, decision }
   downloads: { dir: '', ask: false },
-  // v52: sync between computers through a folder kept by pCloud / Google Drive / OneDrive (see sync.js)
-  sync: { enabled: false, provider: 'pcloud', dir: '', deviceId: '', deviceName: '', interval: 10, cats: {}, computers: [] },
+  // v52: sync between computers through a folder kept by Proton Drive (see sync.js; v55: Proton Drive is the only service)
+  sync: { enabled: false, provider: 'proton', dir: '', deviceId: '', deviceName: '', interval: 10, cats: {}, computers: [] },
+  // v55: the cloud programs of this computer: start them when the browser opens if they are not running (exe '' = find it automatically)
+  cloudApps: { proton: { auto: true, exe: '' }, pcloud: { auto: true, exe: '' } },
   // v54: speed dials belong to the COMPUTER (not to a Space): the other computers' lists are only a copy kept here, own = when this computer's list last changed
   sdDevices: {},
   sdOwn: { hash: '', t: 0 },
   defaultReg: '', // v54: the browser path that was last registered with Windows as an installed browser
-  backupDir: '', // v44: folder last used for the settings backup (this PC only, not part of the backup)
   // v46: the built-in Downloader app: connections per file, files at once, which browser downloads it takes over (only files of at least minMB)
   downloader: { takeOver: true, connections: 8, maxActive: 3, minMB: 20, autoOpen: true, dir: '', excludeSites: ['chatgpt.com', 'claude.ai', 'instagram.com'] },
   history: { enabled: true, max: 20000 },
@@ -380,8 +381,23 @@ function mergeCfg(saved) {
     crash: { ...DEFAULTS.crash, ...(saved.crash || {}) },
     popup: { ...DEFAULTS.popup, ...(saved.popup || {}) },
     newtabBg: { ...DEFAULTS.newtabBg, ...(saved.newtabBg || {}) },
-    sync: { ...DEFAULTS.sync, ...(saved.sync && typeof saved.sync === 'object' ? saved.sync : {}), cats: { ...((saved.sync && saved.sync.cats) || {}) } }
+    sync: { ...DEFAULTS.sync, ...(saved.sync && typeof saved.sync === 'object' ? saved.sync : {}), cats: { ...((saved.sync && saved.sync.cats) || {}) } },
+    cloudApps: {
+      proton: { ...DEFAULTS.cloudApps.proton, ...((saved.cloudApps && saved.cloudApps.proton) || {}) },
+      pcloud: { ...DEFAULTS.cloudApps.pcloud, ...((saved.cloudApps && saved.cloudApps.pcloud) || {}) }
+    }
   };
+  // v55: Proton Drive is the only sync service; a sync that used pCloud / Google Drive / OneDrive is switched off until its folder is chosen again
+  if (c.sync.provider !== 'proton') {
+    c.sync.provider = 'proton';
+    if (c.sync.enabled || c.sync.dir) c.sync.moved = true;
+    c.sync.enabled = false;
+    c.sync.dir = '';
+  }
+  for (const k of ['proton', 'pcloud']) {
+    c.cloudApps[k].auto = c.cloudApps[k].auto !== false;
+    c.cloudApps[k].exe = typeof c.cloudApps[k].exe === 'string' ? c.cloudApps[k].exe.slice(0, 500) : '';
+  }
   if (!Array.isArray(c.sync.computers)) c.sync.computers = [];
   if (!c.sync.deviceId) c.sync.deviceId = crypto.randomBytes(4).toString('hex');
   if (!c.sync.deviceName) c.sync.deviceName = String(os.hostname() || 'PC').slice(0, 40);
@@ -667,7 +683,7 @@ function normalizeAppUrl(u) {
 // ---------------------------------------------------------------- profiles + sessions
 // Every profile has its own persistent partition ("persist:profile-<id>"), so cookies, sessions,
 // localStorage, IndexedDB and cache are completely separate per profile. profile = null is the default session.
-const AVATARS = ['windmill', 'mountain-dawn', 'mountain-snow', 'mountain-night', 'mountain-forest', 'sea-sunset', 'sea-calm', 'sea-night', 'sea-turquoise', 'orange'];
+const AVATARS = ['windmill', 'mountain-dawn', 'mountain-snow', 'mountain-night', 'mountain-forest', 'sea-sunset', 'sea-calm', 'sea-night', 'sea-turquoise', 'orange', 'budgie'];
 const profileById = (id) => (id ? cfg.profiles.find((p) => p.id === id) || null : null);
 const partitionOf = (id) => 'persist:profile-' + id;
 const sessionOf = (id) => (id && profileById(id) ? session.fromPartition(partitionOf(id)) : session.defaultSession);
@@ -4023,72 +4039,6 @@ ipcMain.handle('s:save', async (e, data) => {
   broadcast();
   return true;
 });
-// v44: settings backup / restore (one JSON file; no passwords, no open tabs, nothing that belongs to this PC only)
-const BACKUP_SKIP = ['session', 'activeIndex', 'crash', 'v2ray', 'servers', 'version', 'backupDir'];
-function backupStartDir() {
-  if (cfg.backupDir && fs.existsSync(cfg.backupDir)) return cfg.backupDir;
-  const home = app.getPath('home');
-  for (const d of [path.join(home, 'pCloudDrive'), path.join(home, 'pCloud Drive'), 'P:\\']) {
-    try { if (fs.existsSync(d)) return d; } catch { /* next */ }
-  }
-  return app.getPath('documents');
-}
-ipcMain.handle('sb:export', async (e) => {
-  if (!fromSettings(e)) return null;
-  const r = await dialog.showSaveDialog(win, {
-    title: T('ذخیرهٔ پشتیبان تنظیمات'),
-    defaultPath: path.join(backupStartDir(), 'hadibrowser-settings.json'),
-    filters: [{ name: 'JSON', extensions: ['json'] }]
-  });
-  if (r.canceled || !r.filePath) return { ok: false };
-  const s = JSON.parse(JSON.stringify(cfg));
-  for (const k of BACKUP_SKIP) delete s[k];
-  s.upstreams = (s.upstreams || []).map((u) => { const c2 = { ...u }; delete c2.passEnc; return c2; });
-  if (s.downloads) s.downloads.dir = '';
-  if (s.downloader) s.downloader.dir = '';
-  if (s.newtabBg && s.newtabBg.mode === 'custom') s.newtabBg = { mode: 'default', file: '' };
-  try {
-    fs.writeFileSync(r.filePath, JSON.stringify({ format: 'hadibrowser-settings', version: app.getVersion(), exported: new Date().toISOString(), settings: s }, null, 2));
-    cfg.backupDir = path.dirname(r.filePath);
-    writeCfg();
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: 'ذخیره نشد: ' + String(err.message || err).slice(0, 120) };
-  }
-});
-ipcMain.handle('sb:import', async (e) => {
-  if (!fromSettings(e)) return null;
-  const r = await dialog.showOpenDialog(win, {
-    title: T('بازگردانی تنظیمات'),
-    defaultPath: backupStartDir(),
-    properties: ['openFile'],
-    filters: [{ name: 'JSON', extensions: ['json'] }]
-  });
-  if (r.canceled || !r.filePaths[0]) return { ok: false };
-  let raw;
-  try {
-    raw = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
-  } catch {
-    return { ok: false, error: 'فایل خوانده نشد' };
-  }
-  if (!raw || raw.format !== 'hadibrowser-settings' || !raw.settings || typeof raw.settings !== 'object') return { ok: false, error: 'این فایل پشتیبان HadiBrowser نیست' };
-  const inc = raw.settings;
-  const keep = {};
-  for (const k of BACKUP_SKIP) keep[k] = cfg[k];
-  inc.upstreams = (Array.isArray(inc.upstreams) ? inc.upstreams : []).map((u) => ({ ...u, passEnc: ((cfg.upstreams || []).find((x) => x.id === u.id) || {}).passEnc || '' }));
-  inc.downloads = { ...(inc.downloads || {}), dir: (cfg.downloads && cfg.downloads.dir) || '' };
-  if (inc.downloader) inc.downloader.dir = (cfg.downloader && cfg.downloader.dir) || '';
-  delete inc.fdm;
-  if (!inc.newtabBg || inc.newtabBg.mode === 'custom') inc.newtabBg = cfg.newtabBg;
-  const dir = path.dirname(r.filePaths[0]);
-  cfg = mergeCfg({ ...inc, ...keep });
-  cfg.backupDir = dir;
-  writeCfg();
-  const a = await dialog.showMessageBox(win, { type: 'question', title: 'HadiBrowser', noLink: true, defaultId: 0, cancelId: 1, message: T('تنظیمات بازگردانی شد. برای اعمال کامل، مرورگر دوباره باز شود؟'), buttons: [T('راه‌اندازی مجدد'), T('بعداً')] });
-  if (a.response === 0) { app.relaunch(); app.quit(); }
-  return { ok: true };
-});
-
 // v42: updates: the About page shows the state and has a "check now" button
 function broadcastUpdate() {
   for (const wc of allWebContents.getAllWebContents()) {
@@ -5148,89 +5098,6 @@ async function collectCookies() {
   return out;
 }
 
-ipcMain.handle('bk:export', async (e, opts) => {
-  if (!fromSettings(e)) return null;
-  opts = opts || {};
-  // a backup holds settings and (usually) logins: it is always encrypted (AES-256-GCM), so a password is required
-  if (String(opts.password || '').length < 6) return { error: 'SHORT_PASSWORD' };
-  const stamp = new Date().toISOString().slice(0, 10);
-  const r = await dialog.showSaveDialog(win, {
-    title: 'ذخیرهٔ فایل پشتیبان',
-    defaultPath: path.join(app.getPath('documents'), `HadiBrowser-backup-${stamp}.hadibackup`),
-    filters: [{ name: 'HadiBrowser backup', extensions: ['hadibackup'] }]
-  });
-  if (r.canceled || !r.filePath) return { canceled: true };
-  saveSession();
-  const cfgCopy = clone(cfg);
-  delete cfgCopy.sync; // v52: the sync folder / device name belong to this computer
-  cfgCopy.upstreams = (cfgCopy.upstreams || []).map((u) => {
-    const { passEnc, ...rest } = u; // passwords are encrypted for this Windows account only; re-enter them on the other PC
-    return rest;
-  });
-  const payload = { app: 'HadiBrowser', version: app.getVersion(), date: new Date().toISOString(), config: cfgCopy };
-  let cookies = 0;
-  if (opts.cookies) {
-    payload.cookies = await collectCookies();
-    cookies = Object.values(payload.cookies).reduce((n, l) => n + l.length, 0);
-  }
-  fs.writeFileSync(r.filePath, backup.pack(payload, String(opts.password || '')));
-  return { ok: true, path: r.filePath, cookies, encrypted: !!opts.password };
-});
-ipcMain.handle('bk:pickImport', async (e) => {
-  if (!fromSettings(e)) return null;
-  const r = await dialog.showOpenDialog(win, {
-    title: 'انتخاب فایل پشتیبان',
-    properties: ['openFile'],
-    filters: [{ name: 'HadiBrowser backup', extensions: ['hadibackup'] }]
-  });
-  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
-});
-ipcMain.handle('bk:import', async (e, opts) => {
-  if (!fromSettings(e) || !opts || typeof opts.path !== 'string') return null;
-  let data;
-  try {
-    data = backup.unpack(fs.readFileSync(opts.path, 'utf8'), String(opts.password || ''));
-  } catch (err) {
-    return { ok: false, error: String(err.message) };
-  }
-  let settings = false;
-  let cookies = 0;
-  if (opts.settings && data.config) {
-    const keepV2 = cfg.v2ray.path; // program paths differ between computers
-    const oldUp = cfg.upstreams;
-    const oldSync = cfg.sync;
-    cfg = mergeCfg(data.config);
-    cfg.sync = oldSync; // v52
-    if (keepV2) cfg.v2ray.path = keepV2;
-    for (const u of cfg.upstreams) {
-      const o = oldUp.find((x) => x.id === u.id);
-      if (o && o.passEnc && !u.passEnc) u.passEnc = o.passEnc;
-    }
-    settings = true;
-    writeCfg();
-    for (const p of cfg.profiles) await ensureSession(p.id);
-    applyTheme();
-    await applyProxy();
-  }
-  if (opts.cookies && data.cookies) {
-    for (const [key, list] of Object.entries(data.cookies)) {
-      const pid = key === 'default' ? null : key;
-      if (pid && !profileById(pid)) continue;
-      const ses = await ensureSession(pid);
-      for (const c of list) {
-        try {
-          await ses.cookies.set(cookieSetDetails(c, true));
-          cookies++;
-        } catch {
-          /* skip cookies the engine rejects */
-        }
-      }
-    }
-    await flushAll();
-  }
-  broadcast();
-  return { ok: true, settings, cookies };
-});
 // ---------------------------------------------------------------- v52: sync between computers (see sync.js)
 // Every part is described by: get() (what is sent), apply(data) (what is taken), merge(local, remote) (when both computers changed it).
 const SYNC_GENERAL_KEYS = [
@@ -5659,26 +5526,36 @@ function syncCats() {
 }
 const stableKey = (x) => JSON.stringify(x);
 
-// folders where a cloud program keeps its files (found only if they exist on this computer)
+// v55: folders where Proton Drive keeps its files (found only if they exist on this computer)
 function syncCandidates() {
-  const out = [];
-  const home = app.getPath('home');
-  const add = (provider, p) => {
-    try {
-      if (p && fs.existsSync(p) && fs.statSync(p).isDirectory() && !out.some((o) => o.path.toLowerCase() === p.toLowerCase())) out.push({ provider, path: p });
-    } catch {
-      /* ignore */
-    }
-  };
-  add('pcloud', path.join(home, 'pCloudDrive'));
-  add('pcloud', 'P:\\');
-  if (cfg.backupDir) add('pcloud', cfg.backupDir);
-  for (const L of 'DEFGHIJKLMNOQRSTUVWXYZ') add('gdrive', L + ':\\My Drive');
-  add('gdrive', path.join(home, 'Google Drive'));
-  add('onedrive', process.env.OneDrive || '');
-  add('onedrive', path.join(home, 'OneDrive'));
-  return out;
+  return cloudApps.protonFolders(app.getPath('home')).map((p) => ({ provider: 'proton', path: p }));
 }
+
+// v55: the cloud programs (Proton Drive / pCloud): state, settings, start now
+ipcMain.handle('ca:state', async (e) => {
+  if (!fromSettings(e)) return null;
+  const out = {};
+  for (const k of ['proton', 'pcloud']) out[k] = { ...(await cloudApps.status(k, cfg.cloudApps[k].exe)), auto: cfg.cloudApps[k].auto, chosen: cfg.cloudApps[k].exe };
+  return out;
+});
+ipcMain.handle('ca:save', (e, kind, d) => {
+  if (!fromSettings(e) || !cfg.cloudApps[kind] || !d || typeof d !== 'object') return false;
+  if (d.auto !== undefined) cfg.cloudApps[kind].auto = !!d.auto;
+  if (d.exe !== undefined) cfg.cloudApps[kind].exe = String(d.exe || '').trim().slice(0, 500);
+  writeCfg();
+  return true;
+});
+ipcMain.handle('ca:pickExe', async (e, kind) => {
+  if (!fromSettings(e) || !cloudApps.KINDS[kind]) return null;
+  const r = await dialog.showOpenDialog(win, { title: T('برنامهٔ ') + cloudApps.KINDS[kind].label, properties: ['openFile'], filters: [{ name: 'EXE', extensions: ['exe'] }] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+ipcMain.handle('ca:launch', async (e, kind) => {
+  if (!fromSettings(e) || !cloudApps.KINDS[kind]) return { ok: false };
+  const r = await cloudApps.ensure(kind, cfg.cloudApps[kind].exe);
+  if (!r.found) return { ok: false, error: 'برنامه روی این کامپیوتر پیدا نشد؛ مسیر برنامه را خودت انتخاب کن' };
+  return { ok: true, already: r.running && !r.launched };
+});
 
 ipcMain.handle('sy:state', (e) => {
   if (!fromSettings(e)) return null;
@@ -5686,14 +5563,14 @@ ipcMain.handle('sy:state', (e) => {
 });
 ipcMain.handle('sy:pickDir', async (e) => {
   if (!fromSettings(e)) return null;
-  const r = await dialog.showOpenDialog(win, { title: T('پوشهٔ برنامهٔ ابری (پی‌کلود / گوگل درایو / وان‌درایو)'), properties: ['openDirectory', 'createDirectory'] });
+  const r = await dialog.showOpenDialog(win, { title: T('پوشهٔ Proton Drive'), properties: ['openDirectory', 'createDirectory'] });
   return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
 });
 ipcMain.handle('sy:save', (e, d) => {
   if (!fromSettings(e) || !d || typeof d !== 'object') return { ok: false, error: 'نامعتبر' };
   const s = cfg.sync;
-  if (d.dir !== undefined) s.dir = String(d.dir || '').trim().slice(0, 500);
-  if (d.provider !== undefined) s.provider = ['pcloud', 'gdrive', 'onedrive', 'other'].includes(d.provider) ? d.provider : 'other';
+  if (d.dir !== undefined) { s.dir = String(d.dir || '').trim().slice(0, 500); if (s.dir) delete s.moved; }
+  s.provider = 'proton';
   if (d.deviceName !== undefined) s.deviceName = String(d.deviceName || '').trim().slice(0, 40) || String(os.hostname() || 'PC').slice(0, 40);
   if (d.interval !== undefined) s.interval = Math.max(1, Math.min(240, parseInt(d.interval, 10) || 10));
   if (d.cats && typeof d.cats === 'object') {
@@ -5701,8 +5578,9 @@ ipcMain.handle('sy:save', (e, d) => {
   }
   if (d.enabled !== undefined) {
     const on = !!d.enabled;
-    if (on && (!s.dir || !fs.existsSync(s.dir))) return { ok: false, error: 'اول پوشهٔ برنامهٔ ابری را انتخاب کن (پوشه باید روی این کامپیوتر وجود داشته باشد)' };
+    if (on && (!s.dir || !fs.existsSync(s.dir))) return { ok: false, error: 'اول پوشهٔ Proton Drive را انتخاب کن (پوشه باید روی این کامپیوتر وجود داشته باشد)' };
     s.enabled = on;
+    if (on) delete s.moved;
   }
   writeCfg();
   syncLib.restartTimer();
@@ -6831,7 +6709,22 @@ app.whenReady().then(async () => {
   registerPlayerProtocol(session.defaultSession); // the Player runs in the general space
   history.init(app.getPath('userData'));
   pwlib.init(app.getPath('userData'), safeStorage); // v27: no master password; the key is protected by Windows
-  syncLib.init({ userData: app.getPath('userData'), getCfg: () => cfg.sync, cats: syncCats(), onChange: () => {} }); // v52
+  syncLib.init({
+    userData: app.getPath('userData'),
+    getCfg: () => cfg.sync,
+    cats: syncCats(),
+    onChange: () => {},
+    // v55: the sync folder is missing: start Proton Drive and wait for the folder (ms = how long to wait)
+    ensureDir: async (dir, ms) => {
+      if (!cfg.cloudApps.proton.auto) return false;
+      await cloudApps.ensure('proton', cfg.cloudApps.proton.exe);
+      return cloudApps.waitFor(dir, ms);
+    }
+  }); // v52
+  // v55: start the cloud programs that are installed but not running (Proton Drive for sync, pCloud for other jobs)
+  for (const k of ['proton', 'pcloud']) {
+    if (cfg.cloudApps[k].auto) cloudApps.ensure(k, cfg.cloudApps[k].exe).then((r) => { if (r.launched) logger.log('info', 'cloud program started: ' + k); }).catch(() => {});
+  }
   syncReady = true;
   uiLang = cfg.language === 'en' ? 'en' : 'fa';
   registerMediaKeys();

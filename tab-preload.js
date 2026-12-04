@@ -259,14 +259,16 @@ if (location.protocol === 'file:') {
     saveSettings: call('s:save'),
     testProxy: call('s:test'),
     getAbout: call('s:about'),
-    sbExport: call('sb:export'),
-    sbImport: call('sb:import'),
     // v52: sync between computers
     syState: call('sy:state'),
     sySave: call('sy:save'),
     syPickDir: call('sy:pickDir'),
     syRun: call('sy:run'),
     syClearLog: call('sy:clearLog'),
+    caState: call('ca:state'),
+    caSave: call('ca:save'),
+    caPickExe: call('ca:pickExe'),
+    caLaunch: call('ca:launch'),
     defStatus: call('def:status'),
     defRegister: call('def:register'),
     sdGet: call('sd:get'),
@@ -301,10 +303,7 @@ if (location.protocol === 'file:') {
     svDelete: call('sv:delete'),
     svPickFolder: call('sv:pickFolder'),
     svOpen: call('sv:open'),
-    // settings: backup
-    bkExport: call('bk:export'),
-    bkPickImport: call('bk:pickImport'),
-    bkImport: call('bk:import'),
+    // settings: data folder
     bkOpenFolder: call('bk:openFolder'),
     dataDir: call('s:dataDir'),
     // settings: password manager

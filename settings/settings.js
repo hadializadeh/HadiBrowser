@@ -80,7 +80,7 @@ function iconize() {
     upAdd: 'plus', svAdd: 'plus', workSave: 'save', saveVpn: 'save', saveDl: 'save', openBookmarks: 'open', openHistory: 'open',
     openDownloads: 'open', dataDirOpen: 'folder', logOpen: 'folder', dlPick: 'folder', v2pick: 'folder',
     test: 'check', v2run: 'play', refresh: 'refresh', updCheck: 'refresh',
-    dataDirCopy: 'copy', logCopy: 'copy', logShow: 'list', permClear: 'trash', blkClear: 'trash', sbExport: 'export', sbImport: 'import', syRun: 'refresh', syPick: 'folder', syClear: 'trash'
+    dataDirCopy: 'copy', logCopy: 'copy', logShow: 'list', permClear: 'trash', blkClear: 'trash', syRun: 'refresh', syPick: 'folder', syClear: 'trash'
   };
   for (const id of Object.keys(map)) {
     const el = document.getElementById(id);
@@ -730,20 +730,7 @@ $('#dataDirCopy').addEventListener('click', async () => {
     flash($('#dataDirStatus'), false, 'کپی نشد؛ مسیر انتخاب شد، Ctrl+C بزن');
   }
 });
-$('#sbExport').addEventListener('click', async () => {
-  const r = await bapi.sbExport();
-  if (r && r.ok) toast(true, 'پشتیبان ذخیره شد');
-  else if (r && r.error) toast(false, r.error);
-});
-$('#sbImport').addEventListener('click', async () => {
-  const r = await bapi.sbImport();
-  if (r && r.ok) toast(true, 'تنظیمات بازگردانی شد');
-  else if (r && r.error) toast(false, r.error);
-});
-
-
 // ------------------------------------------------------------ v52: sync between computers
-const SY_PROVIDERS = { pcloud: 'پی‌کلود', gdrive: 'گوگل درایو', onedrive: 'وان‌درایو', other: 'پوشهٔ دلخواه' };
 const SY_ACTIONS = { send: 'ارسال به ابر', receive: 'دریافت از ابر', merge: 'ادغام', error: 'خطا' };
 const SY_NAMES = { computers: 'فهرست کامپیوترها', speeddial: 'اسپید دیال‌ها', sdpics: 'عکس اسپید دیال‌ها', general: 'تنظیمات عمومی', apps: 'برنامه‌ها', spaces: 'فضاها', passwords: 'رمزها', work: 'مدیریت پروژه‌ها', bookmarks: 'بوکمارک‌ها', permissions: 'مجوز سایت‌ها', blocker: 'مسدودسازی عناصر', vpn: 'سایت‌های VPN', servers: 'سرورهای محلی', cookies: 'کوکی‌ها و ورودها', history: 'تاریخچه', session: 'تب‌های باز' };
 const syDate = (t) => (t ? new Date(t).toLocaleString('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
@@ -767,6 +754,7 @@ function syRender(st) {
   const c = st.cfg;
   syRenderComputers(c);
   $('#syOn').checked = !!c.enabled;
+  $('#syMoved').hidden = !c.moved;
   if (document.activeElement !== $('#syDir')) $('#syDir').value = c.dir || '';
   if (document.activeElement !== $('#syDev')) $('#syDev').value = c.deviceName || '';
   $('#syInt').value = String(c.interval || 10);
@@ -788,10 +776,10 @@ function syRender(st) {
   const cd = $('#syCands');
   cd.textContent = '';
   for (const k of st.candidates) {
-    const b = mk('button', '', (SY_PROVIDERS[k.provider] || 'پوشه') + ': ' + k.path);
+    const b = mk('button', '', 'Proton Drive: ' + k.path);
     b.type = 'button';
     b.dir = 'ltr';
-    b.addEventListener('click', async () => { await syPersist({ dir: k.path, provider: k.provider }); });
+    b.addEventListener('click', async () => { await syPersist({ dir: k.path }); });
     cd.append(b);
   }
   // the parts
@@ -834,22 +822,64 @@ async function syPersist(d) {
   await syRefresh();
   return r;
 }
+const CA_NAMES = { proton: 'Proton Drive', pcloud: 'pCloud Drive' };
+let caBusy = false;
+async function caRefresh() {
+  const box = $('#caRows');
+  if (!box || caBusy || box.contains(document.activeElement)) return;
+  const st = await bapi.caState();
+  if (!st) return;
+  box.textContent = '';
+  for (const k of ['proton', 'pcloud']) {
+    const a = st[k];
+    const row = mk('div', 'syc');
+    const t = mk('b', '', CA_NAMES[k]);
+    const state = mk('span', 'muted', !a.found ? 'پیدا نشد' : a.running ? 'در حال اجرا' : 'بسته است');
+    const lab = mk('label', 'check');
+    const inp = mk('input'); inp.type = 'checkbox'; inp.checked = !!a.auto;
+    inp.addEventListener('change', () => bapi.caSave(k, { auto: inp.checked }));
+    lab.append(inp, mk('span', '', 'اگر بسته بود خودکار اجرا شود'));
+    const exe = mk('input'); exe.type = 'text'; exe.dir = 'ltr'; exe.spellcheck = false;
+    exe.placeholder = 'مسیر برنامه (خودکار پیدا می‌شود)';
+    exe.value = a.chosen || a.exe || '';
+    exe.addEventListener('change', async () => { await bapi.caSave(k, { exe: exe.value }); caRefresh(); });
+    const pick = mk('button', '', 'انتخاب برنامه…'); pick.type = 'button';
+    pick.addEventListener('click', async () => {
+      const p = await bapi.caPickExe(k);
+      if (p) { await bapi.caSave(k, { exe: p }); caRefresh(); }
+    });
+    const run = mk('button', '', 'اجرا'); run.type = 'button';
+    run.addEventListener('click', async () => {
+      caBusy = true;
+      const r = await bapi.caLaunch(k);
+      caBusy = false;
+      if (r && r.ok) toast(true, r.already ? CA_NAMES[k] + ' از قبل باز است' : CA_NAMES[k] + ' اجرا شد');
+      else toast(false, (r && r.error) || 'اجرا نشد');
+      caRefresh();
+    });
+    const head = mk('div', 'row fields'); head.append(t, state, lab);
+    const line = mk('div', 'row fields'); line.append(exe, pick, run);
+    row.append(head, line);
+    box.append(row);
+  }
+}
 async function loadSync() {
+  caRefresh();
   await syRefresh();
   stopSyncPoll();
-  syPoll = setInterval(() => { if (!$('#tab-sync').hidden) syRefresh(); }, 3000);
+  syPoll = setInterval(() => { if (!$('#tab-sync').hidden) { syRefresh(); caRefresh(); } }, 3000);
 }
 $('#syOn').addEventListener('change', async () => {
   const on = $('#syOn').checked;
   const r = await syPersist({ enabled: on, dir: $('#syDir').value });
   if (on && r && r.ok) toast(true, 'همگام‌سازی روشن شد');
 });
-$('#syDir').addEventListener('change', () => syPersist({ dir: $('#syDir').value, provider: 'other' }));
+$('#syDir').addEventListener('change', () => syPersist({ dir: $('#syDir').value }));
 $('#syDev').addEventListener('change', () => syPersist({ deviceName: $('#syDev').value }));
 $('#syInt').addEventListener('change', () => syPersist({ interval: $('#syInt').value }));
 $('#syPick').addEventListener('click', async () => {
   const p = await bapi.syPickDir();
-  if (p) await syPersist({ dir: p, provider: 'other' });
+  if (p) await syPersist({ dir: p });
 });
 $('#syRun').addEventListener('click', async () => {
   if (!$('#syOn').checked) { toast(false, 'اول همگام‌سازی را روشن کن'); return; }
@@ -1092,6 +1122,12 @@ async function loadAbout() {
     $('#updCheck').addEventListener('click', async () => showUpd(await bapi.updCheck()));
   }
 }
+// v55: sizes in the update line: 2.1 مگابایت / 850 کیلوبایت
+function fmtBytes(n) {
+  n = Number(n) || 0;
+  if (n >= 1048576) return (n / 1048576).toFixed(n >= 10485760 ? 0 : 1) + ' مگابایت';
+  return Math.max(0, Math.round(n / 1024)) + ' کیلوبایت';
+}
 // v42: update state line in the About page
 function showUpd(u) {
   const el = $('#updStatus');
@@ -1101,8 +1137,8 @@ function showUpd(u) {
     checking: 'در حال بررسی به‌روزرسانی…',
     none: '✓ HadiBrowser بروز است',
     available: 'نسخهٔ ' + u.version + ' آمده است',
-    downloading: 'در حال دانلود به‌روزرسانی… ' + (u.percent || 0) + '٪',
-    ready: 'نسخهٔ ' + u.version + ' آمادهٔ نصب است',
+    downloading: 'در حال دانلود به‌روزرسانی از GitHub… ' + (u.total ? fmtBytes(u.transferred) + ' از ' + fmtBytes(u.total) + ' (' + (u.percent || 0) + '٪)' : (u.percent || 0) + '٪') + (u.speed ? ' — ' + fmtBytes(u.speed) + ' در ثانیه' : ''),
+    ready: 'نسخهٔ ' + u.version + ' آمادهٔ نصب است' + (u.total ? ' (' + fmtBytes(u.total) + ' دانلود شد)' : ''),
     error: 'بررسی به‌روزرسانی انجام نشد'
   };
   el.textContent = m[u.status] || '';

@@ -12,7 +12,7 @@ try {
 }
 
 let ctx = { win: () => null, log: () => {}, lang: () => 'fa', onChange: () => {} };
-let state = { status: 'idle', version: '', percent: 0, error: '' };
+let state = { status: 'idle', version: '', percent: 0, transferred: 0, total: 0, speed: 0, error: '' };
 let promptedFor = ''; // the version the popup was already shown for (once per start)
 let manual = false;
 let timer = null;
@@ -99,7 +99,8 @@ function init(c) {
   });
   autoUpdater.on('download-progress', (p) => {
     const pct = Math.round((p && p.percent) || 0);
-    set({ status: 'downloading', percent: pct });
+    // v55: bytes done / bytes to download (only the changed parts when blockmap works) and the speed, for the About page
+    set({ status: 'downloading', percent: pct, transferred: Number((p && p.transferred) || 0), total: Number((p && p.total) || 0), speed: Number((p && p.bytesPerSecond) || 0) });
     const w = ctx.win();
     if (w && !w.isDestroyed()) w.setProgressBar(pct / 100);
   });
@@ -107,7 +108,7 @@ function init(c) {
     const w = ctx.win();
     if (w && !w.isDestroyed()) w.setProgressBar(-1);
     const v = String((info && info.version) || state.version);
-    set({ status: 'ready', version: v, percent: 100 });
+    set({ status: 'ready', version: v, percent: 100, transferred: state.total || state.transferred, speed: 0 });
     const r = await box({ message: t().ready(v), buttons: [t().restart, t().onQuit] });
     if (r.response === 0) autoUpdater.quitAndInstall(true, true);
   });
@@ -143,7 +144,7 @@ function check(byUser) {
 }
 function download() {
   if (!enabled()) return;
-  set({ status: 'downloading', percent: 0 });
+  set({ status: 'downloading', percent: 0, transferred: 0, total: 0, speed: 0 });
   autoUpdater.downloadUpdate().catch((e) => set({ status: 'error', error: String((e && e.message) || e).slice(0, 300) }));
 }
 const getState = () => Object.assign({ enabled: enabled() }, state);
