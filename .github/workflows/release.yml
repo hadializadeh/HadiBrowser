@@ -47,6 +47,17 @@ jobs:
         if: steps.exists.outputs.yes == 'false'
         run: npm install --no-audit --no-fund
 
+      - name: Build HadiDrive.exe (the Hadi Drive engine)
+        if: steps.exists.outputs.yes == 'false'
+        working-directory: hadidrive
+        shell: bash
+        run: |
+          npm install --no-audit --no-fund
+          npm test
+          npm run build
+          ls -la dist
+          test -f dist/HadiDrive.exe
+
       - name: Build the installer
         if: steps.exists.outputs.yes == 'false'
         run: >
