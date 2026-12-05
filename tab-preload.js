@@ -802,7 +802,7 @@ var m=(navigator.userAgent.match(/Chrome\\/(\\d+)/)||[])[1]||'130';
 var B=[{brand:'Chromium',version:m},{brand:'Google Chrome',version:m},{brand:'Not.A/Brand',version:'99'}];
 var F=[{brand:'Chromium',version:m+'.0.0.0'},{brand:'Google Chrome',version:m+'.0.0.0'},{brand:'Not.A/Brand',version:'99.0.0.0'}];
 var u=navigator.userAgentData;
-if(u&&!(u.brands||[]).some(function(b){return /Google Chrome/.test(b.brand)})){var P=Object.getPrototypeOf(u);
+if(u){var P=Object.getPrototypeOf(u);
 Object.defineProperty(P,'brands',{get:function(){return B.map(function(x){return {brand:x.brand,version:x.version}})},configurable:true});
 var g=P.getHighEntropyValues;
 if(g)P.getHighEntropyValues=function(h){return g.call(this,h).then(function(r){r.brands=B.slice();r.fullVersionList=F.slice();return r})};
