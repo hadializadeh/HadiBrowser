@@ -134,8 +134,15 @@ class TelegramBackend {
   }
 
   async indexMessages() {
-    const msgs = await this.client.getMessages(this.peer, { search: INDEX_TAG, limit: 20 });
-    let list = msgs.filter((m) => m.message && m.message.startsWith(INDEX_TAG + ' ') && m.media).sort((a, b) => b.id - a.id);
+    const isIndex = (m) => m && m.message && m.message.startsWith(INDEX_TAG + ' ') && m.media;
+    // Telegram's text search is slow to learn about new or edited messages and can miss them completely, so it is not enough
+    // alone (an old index could even be returned instead of the newest). The newest messages of the channel are read directly too.
+    let found = [];
+    try { found = await this.client.getMessages(this.peer, { search: INDEX_TAG, limit: 20 }); } catch { /* the recent messages below still work */ }
+    let recent = [];
+    try { recent = await this.client.getMessages(this.peer, { limit: 100 }); } catch { /* search result only */ }
+    const seen = new Set();
+    let list = [...found, ...recent].filter((m) => isIndex(m) && !seen.has(m.id) && seen.add(m.id)).sort((a, b) => b.id - a.id);
     if (!list.length && this.hint) {
       const [m] = await this.client.getMessages(this.peer, { ids: [this.hint] });
       if (m && m.media) list = [m];
