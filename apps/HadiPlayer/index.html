@@ -89,6 +89,7 @@ input[type=range]{width:100%;accent-color:var(--or);direction:ltr;height:28px;ma
 .big{width:72px;height:72px;border-radius:50%;background:var(--or);display:grid;place-items:center}
 .k-podcast .mus,.k-music .pod{display:none!important}
 .row2{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+#fpl{font-size:12px;color:var(--sub);text-align:center;margin-top:4px}.mt .pc{color:var(--sub);opacity:.85}
 .pill{background:var(--card);padding:9px 16px;border-radius:20px;font-size:13px;display:flex;gap:6px;align-items:center}.pill.on{background:var(--or);color:#fff}
 .vol{display:flex;align-items:center;gap:10px;margin-top:10px;direction:ltr}@media(hover:none){.vol{display:none}}
 .sheet{position:fixed;inset:0;background:#0009;z-index:40;display:none;align-items:flex-end}.sheet.show{display:flex}
@@ -160,7 +161,7 @@ input[type=range]{width:100%;accent-color:var(--or);direction:ltr;height:28px;ma
   <div class="fh"><span></span><span id="fk">در حال پخش</span>
     <button class="ib" id="vtog" style="display:none"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6" width="14" height="12" rx="2"/><path d="m17 10 4-2v8l-4-2z"/></svg></button></div>
   <div class="stage" id="stage"><div class="art" id="art"></div><video id="m" class="hid" playsinline preload="metadata"></video></div>
-  <div id="ft"></div><div id="fs2"></div>
+  <div id="ft"></div><div id="fs2"></div><div id="fpl"></div>
   <input type="range" id="seek" min="0" max="1000" value="0">
   <div class="tm"><span id="cur">0:00</span><span id="rem">0:00</span></div>
   <div class="ctl">
@@ -175,7 +176,7 @@ input[type=range]{width:100%;accent-color:var(--or);direction:ltr;height:28px;ma
   <div class="vol"><svg width="18" height="18" viewBox="0 0 24 24" fill="#9a9a9f"><path d="M3 9v6h4l5 5V4L7 9H3z"/></svg><input type="range" id="vol" min="0" max="1" step="0.01" value="1"></div>
   <div class="row2">
     <button class="pill pod" id="spd">سرعت 1x</button>
-    <button class="pill" id="eqb">اکولایزر</button><button class="pill" id="qb">فهرست پخش</button><button class="pill" id="lyb" hidden>متن آهنگ</button>
+    <button class="pill" id="eqb">اکولایزر</button><button class="pill mus" id="lpb" title="آهنگ‌هایی که کمتر پخش شده‌اند اول پخش می‌شوند">کم‌پخش‌ها</button><button class="pill" id="qb">فهرست پخش</button><button class="pill" id="lyb" hidden>متن آهنگ</button>
   </div>
 </div>
 
@@ -227,7 +228,15 @@ let items=[],SH=[],cur=-1,curId=localStorage.getItem('hadipod:last'),tab='player
 let curLyr=null,lyIdx=-1;let roots=[],extra=[],pendKind='podcast',srvOn=false,scanning=false,again=false,burl=null,curCover=null,lastSig='',resumed=false;
 let state={};try{state=JSON.parse(localStorage.getItem('hadipod:state')||'{}')}catch(e){}
 let hist=[],histBack=false;
-let S={shuf:false,rep:1,vol:1,srvKind:'podcast'};try{Object.assign(S,JSON.parse(localStorage.getItem('hadipod:set')||'{}'))}catch(e){}
+// v59: how many times each file was played (counted once when 30 s / half of it was heard, or when it ends)
+let plays={};try{plays=JSON.parse(localStorage.getItem('hadipod:plays')||'{}')}catch(e){}
+const savePlays=()=>{try{localStorage.setItem('hadipod:plays',JSON.stringify(plays))}catch(e){}};
+const nPlays=it=>plays[it.id]||0;
+const faN=n=>Number(n).toLocaleString('fa');
+const playsTxt=it=>{const n=nPlays(it);return n?faN(n)+' بار پخش':'هنوز پخش نشده'};
+let counted=false;
+function bump(){if(cur<0||counted)return;counted=true;const it=items[cur];plays[it.id]=nPlays(it)+1;savePlays();const e=$('#fpl');if(e)e.textContent=playsTxt(it)}
+let S={shuf:false,rep:1,vol:1,least:false,srvKind:'podcast'};try{Object.assign(S,JSON.parse(localStorage.getItem('hadipod:set')||'{}'))}catch(e){}
 const saveS=()=>{try{localStorage.setItem('hadipod:set',JSON.stringify(S))}catch(e){}};
 const saveState=()=>{try{localStorage.setItem('hadipod:state',JSON.stringify(state))}catch(e){}};
 const gs=it=>state[it.id]||state[it.name];
@@ -644,7 +653,7 @@ const artName=k=>{if(k===UNK)return'بدون نام خواننده';const a=arti
 const title=it=>disp(it);
 function epRow(it,i){
   const s=gs(it),st=s?(s.done?'done':s.t>3?'prog':'new'):'new',pod=it.kind==='podcast',now=i===cur;
-  return `<div class="it ${now?'cur':''}" data-p="${i}"><div class="cov" data-cv="${it.sh.i}" style="${bg(it.sh)}">${it.sh.cover?'':ico(it.kind)}</div><div class="info"><div class="nm">${esc(title(it))}</div><div class="mt">${now&&!m.paused?'<span class="done">▶ در حال پخش</span>':st==='done'?'<span class="done">✓ پخش شد</span>':st==='prog'?`<div class="bar"><i style="width:${pct(s)}%"></i></div><span>${fmt(s.d-s.t)} مانده</span>`:`<span>${s&&s.d?fmt(s.d):(it.video?'ویدئو':pod?'قسمت جدید':'')}</span>`}</div></div></div>`;
+  return `<div class="it ${now?'cur':''}" data-p="${i}"><div class="cov" data-cv="${it.sh.i}" style="${bg(it.sh)}">${it.sh.cover?'':ico(it.kind)}</div><div class="info"><div class="nm">${esc(title(it))}</div><div class="mt">${now&&!m.paused?'<span class="done">▶ در حال پخش</span>':st==='done'?'<span class="done">✓ پخش شد</span>':st==='prog'?`<div class="bar"><i style="width:${pct(s)}%"></i></div><span>${fmt(s.d-s.t)} مانده</span>`:`<span>${s&&s.d?fmt(s.d):(it.video?'ویدئو':pod?'قسمت جدید':'')}</span>`}<span class="pc">${nPlays(it)?'· '+faN(nPlays(it))+' بار':'· ۰ بار'}</span></div></div></div>`;
 }
 function setTab(t){tab=t;render();if(t!=='player')$('#app').scrollTop=0}
 function render(){
@@ -704,6 +713,7 @@ function setNow(){
   const it=items[cur],t=title(it),mm=meta.get(it.id)||{};
   $('#ft').textContent=$('#mnm').textContent=t;$('#fs2').textContent=it.sh.name;
   $('#fk').textContent=it.kind==='music'?'در حال پخش · موزیک':'در حال پخش · پادکست';
+  {const e=$('#fpl');if(e)e.textContent=playsTxt(it)}
   {const f=$('#full');f.classList.remove('k-music','k-podcast');f.classList.add('k-'+it.kind);f.classList.toggle('playing',!m.paused)}
   const mc=$('#mcov');mc.dataset.cv=it.sh.i;mc.dataset.tg='';mc.style.cssText=curCover||it.sh.cover?`background:center/cover url("${curCover||it.sh.cover}")`:`background:${grad(it.sh.name,it.kind)}`;mc.innerHTML=curCover||it.sh.cover?'':ico(it.kind);
   $('#vtog').style.display=it.video?'grid':'none';
@@ -723,7 +733,7 @@ async function load_track(i,auto){
   }
   if(my!==loadSeq){if(!it.url&&src)URL.revokeObjectURL(src);return}  // v3: a newer choice was made while this file was opening: it wins
   if(burl)URL.revokeObjectURL(burl);burl=it.url?null:src;
-  cur=i;curId=it.id;curCover=null;curLyr=null;setLyr();if(!histBack)remember(it.id);histBack=false;
+  cur=i;curId=it.id;counted=false;curCover=null;curLyr=null;setLyr();if(!histBack)remember(it.id);histBack=false;
   const pod=it.kind==='podcast',s=gs(it),startAt=pod&&s&&!s.done&&s.t>3?s.t:(!pod&&s&&s.t>3&&!s.done&&it.id===localStorage.getItem('hadipod:last')?s.t:0);
   m.src=src;
   m.onloadedmetadata=()=>{if(startAt&&startAt<m.duration-3)m.currentTime=startAt;state[it.id]=Object.assign(state[it.id]||{},{d:m.duration});saveState();ui()};
@@ -760,6 +770,7 @@ const hasNext=()=>{if(cur<0)return false;const K=pool_(items[cur]);return K.inde
 function go(d){
   if(cur<0)return;const it=items[cur],K=pool_(it);
   if(it.kind==='music'&&S.shuf&&d<0&&goBack())return;
+  if(it.kind==='music'&&S.least&&d>0){const L=K.filter(x=>x!==it);if(L.length){const mn=Math.min(...L.map(nPlays)),C=L.filter(x=>nPlays(x)===mn);load_track(items.indexOf(C[Math.floor(Math.random()*C.length)]),true);return}}
   if(it.kind==='music'&&S.shuf&&d>0){const pool=K.filter(x=>x!==it&&!(gs(x)||{}).done),L=pool.length?pool:K.filter(x=>x!==it);if(L.length)load_track(items.indexOf(L[Math.floor(Math.random()*L.length)]),true);return}
   const idx=K.indexOf(it),n=K[idx+d];
   if(n)load_track(items.indexOf(n),true);else if(it.kind==='music'&&S.rep&&K.length>1)load_track(items.indexOf(K[d>0?0:K.length-1]),true);
@@ -772,19 +783,20 @@ function ui(){
   $('#cur').textContent=fmt(t);$('#rem').textContent='-'+fmt(d-t);
   if(!seeking)$('#seek').value=d?t/d*1000:0;
   $('#mpg').style.width=(d?t/d*100:0)+'%';$('#mmt').textContent=d?fmt(d-t)+' مانده':'';
-  $('#shuf').classList.toggle('on',S.shuf);$('#rep').classList.toggle('on',S.rep>0);$('#repn').textContent=S.rep===2?'1':'';
+  $('#shuf').classList.toggle('on',S.shuf);$('#lpb').classList.toggle('on',S.least);$('#rep').classList.toggle('on',S.rep>0);$('#repn').textContent=S.rep===2?'1':'';
 }
 function persist(){
   if(cur<0)return;const it=items[cur],d=m.duration;if(!d||!isFinite(d))return;
   const t=m.currentTime;state[it.id]={t,d,done:t>d-5,ts:Date.now()};saveState();
 }
-m.addEventListener('timeupdate',()=>{ui();const n=Date.now();if(n-lastSave>2000){lastSave=n;persist()}});
+m.addEventListener('timeupdate',()=>{ui();if(!counted&&!m.paused&&cur>=0){const d=m.duration||0;if(m.currentTime>=Math.min(30,d?d/2:30))bump()}const n=Date.now();if(n-lastSave>2000){lastSave=n;persist()}});
 m.addEventListener('pause',()=>{persist();ui();render()});
 m.addEventListener('play',()=>{ui();render();media()});
 m.addEventListener('ended',()=>{
-  if(cur<0)return;const it=items[cur];state[it.id]={t:0,d:m.duration,done:true,ts:Date.now()};saveState();
+  if(cur<0)return;const it=items[cur];bump();state[it.id]={t:0,d:m.duration,done:true,ts:Date.now()};saveState();
+  counted=false; // repeat-one starts the same file again: it counts again
   if(it.kind==='music'&&S.rep===2){m.currentTime=0;m.play();return}
-  if(it.kind==='music'&&S.rep===0&&!S.shuf&&!hasNext()){ui();render();return}
+  if(it.kind==='music'&&S.rep===0&&!S.shuf&&!S.least&&!hasNext()){ui();render();return}
   go(1);
 });
 m.addEventListener('error',()=>{if(m.getAttribute('src'))$('#stat').textContent='این فایل توسط مرورگر پخش نمی‌شود.'});
@@ -798,6 +810,7 @@ $('#f30').onclick=()=>m.currentTime=Math.min(m.duration||1e9,m.currentTime+30);
 $('#prev').onclick=()=>prevT();
 $('#next').onclick=()=>go(1);
 $('#shuf').onclick=()=>{S.shuf=!S.shuf;saveS();ui()};
+$('#lpb').onclick=()=>{S.least=!S.least;saveS();ui();toast(S.least?'کم‌پخش‌ها روشن: آهنگ‌هایی که کمتر پخش شده‌اند اول می‌آیند':'کم‌پخش‌ها خاموش')};
 $('#rep').onclick=()=>{S.rep=(S.rep+1)%3;saveS();ui()};
 $('#mini').onclick=()=>setTab('player');
 

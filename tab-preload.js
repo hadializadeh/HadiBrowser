@@ -343,9 +343,6 @@ if (location.protocol === 'file:') {
     pwCopy: call('pw:copy'),
     pwDelete: call('pw:delete'),
     pwAdd: call('pw:add'),
-    pwExportFile: call('pw:exportFile'),
-    pwPickImport: call('pw:pickImport'),
-    pwImportFile: call('pw:importFile'),
     pwSetOffer: call('pw:setOffer'),
     pwClearNever: call('pw:clearNever'),
     // settings: servers (log), proxy servers, permissions, downloads, Downloader
@@ -385,7 +382,6 @@ if (location.protocol === 'file:') {
     logInfo: call('log:info'),
     crReload: call('cr:reload'),
     // "this site did not open" page (v20)
-    pwImportPreview: call('pw:importPreview'),
     workGet: call('work:get'),
     workSave: call('work:save'),
     workAdd: call('work:add'),

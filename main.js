@@ -5836,51 +5836,6 @@ ipcMain.handle('pw:add', (e, d) => {
   broadcast();
   return r;
 });
-// v16: get the password file (to move it to another computer) / bring one in
-ipcMain.handle('pw:exportFile', async (e) => {
-  if (!fromSettings(e)) return { ok: false };
-  if (!pwlib.isUnlocked()) return { ok: false, error: 'هنوز رمزی ذخیره نشده است' };
-  const stamp = new Date().toISOString().slice(0, 10);
-  const r = await dialog.showSaveDialog(win, {
-    title: 'دریافت فایل رمزها',
-    defaultPath: path.join(app.getPath('documents'), `HadiBrowser-passwords-${stamp}.hbpw`),
-    filters: [{ name: 'HadiBrowser passwords', extensions: ['hbpw'] }]
-  });
-  if (r.canceled || !r.filePath) return { ok: false, canceled: true };
-  const x = pwlib.exportCopy(r.filePath); // v28: no password; the file is AES-256 encrypted
-  return x.ok ? { ok: true, path: r.filePath } : x;
-});
-ipcMain.handle('pw:pickImport', async (e) => {
-  if (!fromSettings(e)) return null;
-  const r = await dialog.showOpenDialog(win, {
-    title: 'انتخاب فایل رمزها',
-    properties: ['openFile'],
-    filters: [
-      { name: 'HadiBrowser / Bitwarden / CSV', extensions: ['hbpw', 'csv', 'json'] },
-      { name: 'HadiBrowser passwords', extensions: ['hbpw'] },
-      { name: 'Bitwarden / CSV / JSON', extensions: ['csv', 'json'] }
-    ]
-  });
-  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
-});
-// v21: what an import would do (nothing is changed): how many logins are new and how many are already there
-// v28: also files from other password managers (Bitwarden .json / .csv, Chrome / Edge / Firefox / LastPass .csv)
-const isForeignPw = (p) => /\.(csv|json)$/i.test(String(p));
-ipcMain.handle('pw:importPreview', (e, p, master, space) => {
-  if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
-  const ok = (id) => id === 'general' || !!profileById(id);
-  if (!pwlib.isUnlocked()) return { ok: false, error: 'رمزها هنوز باز نشده‌اند' };
-  if (isForeignPw(p)) return pwlib.importForeign(p, ok(space) ? space : 'general', true);
-  return pwlib.importFrom(p, String(master || ''), ok, true);
-});
-ipcMain.handle('pw:importFile', (e, p, master, space) => {
-  if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
-  const ok = (id) => id === 'general' || !!profileById(id);
-  const r = isForeignPw(p) ? pwlib.importForeign(p, ok(space) ? space : 'general', false) : pwlib.importFrom(p, String(master || ''), ok);
-  if (r.ok) for (const t of tabs.values()) t.view.webContents.send('pw-retry');
-  broadcast();
-  return r;
-});
 ipcMain.handle('pw:setOffer', (e, on) => {
   if (!fromSettings(e)) return false;
   cfg.pwOffer = !!on;

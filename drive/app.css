@@ -111,7 +111,10 @@ footer .bad { color: var(--bad); }
 #viewer button { background: rgba(255,255,255,.12); color: #fff; }
 #viewer button:hover { background: rgba(255,255,255,.22); }
 #viewer .vb { flex: 1; min-height: 0; display: grid; place-items: center; padding: 0 12px 12px; position: relative; }
-#viewer img, #viewer video, #viewer iframe { max-width: 100%; max-height: 100%; border-radius: 6px; background: #000; }
+#viewer img, #viewer iframe { max-width: 100%; max-height: 100%; border-radius: 6px; background: #000; }
+/* vertical (portrait) videos: fill the whole area and keep the full frame (contain) instead of being cropped by an indefinite percentage height */
+#viewer .vb { overflow: hidden; }
+#viewer video { position: absolute; inset: 0 12px 12px; width: calc(100% - 24px); height: calc(100% - 12px); object-fit: contain; border-radius: 6px; background: #000; }
 #viewer iframe { width: 100%; height: 100%; background: #fff; border: 0; }
 #viewer audio { width: min(560px, 90%); }
 #viewer pre { margin: 0; width: 100%; height: 100%; overflow: auto; background: #0d111b; padding: 14px; border-radius: 8px; direction: ltr; text-align: left; white-space: pre-wrap; unicode-bidi: plaintext; }
