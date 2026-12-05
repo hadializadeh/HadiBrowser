@@ -150,7 +150,7 @@ const DEFAULTS = {
   version: CFG_VERSION,
   startup: 'restore', // restore | newtab  (what to open when the browser starts)
   keepSessionCookies: true, // keep cookies that have no expiry after the browser is closed
-  identity: 'chrome-header', // genuine | chrome-header (User-Agent header looks like Chrome, Google sites untouched) | chrome-ua (everything, restart needed)
+  identity: 'chrome-header', // genuine | chrome-header (User-Agent looks like Chrome, Google sites included since v64) | chrome-ua (everything, restart needed)
   profiles: [], // v14 "Spaces": { id, name, avatar, startUrls } (the general space has no entry: it is the default session)
   topApps: DEFAULT_TOP_APPS,
   miniOnTop: false, // the small HadiPlayer window stays above other windows
@@ -725,15 +725,20 @@ function cookieSetDetails(c, persistSession) {
 // Cookies without an expiry normally die when the browser closes. Like Chrome's "continue where you
 // left off", turn them into 30-day cookies so logins survive a restart / shutdown.
 // ---- identity
-// Sites show "Electron_44.9.0" as the login device because of the User-Agent request header. For every site
-// except Google's own, that header is replaced by a normal Chrome one. Google requests are never touched, so
-// signing in to Google behaves exactly like before; navigator.userAgent inside pages is not changed either.
+// Sites show "Electron_44.9.0" as the login device because of the User-Agent request header. For every site that header is
+// replaced by a normal Chrome one.
+// v64 fix: Google's own sites used to get the genuine Electron User-Agent ("Electron/45 HadiBrowser/63"). Google now rejects
+// sign-in from that with "The browser you're using doesn't support JavaScript, or has JavaScript turned off". So Google
+// hosts now get the same Chrome identity as every other site, plus matching Client Hints (sec-ch-ua says "Google Chrome").
 const GENUINE_UA = app.userAgentFallback;
 const CHROME_UA = GENUINE_UA
   .replace(/\s*Electron\/\S+/i, '')
   .replace(/\s*(HadiBrowser|MyBrowser|my-browser)\/\S+/i, '')
   .replace(/Chrome\/(\d+)\.[\d.]+/, 'Chrome/$1.0.0.0'); // Chrome only reports "152.0.0.0"
 const GOOGLE_HOST = /(^|\.)(google\.[a-z.]{2,7}|googleapis\.com|gstatic\.com|googleusercontent\.com|ggpht\.com|youtube\.com|youtu\.be|ytimg\.com|googlevideo\.com|youtube-nocookie\.com|gvt1\.com|gvt2\.com|recaptcha\.net|googletagmanager\.com|google-analytics\.com|doubleclick\.net|googlesyndication\.com|withgoogle\.com)$/i;
+const CHROME_MAJOR = ((CHROME_UA.match(/Chrome\/(\d+)/) || [])[1]) || '130';
+const CH_BRANDS = `"Chromium";v="${CHROME_MAJOR}", "Google Chrome";v="${CHROME_MAJOR}", "Not.A/Brand";v="99"`;
+const CH_FULL_BRANDS = `"Chromium";v="${CHROME_MAJOR}.0.0.0", "Google Chrome";v="${CHROME_MAJOR}.0.0.0", "Not.A/Brand";v="99.0.0.0"`;
 
 function hookIdentity(ses) {
   ses.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
@@ -744,9 +749,18 @@ function hookIdentity(ses) {
     } catch {
       return callback({});
     }
-    if (!host || GOOGLE_HOST.test(host)) return callback({});
-    details.requestHeaders['User-Agent'] = CHROME_UA;
-    callback({ requestHeaders: details.requestHeaders });
+    if (!host) return callback({});
+    const h = details.requestHeaders;
+    h['User-Agent'] = CHROME_UA;
+    if (GOOGLE_HOST.test(host)) {
+      // Client Hints must agree with the User-Agent (Electron sends brands without "Google Chrome")
+      for (const k of Object.keys(h)) {
+        const lk = k.toLowerCase();
+        if (lk === 'sec-ch-ua') h[k] = CH_BRANDS;
+        else if (lk === 'sec-ch-ua-full-version-list') h[k] = CH_FULL_BRANDS;
+      }
+    }
+    callback({ requestHeaders: h });
   });
 }
 
@@ -1147,7 +1161,7 @@ function makeView(profileId, opts = {}) {
     }
   });
   // the User-Agent header AND navigator.userAgent must say the same thing (sites like claude.ai / Cloudflare
-  // compare them: "Couldn't verify your browser"). Google hosts keep the genuine one (see applyIdentityUA).
+  // compare them: "Couldn't verify your browser"). v64: Google hosts use the Chrome one as well (see applyIdentityUA).
   if (cfg.identity === 'chrome-header') view.webContents.setUserAgent(CHROME_UA);
   {
     const wc = view.webContents;
@@ -1177,7 +1191,7 @@ function wantedUA(wc, url) {
     return null;
   }
   if (!host) return null;
-  return GOOGLE_HOST.test(host) ? GENUINE_UA : CHROME_UA;
+  return CHROME_UA; // v64: Google hosts too (see the identity block)
 }
 const uaDeferred = new WeakSet();
 function applyIdentityUA(wc, url) {
@@ -6708,7 +6722,43 @@ if (cfg.identity === 'chrome-ua') {
   app.userAgentFallback = app.userAgentFallback
     .replace(/\s*Electron\/\S+/i, '')
     .replace(/\s*(HadiBrowser|MyBrowser|my-browser)\/\S+/i, '');
+} else if (cfg.identity === 'chrome-header') {
+  // v65: every NEW web page (also the pop-up of "Sign in with Google", which is a window the tab code never touches) starts with the
+  // Chrome User-Agent, so navigator.userAgent agrees with the header. Before, such a pop-up said "Electron" in JavaScript and
+  // "Chrome" in the header, and Google answered "This browser or app may not be secure".
+  app.userAgentFallback = CHROME_UA;
 }
+
+// v65: Client Hints / navigator.userAgentData at engine level (the same data Chrome has: brands incl. "Google Chrome", platform ...)
+// for every tab and pop-up window. Google's sign-in compares them with the User-Agent.
+const UA_PLATFORM = process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux';
+const UA_METADATA = {
+  brands: [{ brand: 'Chromium', version: CHROME_MAJOR }, { brand: 'Google Chrome', version: CHROME_MAJOR }, { brand: 'Not.A/Brand', version: '99' }],
+  fullVersionList: [
+    { brand: 'Chromium', version: CHROME_MAJOR + '.0.0.0' },
+    { brand: 'Google Chrome', version: CHROME_MAJOR + '.0.0.0' },
+    { brand: 'Not.A/Brand', version: '99.0.0.0' }
+  ],
+  fullVersion: CHROME_MAJOR + '.0.0.0',
+  platform: UA_PLATFORM,
+  platformVersion: UA_PLATFORM === 'Windows' ? '15.0.0' : '14.0.0',
+  architecture: 'x86',
+  model: '',
+  mobile: false,
+  bitness: '64',
+  wow64: false
+};
+app.on('web-contents-created', (_e, wc) => {
+  if (cfg.identity !== 'chrome-header' && cfg.identity !== 'chrome-ua') return;
+  try {
+    const type = wc.getType();
+    if (type !== 'window' && type !== 'browserView') return;
+    wc.debugger.attach('1.3');
+    wc.debugger.sendCommand('Emulation.setUserAgentOverride', { userAgent: CHROME_UA, platform: UA_PLATFORM === 'Windows' ? 'Win32' : undefined, userAgentMetadata: UA_METADATA }).catch(() => {});
+  } catch {
+    /* identity is best effort: a page must open even if this fails */
+  }
+});
 
 // errors in the main process end up in the log (and are shown once, so they can be reported)
 let shownErrors = 0;
