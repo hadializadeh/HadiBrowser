@@ -6,6 +6,7 @@ const C = require('./crypto');
 const totp = require('./totp');
 const { DriveIndex, ROOT } = require('./index');
 const { LocalBackend } = require('./backends/local');
+const { OfflineBackend } = require('./backends/offline');
 
 const MIME = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.mov': 'video/quicktime', '.avi': 'video/x-msvideo',
@@ -19,7 +20,7 @@ const CACHE_DEFAULT = 5 * 1024 * 1024 * 1024; // 5 GB
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class Engine {
-  constructor({ dataDir, log, partMax, allowLocal, proxy, logN }) {
+  constructor({ dataDir, log, partMax, allowLocal, proxy, logN, netTimeout, indexTimeout, retryMs, reconnectMs }) {
     this.logN = logN || C.LOGN;
     this.now = () => Date.now(); // (tests move this clock)
     this.dataDir = dataDir;
@@ -31,6 +32,23 @@ class Engine {
     this.cacheDir = path.join(dataDir, 'cache');
     this.cacheIdx = null;
     this.cacheUsed = 0;
+    this.pinUsed = 0; // v64: bytes of the pinned pieces (kept apart from cacheUsed: they never count against the cache limit)
+    this.pinIdSet = new Set(); // v64: ids of the pinned files (the list itself lives in the encrypted vault: vault.pins)
+    this.pinNameSet = null; // v64: cache file names of every piece of every pinned file (built when needed, dropped on every pin change)
+    this.cacheRatios = new Map(); // v63: file id -> share of its cache pieces that are on this computer (dropped on every cache change)
+    // v63 offline mode: an encrypted copy of the index is kept on this disk (the very same bytes that sit in Telegram)
+    this.localIndexFile = path.join(dataDir, 'index-local.bin');
+    this.localIndexPrev = path.join(dataDir, 'index-local.prev');
+    this.netTimeout = netTimeout || 8000; // connecting to Telegram
+    this.indexTimeout = indexTimeout || 20000; // downloading the index (can be a few MB over a proxy)
+    this.retryMs = retryMs || 1500;
+    this.reconnectMs = reconnectMs || 30000;
+    this.offline = false;
+    this.offlineReason = '';
+    this.reconnectError = '';
+    this.reconnectTimer = null;
+    this.reconnecting = null;
+    this.session = 0; // changes on every unlock / lock, so a late reconnect never touches a newer session
     fs.mkdirSync(this.tmpDir, { recursive: true });
     this.cfgFile = path.join(dataDir, 'config.json');
     this.vaultFile = path.join(dataDir, 'vault.bin');
@@ -79,7 +97,10 @@ class Engine {
       out.channel = this.vault.channel ? this.vault.channel.title : this.vault.dir || '';
       out.stats = this.index.stats();
       out.saveError = this.saveError;
+      out.pins = this.pins().length;
       out.dirty = this.dirty;
+      out.offline = !!this.offline;
+      if (this.offline) { out.offlineReason = this.offlineReason; out.reconnectError = this.reconnectError; out.reconnecting = !!this.reconnecting; }
     }
     if (this.login) out.login = this.login.status();
     return out;
@@ -265,17 +286,24 @@ class Engine {
     this.fails = 0;
     if (vault.totp) await this.writeVault(vault, keys, salt); // remember the used code
     const backend = this.makeBackend(vault);
+    let remote = null;
+    let phase = 'connect';
     try {
-      await backend.connect();
+      await this.timed(() => backend.connect(), this.netTimeout);
+      phase = 'index';
+      remote = await this.timed(() => backend.getIndex(), this.indexTimeout);
+      // Telegram's search can miss the index message for a moment. If this drive HAD an index before, never replace it with an
+      // empty one (that would hide every file): look again, and if it is still missing stop with an error instead.
+      for (let t = 0; !remote && vault.hadIndex && t < 3; t++) {
+        await sleep(this.retryMs);
+        remote = await this.timed(() => backend.getIndex(), this.indexTimeout);
+      }
     } catch (e) {
-      throw this.err('offline', 'به تلگرام وصل نشد: ' + (e.message || e));
-    }
-    let remote = await backend.getIndex();
-    // Telegram's search can miss the index message for a moment. If this drive HAD an index before, never replace it with an
-    // empty one (that would hide every file): look again, and if it is still missing stop with an error instead.
-    for (let t = 0; !remote && vault.hadIndex && t < 3; t++) {
-      await sleep(1500);
-      remote = await backend.getIndex();
+      await backend.close().catch(() => {});
+      // v63: no network (not a Telegram refusal such as an expired session): open from the encrypted copy of the index on this disk
+      if (this.isNetworkError(e)) return this.openOffline(vault, keys, salt, sk, secretKeyIn, e);
+      if (phase === 'connect') throw this.err('offline', 'به تلگرام وصل نشد: ' + (e.message || e));
+      throw e;
     }
     if (!remote && vault.hadIndex) {
       await backend.close().catch(() => {});
@@ -316,11 +344,17 @@ class Engine {
     this.backend = backend;
     this.index = index;
     this.indexRef = remote ? remote.ref : null;
+    this.offline = false;
+    this.session++;
+    this.pinReset(); // v64
+    if (remote) this.writeLocalIndex(useSalt, remote.blob); // v63: the same encrypted bytes that are in Telegram
     if (!remote) {
       this.dirty = true;
       await this.saveIndex();
     }
     if (!vault.hadIndex) { vault.hadIndex = true; await this.writeVault(vault, keys, useSalt); } // from now on an empty index is never made by accident
+    if (remote) await this.prunePins(null).catch(() => {}); // v64: a pinned file that was deleted on another computer
+    this.resumePins(); // v64: a pin that was not finished (the engine was closed) goes on
     this.log('info', 'unlocked');
     return this.status();
   }
@@ -328,11 +362,17 @@ class Engine {
   async lock() {
     await this.flush();
     if (this.backend) await this.backend.close().catch(() => {});
+    this.stopReconnect();
+    this.session++;
+    this.offline = false;
+    this.offlineReason = '';
+    this.reconnectError = '';
     this.backend = null;
     this.index = null;
     this.keys = null;
     this.vault = null;
     this.pendingTotp = null;
+    this.pinReset(); // v64
     this.readConfig();
     return this.status();
   }
@@ -354,6 +394,7 @@ class Engine {
 
   // newSecretKey (v58, optional): the drive is re-keyed with this Secret Key too (used to make the drive follow the one password + Secret Key of this computer)
   async changePassword(oldPassword, newPassword, code, newSecretKey) {
+    this.assertOnline(); // the new index has to be saved in Telegram
     await this.confirmIdentity(oldPassword, code);
     this.checkPassword(newPassword);
     let sk = null;
@@ -371,6 +412,7 @@ class Engine {
       this.keys = keys;
       this.salt = salt;
       await this.writeVault(this.vault, keys, salt);
+      this.deleteLocalIndex(); // v63: the local copy was sealed with the old key; saveIndex writes a new one with the new key
       this.dirty = true;
       await this.saveIndex();
     });
@@ -413,6 +455,148 @@ class Engine {
     if (!this.index || !this.backend) throw this.err('locked', 'درایو قفل است');
   }
 
+  // ---------------------------------------------------------------- offline mode (v63)
+  // If Telegram can not be reached, the drive opens from an encrypted copy of the index on this disk. That copy is EXACTLY the
+  // sealed bytes (AES-256-GCM, key from password + Secret Key) that are in Telegram: file names and file keys are only inside it.
+  // Offline: the list, search and the pieces that are in the encrypted cache work; everything that changes something says "offline".
+  timed(fn, ms) {
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(Object.assign(new Error('timeout'), { code: 'net-timeout' })), ms);
+      Promise.resolve().then(fn).then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+    });
+  }
+  // true: Telegram could not be reached. false: Telegram answered and refused (expired session, an RPC error): that is not "offline"
+  isNetworkError(e) {
+    if (e && e.errorMessage) return false; // an answer from Telegram itself
+    const m = String((e && e.message) || e || '');
+    if (/AUTH_KEY|SESSION_|USER_DEACTIVATED|PHONE_|منقضی/i.test(m)) return false;
+    return true;
+  }
+  assertOnline() {
+    if (this.offline) throw this.err('offline', 'آفلاین است؛ این کار فقط وقتی به تلگرام وصل باشی ممکن است');
+  }
+  // the local copy: one file, written atomically (temporary file + rename), mode 0600, newest + the one before it.
+  // format: "HDL1" | salt length (2 bytes) | salt | sealed index. Nothing in it is readable without the password (and Secret Key).
+  writeLocalIndex(salt, blob) {
+    try {
+      const head = Buffer.alloc(6);
+      head.write('HDL1', 0, 'latin1');
+      head.writeUInt16BE(salt.length, 4);
+      const tmp = this.localIndexFile + '.tmp';
+      fs.writeFileSync(tmp, Buffer.concat([head, salt, blob]), { mode: 0o600 });
+      try { fs.renameSync(this.localIndexFile, this.localIndexPrev); } catch { /* there is no older copy yet */ }
+      fs.renameSync(tmp, this.localIndexFile);
+      return true;
+    } catch (e) {
+      this.log('warn', 'local index copy failed: ' + e.message);
+      return false;
+    }
+  }
+  deleteLocalIndex() {
+    for (const f of [this.localIndexFile, this.localIndexPrev, this.localIndexFile + '.tmp']) {
+      try { fs.rmSync(f, { force: true }); } catch { /* nothing */ }
+    }
+  }
+  readLocalIndexes() {
+    const out = [];
+    for (const f of [this.localIndexFile, this.localIndexPrev]) {
+      try {
+        const b = fs.readFileSync(f);
+        if (b.length < 7 || b.toString('latin1', 0, 4) !== 'HDL1') continue;
+        const n = b.readUInt16BE(4);
+        if (6 + n >= b.length) continue;
+        out.push({ salt: b.subarray(6, 6 + n), blob: b.subarray(6 + n) });
+      } catch { /* missing or unreadable */ }
+    }
+    return out;
+  }
+  // called by unlock() when Telegram could not be reached. Without a usable copy (or when this drive never had an index) the old
+  // behaviour stays: an "offline" error. An empty index is never made here.
+  openOffline(vault, keys, salt, sk, secretKeyIn, cause) {
+    const msg = (cause && cause.message) || String(cause);
+    const fail = () => this.err('offline', 'به تلگرام وصل نشد: ' + msg);
+    if (!vault.hadIndex) throw fail();
+    let index = null;
+    for (const c of this.readLocalIndexes()) {
+      try { index = DriveIndex.open(keys.index, c.blob); break; } catch { /* wrong key (password changed elsewhere) or damaged: try the older copy */ }
+    }
+    if (!index) throw fail();
+    if (secretKeyIn) this.saveSecret(sk);
+    this.keys = keys;
+    this.salt = salt;
+    this.vault = vault;
+    this.backend = new OfflineBackend();
+    this.index = index;
+    this.indexRef = null;
+    this.offline = true;
+    this.offlineReason = msg;
+    this.reconnectError = '';
+    this.session++;
+    this.pinReset(); // v64: the pins are in the local vault, so pinned files are complete offline
+    this.log('warn', 'unlocked OFFLINE: ' + msg);
+    this.startReconnect();
+    return this.status();
+  }
+  startReconnect() {
+    this.stopReconnect();
+    this.reconnectTimer = setInterval(() => { this.goOnline().catch(() => {}); }, this.reconnectMs);
+    if (this.reconnectTimer.unref) this.reconnectTimer.unref();
+  }
+  stopReconnect() {
+    clearInterval(this.reconnectTimer);
+    this.reconnectTimer = null;
+  }
+  // every 30 seconds and with the "reconnect" button: try Telegram again
+  async goOnline() {
+    if (!this.index || !this.offline) return this.status();
+    if (!this.reconnecting) this.reconnecting = this.tryOnline().finally(() => { this.reconnecting = null; });
+    return this.reconnecting;
+  }
+  async tryOnline() {
+    const session = this.session;
+    const backend = this.makeBackend(this.vault);
+    const stay = async (msg) => { // still offline (nothing was changed)
+      await backend.close().catch(() => {});
+      if (this.offline && session === this.session) this.reconnectError = msg;
+      return this.status();
+    };
+    let remote = null;
+    try {
+      await this.timed(() => backend.connect(), this.netTimeout);
+      remote = await this.timed(() => backend.getIndex(), this.indexTimeout);
+      for (let t = 0; !remote && t < 3; t++) { // offline is only possible for a drive that had an index
+        await sleep(this.retryMs);
+        remote = await this.timed(() => backend.getIndex(), this.indexTimeout);
+      }
+    } catch (e) {
+      return stay((e && e.message) || String(e));
+    }
+    // v60 guard: no index in the channel -> do not go online, stay offline (the copy on this disk is untouched)
+    if (!remote) return stay('فهرست درایو در کانال پیدا نشد؛ تا پیدا شدن آن آفلاین می‌مانی');
+    let index;
+    try {
+      index = DriveIndex.open(this.keys.index, remote.blob);
+    } catch {
+      return stay('فهرست کانال با پسورد این کامپیوتر باز نشد (شاید پسورد در کامپیوتر دیگری عوض شده)؛ درایو را قفل کن و با پسورد جدید باز کن');
+    }
+    if (!this.offline || session !== this.session || !this.keys) { await backend.close().catch(() => {}); return this.status(); } // locked meanwhile
+    // nothing could be changed while offline, so there is nothing to merge: Telegram's index wins
+    this.writeLocalIndex(remote.salt, remote.blob);
+    const oldIndex = this.index;
+    this.index = index;
+    this.indexRef = remote.ref;
+    this.backend = backend;
+    this.offline = false;
+    this.offlineReason = '';
+    this.reconnectError = '';
+    this.stopReconnect();
+    this.cacheRatios.clear();
+    await this.prunePins(oldIndex).catch(() => {}); // v64
+    this.resumePins(); // v64
+    this.log('info', 'back online');
+    return this.status();
+  }
+
   // ---------------------------------------------------------------- index storage (one writer at a time)
   exclusive(fn) {
     const run = this.lock_.then(fn, fn);
@@ -420,7 +604,7 @@ class Engine {
     return run;
   }
   async refresh() {
-    if (this.dirty) return; // unsaved changes of ours: do not throw them away
+    if (this.dirty || this.offline) return; // unsaved changes of ours: do not throw them away (offline: there is nothing to read)
     let ref;
     try {
       ref = await this.backend.getIndexRef();
@@ -430,8 +614,12 @@ class Engine {
     if (ref && ref !== this.indexRef) {
       const r = await this.backend.getIndex();
       if (r) {
+        const oldIndex = this.index;
         this.index = DriveIndex.open(this.keys.index, r.blob);
         this.indexRef = r.ref;
+        this.cacheRatios.clear();
+        this.writeLocalIndex(r.salt, r.blob);
+        await this.prunePins(oldIndex).catch(() => {}); // v64: a pinned file that another computer deleted
         this.log('info', 'index reloaded (changed on another computer)');
       }
     }
@@ -440,9 +628,11 @@ class Engine {
     clearTimeout(this.saveTimer);
     this.saveTimer = null;
     if (!this.dirty || !this.index) return;
+    this.assertOnline(); // never writes anything to the storage while offline
     try {
       const blob = this.index.seal(this.keys.index);
       this.indexRef = await this.backend.putIndex(this.salt, blob);
+      this.writeLocalIndex(this.salt, blob); // v63: what was just saved in Telegram is also kept (encrypted) on this disk
       this.dirty = false;
       this.saveError = '';
     } catch (e) {
@@ -453,6 +643,7 @@ class Engine {
     }
   }
   scheduleSave(ms = 2000) {
+    this.assertOnline();
     this.dirty = true;
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.exclusive(() => this.saveIndex()).catch(() => {}), ms);
@@ -463,7 +654,9 @@ class Engine {
   // change the index: fresh copy first, then the change, then it is saved (now, or a bit later when `later`)
   mutate(fn, later) {
     this.need();
+    this.assertOnline(); // offline: nothing may change (checked before anything is touched)
     return this.exclusive(async () => {
+      this.assertOnline();
       await this.refresh();
       const r = fn(this.index);
       this.dirty = true;
@@ -478,7 +671,7 @@ class Engine {
     this.need();
     const id = folder || ROOT;
     if (!this.index.folder(id)) throw this.err('not-found', 'پوشه پیدا نشد');
-    return { folder: id, path: this.index.pathOf(id), ...this.index.list(id) };
+    return { folder: id, path: this.index.pathOf(id), ...this.withCached(this.index.list(id)) };
   }
   tree() {
     this.need();
@@ -486,10 +679,11 @@ class Engine {
   }
   search(q) {
     this.need();
-    return this.index.search(q);
+    return this.withCached(this.index.search(q));
   }
   async reload() {
     this.need();
+    if (this.offline) { await this.goOnline(); return; } // the refresh button also tries to get back online
     await this.exclusive(async () => {
       this.dirty = false;
       this.indexRef = null;
@@ -509,6 +703,7 @@ class Engine {
     const gone = await this.mutate((ix) => ix.remove(items));
     const ids = gone.flatMap((f) => f.parts.map((p) => p.msg));
     for (const f of gone) this.cacheDrop(f);
+    await this.pinForget(gone.map((f) => f.id)); // v64: a deleted file is not pinned any more
     if (ids.length) this.backend.deleteParts(ids).catch((e) => this.log('warn', 'could not delete parts: ' + e.message));
     return { removed: gone.length };
   }
@@ -528,6 +723,7 @@ class Engine {
       if (!this.cacheKeyJob) {
         this.cacheKeyJob = (async () => {
           this.vault.cacheKey = crypto.randomBytes(32).toString('base64');
+          this.pinNameSet = null; // v64
           await this.writeVault(this.vault, this.keys, this.salt);
         })().finally(() => { this.cacheKeyJob = null; });
       }
@@ -549,14 +745,17 @@ class Engine {
         if (!n.endsWith('.seg')) { fs.rmSync(p, { force: true }); continue; } // leftovers of an interrupted write
         const st = fs.statSync(p);
         this.cacheIdx.set(n, { size: st.size, t: st.mtimeMs });
-        this.cacheUsed += st.size;
       }
     } catch { /* an unreadable cache is just an empty cache */ }
+    this.cacheRecount();
     return this.cacheIdx;
   }
   cacheInfo() {
     const ix = this.cacheScan();
-    return { on: this.cacheMax() > 0, max: this.cacheMax(), used: this.cacheUsed, files: ix.size };
+    let pinSegs = 0;
+    for (const n of this.pinNames()) if (ix.has(n)) pinSegs++;
+    // v64: `used` / `files` are the normal cache only; the pinned pieces are listed apart and never count against `max`
+    return { on: this.cacheMax() > 0, max: this.cacheMax(), used: this.cacheUsed, files: ix.size - pinSegs, pin: { files: this.pinIdSet.size, bytes: this.pinUsed, segs: pinSegs } };
   }
   async cacheSet(max) {
     this.need();
@@ -564,28 +763,38 @@ class Engine {
     if (!isFinite(n) || n < 0) throw this.err('bad-value', 'اندازهٔ کش درست نیست');
     this.vault.cacheMax = Math.floor(n);
     await this.writeVault(this.vault, this.keys, this.salt);
+    this.cacheRatios.clear();
     if (n === 0) this.cacheClear();
     else this.cacheTrim();
     return this.cacheInfo();
   }
+  // clears the normal cache; the pinned pieces stay (v64). Pins are removed only by unpin() / pinClearAll().
   cacheClear() {
     this.cacheScan();
-    for (const n of this.cacheIdx.keys()) fs.rmSync(path.join(this.cacheDir, n), { force: true });
-    this.cacheIdx.clear();
+    const pn = this.pinNames();
+    for (const n of [...this.cacheIdx.keys()]) {
+      if (pn.has(n)) continue;
+      fs.rmSync(path.join(this.cacheDir, n), { force: true });
+      this.cacheIdx.delete(n);
+    }
     this.cacheUsed = 0;
+    this.cacheRatios.clear();
     return this.cacheInfo();
   }
   cacheDel(name) {
     const e = this.cacheScan().get(name);
     if (!e) return;
     this.cacheIdx.delete(name);
-    this.cacheUsed -= e.size;
+    if (this.isPinnedName(name)) this.pinUsed -= e.size;
+    else this.cacheUsed -= e.size;
+    this.cacheRatios.clear();
     fs.rmSync(path.join(this.cacheDir, name), { force: true });
   }
   cacheTrim() { // oldest-used first, down to 90 % of the limit
     const max = this.cacheMax();
     if (this.cacheUsed <= max) return;
-    const order = [...this.cacheIdx.entries()].sort((x, y) => x[1].t - y[1].t);
+    const pn = this.pinNames(); // v64: pinned pieces are never trimmed
+    const order = [...this.cacheIdx.entries()].filter(([n]) => !pn.has(n)).sort((x, y) => x[1].t - y[1].t);
     for (const [n] of order) {
       if (this.cacheUsed <= max * 0.9) break;
       this.cacheDel(n);
@@ -606,7 +815,8 @@ class Engine {
     }
   }
   cachePut(name, buf) {
-    if (this.cacheMax() <= 0 || buf.length > this.cacheMax()) return;
+    const pinned = this.isPinnedName(name); // v64: a pinned piece is kept even when the cache is off or full
+    if (!pinned && (this.cacheMax() <= 0 || buf.length > this.cacheMax())) return;
     try {
       this.cacheScan();
       const p = path.join(this.cacheDir, name);
@@ -614,23 +824,229 @@ class Engine {
       fs.writeFileSync(tmp, buf, { mode: 0o600 });
       fs.renameSync(tmp, p);
       const old = this.cacheIdx.get(name);
-      if (old) this.cacheUsed -= old.size;
+      if (old) { if (pinned) this.pinUsed -= old.size; else this.cacheUsed -= old.size; }
       this.cacheIdx.set(name, { size: buf.length, t: Date.now() });
-      this.cacheUsed += buf.length;
-      this.cacheTrim();
+      if (pinned) this.pinUsed += buf.length;
+      else this.cacheUsed += buf.length;
+      this.cacheRatios.clear();
+      if (!pinned) this.cacheTrim();
     } catch (e) { this.log('warn', 'cache write failed: ' + e.message); }
+  }
+  // v63: how much of a file is on this computer, 0..1 (pieces in the cache / all pieces). Only the HMAC names and the cacheIdx map are used:
+  // no cache file is read. The answer is kept per file and dropped on every cache change (cachePut, cacheDel, cacheClear, cacheSet).
+  // 0 = nothing (or the cache is off), 1 = all of it, in between = a part (never rounded up to 1 or down to 0).
+  cacheRatio(file) {
+    if (!file || !file.size || !this.vault || !this.vault.cacheKey) return 0;
+    if (this.cacheMax() <= 0 && !this.isPinned(file.id)) return 0; // v64: a pinned file counts even when the cache is off
+    const known = this.cacheRatios.get(file.id);
+    if (known !== undefined) return known;
+    const ix = this.cacheScan();
+    const ck = Buffer.from(this.vault.cacheKey, 'base64');
+    let all = 0;
+    let hit = 0;
+    for (const sg of this.segsOf(file, ck)) {
+      all++;
+      const e = ix.get(sg.name);
+      if (e && e.size === sg.want) hit++; // a cut-short piece does not count
+    }
+    let r = 0;
+    if (all && hit === all) r = 1;
+    else if (hit > 0) r = Math.min(0.999, Math.max(0.001, Math.round((hit / all) * 1000) / 1000));
+    this.cacheRatios.set(file.id, r);
+    return r;
+  }
+  // every cache piece of a file: its name (HMAC), the size it must have, its first / last frame (same arithmetic as readPlain)
+  segsOf(file, ck) {
+    const out = [];
+    if (!file || !file.size) return out;
+    const total = C.frameCount(file.size);
+    file.parts.forEach((part, p) => {
+      const frames = Math.min(file.pf, total - p * file.pf);
+      for (let s = 0; s * CACHE_SEG < frames; s++) {
+        const lastFrame = Math.min((s + 1) * CACHE_SEG, frames) - 1;
+        const want = Math.min(part.size, (lastFrame + 1) * C.FRAME_ENC) - s * CACHE_SEG * C.FRAME_ENC;
+        const f0 = p * file.pf + s * CACHE_SEG;
+        out.push({ name: this.segName(ck, file, part, s), want, f0, f1: Math.min(f0 + CACHE_SEG - 1, (p + 1) * file.pf - 1, total - 1) });
+      }
+    });
+    return out;
+  }
+  // adds `cached` (0..1) to the files of a list / search result; keys and prefixes are not part of it (index.pub removed them)
+  withCached(r) {
+    const out = { ...r, files: r.files.map((f) => ({ ...f, cached: this.cacheRatio(this.index.file(f.id)), pinned: this.isPinned(f.id) })) };
+    if (r.folders) out.folders = r.folders.map((f) => ({ ...f, ...this.folderPin(f.id) })); // v64
+    return out;
   }
   // forget the cached pieces of a file that was deleted
   async cacheDrop(file) {
     try {
       if (!this.vault.cacheKey) return;
       const ck = Buffer.from(this.vault.cacheKey, 'base64');
-      const total = C.frameCount(file.size);
-      file.parts.forEach((part, p) => {
-        const frames = Math.min(file.pf, total - p * file.pf);
-        for (let s = 0; s * CACHE_SEG < frames; s++) this.cacheDel(this.segName(ck, file, part, s));
-      });
+      for (const sg of this.segsOf(file, ck)) this.cacheDel(sg.name);
     } catch { /* nothing */ }
+  }
+
+  // ---------------------------------------------------------------- pin: keep a file on this computer by hand (v64)
+  // A pinned file has ALL its pieces in the encrypted cache (the very same AES-256-GCM frames as in Telegram, nothing readable).
+  // The list of pinned file ids is a field of the encrypted vault (vault.pins), never plain text. Pinned pieces
+  //  - are skipped by cacheTrim (a full cache never removes them) and by cacheClear (clearing the cache keeps them),
+  //  - are counted apart (pinUsed), so they do not use up the cache limit,
+  //  - are kept even when the cache is "off", and are what makes a file complete offline.
+  // They go only with unpin() / pinClearAll(), or when the file is deleted from the drive.
+  pins() {
+    return (this.vault && Array.isArray(this.vault.pins) && this.vault.pins) || [];
+  }
+  isPinned(id) {
+    return !!id && this.pinIdSet.has(id);
+  }
+  pinNames() {
+    if (this.pinNameSet) return this.pinNameSet;
+    const set = new Set();
+    if (this.index && this.vault && this.vault.cacheKey && this.pinIdSet.size) {
+      const ck = Buffer.from(this.vault.cacheKey, 'base64');
+      for (const id of this.pinIdSet) {
+        const f = this.index.file(id);
+        if (f) for (const sg of this.segsOf(f, ck)) set.add(sg.name);
+      }
+    }
+    this.pinNameSet = set;
+    return set;
+  }
+  isPinnedName(name) {
+    return this.pinNames().has(name);
+  }
+  // after every change of the pin list (or of vault / index): rebuild the sets and split the cache bytes into normal / pinned
+  pinReset() {
+    this.pinIdSet = new Set(this.pins());
+    this.pinNameSet = null;
+    this.cacheRatios.clear();
+    if (this.cacheIdx) this.cacheRecount();
+  }
+  cacheRecount() {
+    const pn = this.pinNames();
+    this.cacheUsed = 0;
+    this.pinUsed = 0;
+    for (const [n, e] of this.cacheIdx) {
+      if (pn.has(n)) this.pinUsed += e.size;
+      else this.cacheUsed += e.size;
+    }
+  }
+  // 'all' / 'some' / none for a folder (all files below it): the list shows a pin on a folder that is completely pinned
+  folderPin(id) {
+    if (!this.pinIdSet.size) return { pinned: false };
+    const files = this.index.filesUnder(id);
+    const n = files.filter((x) => this.pinIdSet.has(x.file.id)).length;
+    return { pinned: files.length > 0 && n === files.length, pinSome: n > 0 && n < files.length };
+  }
+  filesOfItems(items) {
+    const seen = new Map();
+    for (const it of Array.isArray(items) ? items : []) {
+      if (!it) continue;
+      if (it.kind === 'folder') {
+        if (!this.index.folder(it.id)) continue;
+        for (const x of this.index.filesUnder(it.id)) seen.set(x.file.id, x.file);
+      } else {
+        const f = this.index.file(it.id);
+        if (f) seen.set(f.id, f);
+      }
+    }
+    return [...seen.values()];
+  }
+  async savePins(ids) {
+    this.vault.pins = ids;
+    await this.writeVault(this.vault, this.keys, this.salt);
+    this.pinReset();
+  }
+  // pin files / folders: they are marked now (so nothing of them is trimmed while they come), and a background job (like an
+  // upload) fetches the missing pieces from Telegram into the encrypted cache. Needs Telegram: offline it says so.
+  async pin(items) {
+    this.need();
+    this.assertOnline();
+    const files = this.filesOfItems(items);
+    if (!files.length) return { job: null, files: 0 };
+    await this.ensureCacheKey();
+    const add = files.filter((f) => !this.isPinned(f.id));
+    if (add.length) await this.savePins([...this.pins(), ...add.map((f) => f.id)]);
+    const todo = files.filter((f) => f.size > 0 && this.cacheRatio(f) < 1);
+    if (!todo.length) return { job: null, files: files.length };
+    const total = todo.reduce((a, f) => a + f.size, 0);
+    const label = files.length === 1 ? files[0].name : `${files.length} files`;
+    const j = this.addJob('pin', label, total, (job) => this.runPin(job, todo));
+    return { job: j.id, files: files.length };
+  }
+  async runPin(job, todo) {
+    const session = this.session;
+    const ck = await this.ensureCacheKey();
+    try {
+      for (const f of todo) {
+        let credited = 0;
+        const credit = (n) => { credited += n; job.read += n; job.sent += n; };
+        for (const sg of this.segsOf(f, ck)) {
+          if (job.cancelled) throw new Error('cancelled');
+          if (!this.isPinned(f.id)) break; // taken off the pin list meanwhile
+          const a = sg.f0 * C.FRAME;
+          const b = Math.min(f.size, (sg.f1 + 1) * C.FRAME) - 1;
+          const have = this.cacheScan().get(sg.name);
+          // readPlain downloads the piece, checks every frame (GCM) and keeps it in the cache: nothing else to do here
+          if (!(have && have.size === sg.want)) for await (const x of this.readPlain(f, a, b)) void x; // eslint-disable-line no-unused-vars
+          credit(b - a + 1);
+        }
+        credit(f.size - credited);
+      }
+    } finally {
+      // whatever is still not complete (cancelled, an error, closed) is not pinned: its pieces stay as normal cache
+      if (this.session === session && this.vault) {
+        const bad = todo.filter((f) => this.isPinned(f.id) && this.cacheRatio(f) < 1);
+        if (bad.length) await this.dropPins(bad, false).catch(() => {});
+      }
+    }
+  }
+  // take files off the pin list. deleteSegs: also delete their pieces from this computer; otherwise they become normal cache
+  async dropPins(files, deleteSegs) {
+    if (!files.length) return;
+    const ck = this.vault.cacheKey ? Buffer.from(this.vault.cacheKey, 'base64') : null;
+    const names = deleteSegs && ck ? files.flatMap((f) => this.segsOf(f, ck).map((x) => x.name)) : [];
+    const gone = new Set(files.map((f) => f.id));
+    await this.savePins(this.pins().filter((id) => !gone.has(id)));
+    for (const n of names) this.cacheDel(n);
+    if (!deleteSegs) this.cacheTrim(); // they count against the limit now
+  }
+  // "remove from this computer": works offline too (nothing is asked from Telegram)
+  async unpin(items) {
+    this.need();
+    const files = this.filesOfItems(items).filter((f) => this.isPinned(f.id));
+    await this.dropPins(files, true);
+    return { unpinned: files.length };
+  }
+  // the file is gone from the drive (its pieces were dropped by cacheDrop): forget the pin
+  async pinForget(ids) {
+    const gone = new Set(ids);
+    const keep = this.pins().filter((id) => !gone.has(id));
+    if (keep.length !== this.pins().length) await this.savePins(keep);
+  }
+  // pinned ids whose file is no longer in the index (deleted on another computer): drop the pin and, if the old record is known, its pieces
+  async prunePins(oldIndex) {
+    const missing = this.pins().filter((id) => !this.index.file(id));
+    if (!missing.length) return;
+    const ck = this.vault.cacheKey ? Buffer.from(this.vault.cacheKey, 'base64') : null;
+    if (oldIndex && ck) for (const id of missing) for (const sg of this.segsOf(oldIndex.file(id), ck)) this.cacheDel(sg.name);
+    await this.pinForget(missing);
+  }
+  // a pin that was not finished (the engine was closed or crashed): when online, fetch what is missing
+  resumePins() {
+    if (this.offline || !this.index || !this.backend || !this.pinIdSet.size) return;
+    if ([...this.jobs.values()].some((j) => j.kind === 'pin' && (j.state === 'queued' || j.state === 'running'))) return;
+    const todo = this.pins().map((id) => this.index.file(id)).filter((f) => f && f.size > 0 && this.cacheRatio(f) < 1);
+    if (!todo.length) return;
+    this.addJob('pin', todo.length === 1 ? todo[0].name : `${todo.length} files`, todo.reduce((a, f) => a + f.size, 0), (job) => this.runPin(job, todo));
+  }
+  // "clear everything" including the pins (only when the person asks for exactly that)
+  async pinClearAll() {
+    this.need();
+    for (const j of this.jobs.values()) if (j.kind === 'pin') this.cancel(j.id);
+    await this.dropPins(this.pins().map((id) => this.index.file(id)).filter(Boolean), true);
+    if (this.pins().length) await this.savePins([]); // ids without a file record
+    return this.cacheInfo();
   }
 
   // ---------------------------------------------------------------- reading file contents (decrypt on the fly)
@@ -645,7 +1061,7 @@ class Engine {
     const { first, last } = C.planRange(size, start, end);
     const pf = file.pf;
     const encLen = (i) => (i === total - 1 ? size - i * C.FRAME : C.FRAME) + C.TAG;
-    const useCache = this.cacheMax() > 0;
+    const useCache = this.cacheMax() > 0 || this.isPinned(file.id); // v64: a pinned file uses the cache even when it is off
     const ck = useCache ? await this.ensureCacheKey() : null;
     this.streams++;
     try {
@@ -744,6 +1160,7 @@ class Engine {
   // upload local files / folders (paths come from the native file dialog or from drag & drop)
   async uploadPaths(paths, folder) {
     this.need();
+    this.assertOnline();
     const out = [];
     const target = folder || ROOT;
     const walk = async (p, parent) => {
@@ -765,6 +1182,7 @@ class Engine {
   }
   uploadStream(req, folder, name, size) {
     this.need();
+    this.assertOnline();
     const tmp = path.join(this.tmpDir, 'in-' + crypto.randomBytes(6).toString('hex'));
     return new Promise((resolve, reject) => {
       const w = fs.createWriteStream(tmp);
@@ -870,6 +1288,10 @@ class Engine {
         if (f) list.push({ file: f, rel: f.name });
       }
     }
+    if (this.offline) { // offline: only files that are completely in the cache can be saved
+      const x = list.find((y) => y.file.size > 0 && this.cacheRatio(y.file) < 1);
+      if (x) throw this.err('offline', 'آفلاین است؛ «' + x.file.name + '» کامل روی این کامپیوتر نیست');
+    }
     const total = list.reduce((a, x) => a + x.file.size, 0);
     const label = list.length === 1 ? list[0].file.name : `${list.length} files`;
     const j = this.addJob('download', label, total, async (job) => {
@@ -907,6 +1329,7 @@ class Engine {
 
   async shutdown() {
     clearTimeout(this.saveTimer);
+    this.stopReconnect();
     for (const j of this.jobs.values()) if (j.state === 'running') j.cancelled = true;
     await this.flush();
     if (this.login) await this.login.close().catch(() => {});

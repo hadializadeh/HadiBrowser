@@ -32,7 +32,10 @@
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
     swap: '<path d="M7 4v14M3 14l4 4 4-4M17 20V6M13 10l4-4 4 4"/>',
     cloud: '<path d="M7 18a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17 8.5 4.5 4.5 0 0 1 17.5 18z"/>',
+    cloudoff: '<path d="M7 18a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17 8.5 4.5 4.5 0 0 1 17.5 18z"/><path d="M4 4l16 16"/>',
     play: '<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>',
+    pin: '<path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7"/>',
+    unpin: '<path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7"/><path d="M4 4l16 16"/>',
     prev: '<path d="M15 6l-6 6 6 6"/>',
     next: '<path d="M9 6l6 6-6 6"/>'
   };
@@ -343,6 +346,38 @@
   // ---------------------------------------------------------------- main window
   const S = { folder: 'root', path: [], folders: [], files: [], tree: [], sel: new Set(), last: null, view: localStorage.getItem('hd.view') || 'grid', sort: { key: 'name', dir: 1 }, q: '', searching: false, jobs: [], showTr: false, status: null };
   let ui = {};
+  // v63 offline mode: the engine says `offline` in its state; a file with cached 0 (and some size) is not on this computer at all
+  const OFFMSG = 'آفلاین است؛ این فایل روی کامپیوتر نیست';
+  const isOff = () => !!(S.status && S.status.offline);
+  const unavailable = (f) => isOff() && !!f && f.size > 0 && !(f.cached > 0);
+  const offBlock = () => { if (!isOff()) return false; toast('آفلاین است؛ این کار فقط وقتی اینترنت وصل باشد ممکن است'); return true; };
+  // v63: the small mark next to a file name: green tick = completely on this computer, a ring = a part of it (the tooltip says how much)
+  // v64: a pinned file (kept by hand) also has a pin; a green tick + pin = complete and kept, a ring + pin = still coming
+  function cacheBadge(f) {
+    const c = Number(f.cached) || 0;
+    const pinned = !!f.pinned;
+    if (!(c > 0) && !pinned) return null;
+    const full = c >= 1 || (pinned && !(f.size > 0)); // an empty file has nothing to fetch
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    s.setAttribute('viewBox', '0 0 24 24');
+    let tip;
+    if (full) {
+      s.innerHTML = '<circle class="cbfill" cx="12" cy="12" r="10"/><path class="cbtick" d="M7.5 12.5l3 3 6-6.5"/>';
+      tip = pinned ? 'نگه داشته‌شده و کامل روی این کامپیوتر است (Pin)' : 'کامل روی این کامپیوتر است';
+    } else {
+      const L = 2 * Math.PI * 8;
+      s.innerHTML = `<circle class="cbring" cx="12" cy="12" r="8"/><circle class="cbarc" cx="12" cy="12" r="8" stroke-dasharray="${(L * c).toFixed(2)} ${L.toFixed(2)}" transform="rotate(-90 12 12)"/>`;
+      const pct = fa.format(Math.min(99, Math.max(0, Math.floor(c * 100))));
+      tip = pinned ? `Pin: در حال گرفتن، ${pct}٪ روی این کامپیوتر` : `${pct}٪ روی این کامپیوتر`;
+    }
+    return h('span', { class: 'cb ' + (full ? 'full' : 'part') + (pinned ? ' pinned' : ''), title: tip, role: 'img', 'aria-label': tip }, s, pinned ? h('span', { class: 'pinic' }, icon('pin')) : null);
+  }
+  // v64: a folder whose files are all pinned shows a pin (a part of them: a pale one)
+  function folderPinBadge(f) {
+    if (!f.pinned && !f.pinSome) return null;
+    const tip = f.pinned ? 'همهٔ فایل‌های این پوشه روی این کامپیوتر نگه داشته شده‌اند (Pin)' : 'بعضی از فایل‌های این پوشه روی این کامپیوتر نگه داشته شده‌اند (Pin)';
+    return h('span', { class: 'cb pinned' + (f.pinned ? '' : ' some'), title: tip, role: 'img', 'aria-label': tip }, h('span', { class: 'pinic' }, icon('pin')));
+  }
   const items = () => [...S.folders.map((f) => ({ kind: 'folder', id: f.id, o: f })), ...S.files.map((f) => ({ kind: 'file', id: f.id, o: f }))];
   const keyOf = (it) => it.kind[0] + ':' + it.id;
   const cmp = (a, b) => {
@@ -362,6 +397,10 @@
     ui.trBtn = h('button', { class: 'ghost ib tbtn', title: 'انتقال‌ها', onclick: () => { S.showTr = !S.showTr; renderJobs(); } }, icon('swap'), ui.badge);
     ui.viewBtn = h('button', { class: 'ghost ib', title: 'نمایش لیستی / شبکه‌ای', onclick: () => { S.view = S.view === 'grid' ? 'list' : 'grid'; localStorage.setItem('hd.view', S.view); render(); } });
     ui.crumbs = h('div', { class: 'crumbs' });
+    ui.banner = h('div', { class: 'offbar', hidden: true });
+    ui.up = btn('آپلود فایل', 'up', '', () => pickUpload(false));
+    ui.upf = btn('آپلود پوشه', 'upfolder', 'ghost', () => pickUpload(true));
+    ui.nf = btn('پوشهٔ جدید', 'newfolder', 'ghost', newFolder);
     ui.tree = h('aside');
     ui.main = h('main');
     ui.foot = h('footer');
@@ -369,15 +408,14 @@
     root.replaceChildren(
       h('header', {},
         h('div', { class: 'title' }, icon('cloud'), 'Hadi Drive'),
-        btn('آپلود فایل', 'up', '', () => pickUpload(false)),
-        btn('آپلود پوشه', 'upfolder', 'ghost', () => pickUpload(true)),
-        btn('پوشهٔ جدید', 'newfolder', 'ghost', newFolder),
+        ui.up, ui.upf, ui.nf,
         h('span', { class: 'sp' }),
         h('div', { class: 'search' }, icon('search'), search),
         h('button', { class: 'ghost ib', title: 'بارگذاری دوباره', onclick: async () => { try { await api('POST', '/api/reload'); } catch (e) { toast(e.message); } load(); } }, icon('refresh')),
         ui.viewBtn, ui.trBtn,
         h('button', { class: 'ghost ib', title: 'تنظیمات', onclick: settings }, icon('gear')),
         h('button', { class: 'ghost ib', title: 'قفل کردن', onclick: lockNow }, icon('lock'))),
+      ui.banner,
       ui.crumbs,
       h('div', { class: 'body' }, ui.tree, ui.main),
       ui.foot, ui.tr);
@@ -387,6 +425,49 @@
     load();
     loadTree();
     pollJobs();
+    watchOnline();
+  }
+
+  // ---- offline banner: «دوباره وصل شو» + a light check that removes the banner when the engine is online again
+  let reconnecting = false;
+  function renderBanner() {
+    if (!ui.banner) return;
+    const off = isOff();
+    ui.banner.hidden = !off;
+    ui.banner.replaceChildren();
+    if (!off) return;
+    ui.banner.title = (S.status && S.status.offlineReason) || '';
+    ui.reBtn = btn('دوباره وصل شو', 'refresh', '', reconnect);
+    ui.reBtn.disabled = reconnecting;
+    ui.banner.append(icon('cloudoff'), h('span', { class: 'sp', text: 'آفلاین هستی — فقط فایل‌های روی این کامپیوتر (✓) باز می‌شوند' }), ui.reBtn);
+  }
+  function applyOffline() {
+    const off = isOff();
+    for (const b of [ui.up, ui.upf, ui.nf]) if (b) b.disabled = off;
+  }
+  async function reconnect() {
+    if (reconnecting) return;
+    reconnecting = true;
+    renderBanner();
+    try {
+      const st = await api('POST', '/api/reconnect', {});
+      S.status = st;
+      if (!st.offline) { toast('دوباره آنلاین شدی'); reconnecting = false; await load(); loadTree(); return; }
+      toast(st.reconnectError ? 'هنوز وصل نشد: ' + st.reconnectError : 'هنوز وصل نشد');
+    } catch (e) { toast(e.message); }
+    reconnecting = false;
+    renderBanner();
+  }
+  let watchT = null;
+  function watchOnline() {
+    clearInterval(watchT);
+    watchT = setInterval(async () => {
+      if (!ui.main || !document.body.contains(ui.main) || !isOff() || reconnecting) return;
+      try {
+        const st = await api('GET', '/api/state');
+        if (!st.offline) { S.status = st; toast('دوباره آنلاین شدی'); load(); loadTree(); }
+      } catch { /* load() shows connection problems */ }
+    }, 8000);
   }
 
   async function load() {
@@ -413,7 +494,7 @@
     screen(h('div', { class: 'center' }, h('div', { class: 'card' }, h('h1', {}, icon('cloud'), 'Hadi Drive'), h('p', { class: 'err', text: 'موتور Hadi Drive بسته شد.' }), h('div', { class: 'row' }, btn('اجرای دوباره', 'refresh', '', () => { API = null; connect(); })))));
   }
 
-  function render() { renderCrumbs(); renderTree(); renderMain(); renderFoot(); }
+  function render() { renderBanner(); applyOffline(); renderCrumbs(); renderTree(); renderMain(); renderFoot(); }
   function renderCrumbs() {
     ui.crumbs.replaceChildren();
     if (S.searching) { ui.crumbs.append(h('span', { text: `نتایج جستجو برای «${S.q}»` })); return; }
@@ -473,7 +554,7 @@
       const el = e.target; const f = el._f; const kind = el._k;
       thumbQ.push(async () => {
         let b = await idb('readonly', (s) => s.get('t:' + f.id));
-        if (!b) { b = await makeThumb(f, kind); if (b) idb('readwrite', (s) => s.put(b, 't:' + f.id)); }
+        if (!b && !unavailable(f)) { b = await makeThumb(f, kind); if (b) idb('readwrite', (s) => s.put(b, 't:' + f.id)); }
         if (b && el.isConnected) { const u = URL.createObjectURL(b); const im = h('img', { src: u, alt: '' }); el.replaceChildren(im, ...(kind === 'video' ? [h('span', { class: 'play' }, icon('play'))] : [])); }
       });
       pumpThumbs();
@@ -499,12 +580,14 @@
       const f = it.o;
       const k = it.kind === 'folder' ? 'folder' : kindOf(f);
       const sub = it.kind === 'folder' ? dateText(f.created) : sizeText(f.size);
+      const badge = it.kind === 'file' ? cacheBadge(f) : folderPinBadge(f);
       const el = S.view === 'grid'
-        ? h('div', { class: 'item', draggable: true }, h('div', { class: 'th' }, icon(k === 'other' ? 'file' : k)), h('div', { class: 'nm', text: f.name, title: f.name + (f.path ? '\n' + f.path : '') }), h('div', { class: 'meta', text: sub }))
-        : h('div', { class: 'item', draggable: true }, h('span', { class: 'ico' }, icon(k === 'other' ? 'file' : k)), h('span', { class: 'nm', text: f.name, title: f.path || f.name }), h('span', { class: 'meta', text: it.kind === 'folder' ? '' : sizeText(f.size) }), h('span', { class: 'meta', text: dateText(f.mtime || f.created) }));
+        ? h('div', { class: 'item', draggable: true }, h('div', { class: 'th' }, icon(k === 'other' ? 'file' : k)), h('div', { class: 'nmw' }, h('span', { class: 'nm', text: f.name, title: f.name + (f.path ? '\n' + f.path : '') }), badge), h('div', { class: 'meta', text: sub }))
+        : h('div', { class: 'item', draggable: true }, h('span', { class: 'ico' }, icon(k === 'other' ? 'file' : k)), h('span', { class: 'nmw' }, h('span', { class: 'nm', text: f.name, title: f.path || f.name }), badge), h('span', { class: 'meta', text: it.kind === 'folder' ? '' : sizeText(f.size) }), h('span', { class: 'meta', text: dateText(f.mtime || f.created) }));
       el.dataset.k = keyOf(it);
+      if (it.kind === 'file' && unavailable(f)) el.classList.add('off');
       if (S.sel.has(keyOf(it))) el.classList.add('sel');
-      el.onclick = (e) => { e.stopPropagation(); select(it, e); };
+      el.onclick = (e) => { e.stopPropagation(); select(it, e); if (it.kind === 'file' && unavailable(f)) toast(OFFMSG); };
       el.ondblclick = () => open(it);
       el.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); if (!S.sel.has(keyOf(it))) { S.sel = new Set([keyOf(it)]); S.last = keyOf(it); refreshSel(); } menu(e.clientX, e.clientY); };
       el.ondragstart = (e) => { if (!S.sel.has(keyOf(it))) { S.sel = new Set([keyOf(it)]); refreshSel(); } e.dataTransfer.setData('application/x-hd-items', JSON.stringify(selected().map((x) => ({ kind: x.kind, id: x.id })))); e.dataTransfer.effectAllowed = 'move'; };
@@ -542,18 +625,25 @@
     closeMenu();
     const s = selected();
     const m = h('div', { id: 'menu' });
-    const add = (label, ic, fn, cls) => m.append(h('button', { class: cls || '', onclick: (e) => { e.stopPropagation(); closeMenu(); fn(); } }, icon(ic), label));
+    // block: the entry is disabled while offline (v63)
+    const add = (label, ic, fn, cls, block) => { const b = h('button', { class: cls || '', onclick: (e) => { e.stopPropagation(); closeMenu(); fn(); } }, icon(ic), label); if (block && isOff()) b.disabled = true; m.append(b); };
     if (!blank && s.length) {
-      if (s.length === 1) add('باز کردن', 'play', () => open(s[0]));
-      add('ذخیره روی کامپیوتر…', 'down', saveToPc);
-      if (s.length === 1) add('تغییر نام', 'edit', renameSel);
-      add('انتقال به…', 'move', moveSel);
+      const notHere = s.some((x) => x.kind === 'file' && x.o.size > 0 && !(x.o.cached >= 1)); // saving needs the whole file on this computer
+      if (s.length === 1) add('باز کردن', 'play', () => open(s[0]), '', s[0].kind === 'file' && unavailable(s[0].o));
+      add('ذخیره روی کامپیوتر…', 'down', saveToPc, '', notHere);
+      // v64: keep by hand on this computer (a background job) / take it off again (local, works offline too)
+      const needPin = s.some((x) => (x.kind === 'file' ? !x.o.pinned || (x.o.size > 0 && !(x.o.cached >= 1)) : !x.o.pinned));
+      const hasPin = s.some((x) => x.o.pinned || x.o.pinSome);
+      if (needPin) add('نگه داشتن روی این کامپیوتر', 'pin', pinSel, '', true);
+      if (hasPin) add('برداشتن از این کامپیوتر', 'unpin', unpinSel);
+      if (s.length === 1) add('تغییر نام', 'edit', renameSel, '', true);
+      add('انتقال به…', 'move', moveSel, '', true);
       m.append(h('hr'));
-      add('حذف', 'trash', delSel, 'bad');
+      add('حذف', 'trash', delSel, 'bad', true);
     } else {
-      add('آپلود فایل', 'up', () => pickUpload(false));
-      add('آپلود پوشه', 'upfolder', () => pickUpload(true));
-      add('پوشهٔ جدید', 'newfolder', newFolder);
+      add('آپلود فایل', 'up', () => pickUpload(false), '', true);
+      add('آپلود پوشه', 'upfolder', () => pickUpload(true), '', true);
+      add('پوشهٔ جدید', 'newfolder', newFolder, '', true);
     }
     document.body.append(m);
     m.style.left = Math.min(x, innerWidth - m.offsetWidth - 6) + 'px';
@@ -575,14 +665,16 @@
     document.body.append(m);
   });
   const run = async (fn) => { try { await fn(); } catch (e) { if (e.code === 'locked') return showLock(); toast(e.message); } await load(); loadTree(); };
-  async function newFolder() { const n = await ask('پوشهٔ جدید', '', 'پوشهٔ جدید'); if (n) run(() => api('POST', '/api/folder', { parent: S.folder, name: n })); }
-  async function renameSel() { const s = selected(); if (s.length !== 1) return; const n = await ask('تغییر نام', '', s[0].o.name); if (n) run(() => api('POST', '/api/rename', { kind: s[0].kind, id: s[0].id, name: n })); }
+  async function newFolder() { if (offBlock()) return; const n = await ask('پوشهٔ جدید', '', 'پوشهٔ جدید'); if (n) run(() => api('POST', '/api/folder', { parent: S.folder, name: n })); }
+  async function renameSel() { if (offBlock()) return; const s = selected(); if (s.length !== 1) return; const n = await ask('تغییر نام', '', s[0].o.name); if (n) run(() => api('POST', '/api/rename', { kind: s[0].kind, id: s[0].id, name: n })); }
   async function delSel() {
+    if (offBlock()) return;
     const s = selected(); if (!s.length) return;
     const ok = await sure('حذف', `${fa.format(s.length)} مورد برای همیشه از درایو حذف می‌شود (پوشه‌ها با همهٔ محتوایشان). ادامه می‌دهی؟`, 'حذف');
     if (ok) run(() => api('POST', '/api/delete', { items: s.map((x) => ({ kind: x.kind, id: x.id })) }));
   }
   function moveSel() {
+    if (offBlock()) return;
     const s = selected(); if (!s.length) return;
     const sel = h('select');
     sel.append(h('option', { value: 'root', text: 'درایو من' }));
@@ -594,6 +686,7 @@
   }
   async function saveToPc() {
     const s = selected(); if (!s.length) return;
+    if (isOff() && s.some((x) => x.kind === 'file' && x.o.size > 0 && !(x.o.cached >= 1))) { toast('آفلاین است؛ فقط فایل‌هایی که کامل روی این کامپیوتر هستند (✓) ذخیره می‌شوند'); return; }
     if (host && host.pickSaveDir) {
       const dir = await host.pickSaveDir();
       if (!dir) return;
@@ -603,8 +696,34 @@
     }
   }
 
+  // v64: Pin = keep the whole file (or every file of the folder) on this computer, in the encrypted cache
+  async function pinSel() {
+    if (offBlock()) return;
+    const s = selected(); if (!s.length) return;
+    try {
+      const r = await api('POST', '/api/pin', { items: s.map((x) => ({ kind: x.kind, id: x.id })) });
+      if (!r.files) toast('فایلی برای نگه داشتن نبود');
+      else if (!r.job) toast('همه از قبل کامل روی این کامپیوتر است');
+      else { toast('گرفتن فایل‌ها برای این کامپیوتر شروع شد'); S.showTr = true; pollJobs(); }
+      await refreshKeepSel();
+    } catch (e) { if (e.code === 'locked') return showLock(); toast(e.message); }
+  }
+  async function unpinSel() {
+    const s = selected(); if (!s.length) return;
+    const ok = await sure('برداشتن از این کامپیوتر', 'نسخهٔ رمزشدهٔ این فایل‌ها از این کامپیوتر پاک می‌شود. در درایو (تلگرام) می‌مانند و بعداً هم می‌توانی دوباره نگهشان داری. بدون اینترنت دیگر باز نمی‌شوند.', 'برداشتن');
+    if (!ok) return;
+    try {
+      const r = await api('POST', '/api/unpin', { items: s.map((x) => ({ kind: x.kind, id: x.id })) });
+      toast(r.unpinned ? `${fa.format(r.unpinned)} فایل از این کامپیوتر برداشته شد` : 'چیزی Pin نشده بود');
+      await refreshKeepSel();
+    } catch (e) { if (e.code === 'locked') return showLock(); toast(e.message); }
+  }
+  // reload the list without losing what is selected (used while a pin job fills in the marks)
+  async function refreshKeepSel() { const keep = new Set(S.sel); await load(); S.sel = keep; refreshSel(); }
+
   // ---------------------------------------------------------------- upload
   async function pickUpload(folder) {
+    if (offBlock()) return;
     if (host && host.pickFiles) {
       const paths = await (folder ? host.pickFolder() : host.pickFiles());
       if (paths && paths.length) startUpload(paths);
@@ -634,6 +753,7 @@
       depth = 0; m.classList.remove('dropping');
       if (!ext(e)) return;
       e.preventDefault();
+      if (offBlock()) return;
       const files = [...e.dataTransfer.files];
       if (host && host.pathsOf) { const paths = files.map((f) => host.pathsOf(f)).filter(Boolean); if (paths.length) startUpload(paths); }
       else uploadRaw(files);
@@ -646,6 +766,7 @@
     const raw = e.dataTransfer.getData('application/x-hd-items');
     if (!raw) return;
     e.preventDefault(); e.stopPropagation();
+    if (offBlock()) return;
     const its = JSON.parse(raw).filter((x) => x.id !== to);
     if (its.length) run(() => api('POST', '/api/move', { items: its, to }));
   }
@@ -655,6 +776,7 @@
   let idleCount = 0;
   const seenDone = new Set();
   let reloadT;
+  let lastPinLoad = 0;
   async function pollJobs() {
     idleCount = 0; // a new transfer keeps the loop alive
     if (polling) return;
@@ -665,6 +787,11 @@
       // a finished upload changes the folder: refresh the list once
       const fresh = S.jobs.filter((j) => j.kind === 'upload' && j.state === 'done' && !seenDone.has(j.id));
       if (fresh.length) { fresh.forEach((j) => seenDone.add(j.id)); clearTimeout(reloadT); reloadT = setTimeout(() => { load(); loadTree(); }, active ? 2500 : 200); }
+      // v64: a pin job fills in the ring / tick of its files: refresh the marks every few seconds, and once more when it ends
+      const pinning = S.jobs.some((j) => j.kind === 'pin' && (j.state === 'running' || j.state === 'queued'));
+      const pinEnded = S.jobs.filter((j) => j.kind === 'pin' && ['done', 'error', 'cancelled'].includes(j.state) && !seenDone.has(j.id));
+      if (pinEnded.length) { pinEnded.forEach((j) => seenDone.add(j.id)); lastPinLoad = Date.now(); refreshKeepSel(); }
+      else if (pinning && Date.now() - lastPinLoad > 4000) { lastPinLoad = Date.now(); refreshKeepSel(); }
       renderJobs();
       if (active) idleCount = 0; else if (++idleCount > 3) break;
       await sleep(active ? 900 : 1500);
@@ -681,7 +808,7 @@
     ui.tr.replaceChildren(h('h3', {}, h('span', { text: 'انتقال‌ها' }), btn('پاک کردن تمام‌شده‌ها', '', 'ghost', async () => { await api('POST', '/api/jobs/clear'); S.jobs = S.jobs.filter((j) => j.state === 'running' || j.state === 'queued'); renderJobs(); }), h('button', { class: 'ghost ib', onclick: () => { S.showTr = false; renderJobs(); } }, icon('x'))),
       S.jobs.length ? null : h('p', { class: 'meta', text: 'انتقالی نیست.' }),
       ...[...S.jobs].reverse().map((j) => h('div', { class: 'job' },
-        h('div', { class: 'top' }, icon(j.kind === 'upload' ? 'up' : 'down'), h('span', { class: 'nm', text: j.name, title: j.name }),
+        h('div', { class: 'top' }, icon(j.kind === 'upload' ? 'up' : j.kind === 'pin' ? 'pin' : 'down'), h('span', { class: 'nm', text: j.name, title: j.name }),
           j.state === 'running' || j.state === 'queued' ? h('button', { class: 'ghost ib', title: 'لغو', onclick: () => api('POST', '/api/jobs/cancel', { id: j.id }) }, icon('x')) : null),
         h('div', { class: 'bar' }, h('i', { style: `width:${Math.round(j.progress * 100)}%` })),
         h('div', { class: 'info' + (j.state === 'error' ? ' bad' : ''), text: `${names[j.state] || j.state} — ${sizeText(j.size)}${j.state === 'running' ? ' — ' + fa.format(Math.round(j.progress * 100)) + '٪' : ''}${j.error ? ' — ' + j.error : ''}` }))));
@@ -691,6 +818,7 @@
   function open(it) {
     if (it.kind === 'folder') return go(it.id);
     const f = it.o;
+    if (unavailable(f)) return toast(OFFMSG);
     const k = kindOf(f);
     if (k === 'other' || k === 'zip') return (S.sel = new Set([keyOf(it)]), saveToPc());
     const playable = S.files.filter((x) => ['image', 'video', 'audio'].includes(kindOf(x)) && kindOf(x) === (k === 'image' ? 'image' : kindOf(x)));
@@ -706,7 +834,8 @@
       title.textContent = cur.name + (same.length > 1 ? `  (${fa.format(i + 1)}/${fa.format(same.length)})` : '');
       body.replaceChildren();
       const url = fileUrl(cur.id);
-      if (k === 'image') body.append(h('img', { src: url, alt: cur.name }));
+      if (unavailable(cur)) body.append(h('p', { text: OFFMSG }));
+      else if (k === 'image') body.append(h('img', { src: url, alt: cur.name }));
       else if (k === 'video') body.append(h('video', { src: url, controls: true, autoplay: true }));
       else if (k === 'audio') body.append(h('audio', { src: url, controls: true, autoplay: true }));
       else if (k === 'pdf') body.append(h('iframe', { src: url }));
@@ -789,18 +918,26 @@
     const GB = 1024 * 1024 * 1024;
     const box = h('div', { class: 'cachebox' });
     const info = h('p', { class: 'meta', text: 'کش رمزشده: در حال خواندن…' });
+    const pinInfo = h('p', { class: 'meta pininfo' }); // v64: the pinned files are listed apart from the cache
     const sel = h('select', {});
     for (const [v, t] of [[0, 'خاموش'], [1, '۱ گیگابایت'], [5, '۵ گیگابایت'], [20, '۲۰ گیگابایت'], [50, '۵۰ گیگابایت'], [200, '۲۰۰ گیگابایت']]) sel.append(h('option', { value: String(v), text: t }));
+    const clearPins = btn('پاک کردن Pinها', 'unpin', 'ghost', async () => {
+      if (!(await sure('پاک کردن همهٔ Pinها', 'همهٔ فایل‌هایی که دستی روی این کامپیوتر نگه داشته‌ای از این کامپیوتر پاک می‌شوند (در درایو می‌مانند). بدون اینترنت دیگر باز نمی‌شوند.', 'پاک کردن'))) return;
+      try { show(await api('POST', '/api/cache/clear', { pins: true })); toast('Pinها پاک شد'); } catch (e) { toast(e.message); }
+    });
     const show = (c) => {
       const gb = Math.round(c.max / GB);
       if (![...sel.options].some((o) => +o.value === gb)) sel.append(h('option', { value: String(gb), text: fa.format(gb) + ' گیگابایت' }));
       sel.value = String(c.on ? gb : 0);
       info.textContent = c.on ? `کش رمزشده: ${sizeText(c.used)} از ${sizeText(c.max)} پر است (${fa.format(c.files)} تکه). فایل‌ها بدون رمزگشایی و فقط به همان شکلِ رمزشدهٔ تلگرام روی دیسک می‌مانند و بدون پسورد خوانده نمی‌شوند.` : 'کش خاموش است؛ هر بار فیلم دوباره از تلگرام خوانده می‌شود.';
+      const pn = c.pin || { files: 0, bytes: 0 };
+      pinInfo.textContent = pn.files ? `Pin: ${sizeText(pn.bytes)} (${fa.format(pn.files)} فایل). جدا از سقف کش است، با پر شدن کش یا «پاک کردن کش» پاک نمی‌شود و بدون اینترنت هم باز می‌شود.` : 'Pin: چیزی نگه داشته نشده. با راست‌کلیک روی فایل یا پوشه «نگه داشتن روی این کامپیوتر» را بزن.';
+      clearPins.disabled = !pn.files;
     };
     const load = async () => { try { show(await api('GET', '/api/cache')); } catch (e) { info.textContent = 'کش: ' + e.message; } };
     sel.onchange = async () => { try { show(await api('POST', '/api/cache/limit', { max: Number(sel.value) * GB })); toast('اندازهٔ کش عوض شد'); } catch (e) { toast(e.message); load(); } };
-    box.append(info, h('div', { class: 'row' }, h('span', { class: 'meta', text: 'حداکثر اندازهٔ کش:' }), sel,
-      btn('پاک کردن کش', 'x', 'ghost', async () => { try { show(await api('POST', '/api/cache/clear', {})); toast('کش پاک شد'); } catch (e) { toast(e.message); } })));
+    box.append(info, pinInfo, h('div', { class: 'row' }, h('span', { class: 'meta', text: 'حداکثر اندازهٔ کش:' }), sel,
+      btn('پاک کردن کش', 'x', 'ghost', async () => { try { show(await api('POST', '/api/cache/clear', {})); toast('کش پاک شد (Pinها می‌مانند)'); } catch (e) { toast(e.message); } }), clearPins));
     load();
     return box;
   }

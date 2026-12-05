@@ -324,6 +324,664 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     ok('index guard: a missing index stops the unlock, nothing is overwritten');
   }
 
+  // =====================================================================================================================
+  // v63: cache badge (`cached`) and offline mode. The network is simulated by a storage whose connect() fails like a dead internet.
+  // =====================================================================================================================
+  const { LocalBackend } = require('../src/backends/local');
+  const { OfflineBackend } = require('../src/backends/offline');
+  const { DriveIndex } = require('../src/index');
+  class Flaky {
+    constructor(inner, ctl) { this.inner = inner; this.ctl = ctl; this.kind = 'local'; }
+    async connect() {
+      if (this.ctl.authFail) throw new Error('نشست تلگرام منقضی شده؛ دوباره وارد شو');
+      if (this.ctl.down) throw Object.assign(new Error('getaddrinfo ENOTFOUND api.telegram.org'), { code: 'ENOTFOUND' });
+      return this.inner.connect();
+    }
+    close() { return this.inner.close(); }
+    getIndexRef() { return this.inner.getIndexRef(); }
+    getIndex() { if (this.ctl.hangIndex) return new Promise(() => {}); return this.inner.getIndex(); }
+    async putIndex(a, b) { this.ctl.writes++; return this.inner.putIndex(a, b); }
+    async putPart(a, b, c) { this.ctl.writes++; return this.inner.putPart(a, b, c); }
+    getRange(a, b, c) { return this.inner.getRange(a, b, c); }
+    async deleteParts(a) { this.ctl.writes++; return this.inner.deleteParts(a); }
+  }
+  const snap = (dir) => fs.readdirSync(dir).sort().map((n) => { const st = fs.statSync(path.join(dir, n)); return `${n}:${st.size}:${st.mtimeMs}`; }).join('|');
+  const isOffline = (x) => x && x.code === 'offline';
+  const rej = (fn, check) => assert.rejects(async () => fn(), check || isOffline);
+  async function makeDrive(name, extra, { unlockOnce = true } = {}) {
+    const ctl = { down: false, hangIndex: false, authFail: false, writes: 0 };
+    const dataDir = path.join(tmp, 'o-' + name);
+    const store = path.join(tmp, 'ostore-' + name);
+    const eng = mk(dataDir, { retryMs: 5, ...extra });
+    eng.makeBackend = (v) => new Flaky(new LocalBackend({ dir: v.dir }), ctl);
+    const pw = 'offline mode password';
+    await eng.setupLocal(store, pw);
+    if (unlockOnce) { await eng.lock(); eng.nextTry = 0; await eng.unlock(pw); } // from now on "this drive had an index"
+    return { eng, ctl, dataDir, store, pw, bk: path.join(dataDir, 'index-local.bin') };
+  }
+  const bigO = rnd(C.FRAME * 7 + 1234); // 8 frames = 3 parts = 3 cache pieces
+  const srcO = path.join(tmp, 'osrc');
+  fs.mkdirSync(srcO, { recursive: true });
+  fs.writeFileSync(path.join(srcO, 'secret-holiday-film.mp4'), bigO);
+  const mid = rnd(70000), never = rnd(70000), halfBytes = rnd(C.FRAME * 5), tax = rnd(3000);
+  fs.writeFileSync(path.join(srcO, 'cached-doc.bin'), mid);
+  fs.writeFileSync(path.join(srcO, 'never-read.bin'), never);
+  fs.writeFileSync(path.join(srcO, 'half-read.bin'), halfBytes); // 5 frames = 2 parts
+  fs.writeFileSync(path.join(srcO, 'tax-papers.pdf'), tax);
+  fs.writeFileSync(path.join(srcO, 'empty-one.txt'), '');
+  const putAll = async (eng) => { await eng.uploadPaths(fs.readdirSync(srcO).map((n) => path.join(srcO, n)), 'root'); await idle(eng); await eng.flush(); };
+  const fileOf = (eng, name) => eng.list('root').files.find((f) => f.name === name);
+
+  // ---- feature 1: the `cached` field (0 / part / 1), kept per file and dropped when the cache changes
+  {
+    const D = await makeDrive('cached');
+    const ec = D.eng;
+    await putAll(ec);
+    const cf = (n) => fileOf(ec, n).cached;
+    assert.strictEqual(cf('secret-holiday-film.mp4'), 0, 'nothing read yet: nothing cached');
+    assert.strictEqual(cf('empty-one.txt'), 0);
+    const rec = ec.index.file(fileOf(ec, 'secret-holiday-film.mp4').id);
+    await collect(ec.readPlain(rec, 0, 100)); // inside the first piece only
+    const part = cf('secret-holiday-film.mp4');
+    assert.ok(part > 0 && part < 1, 'one piece of three: ' + part);
+    assert.strictEqual(ec.search('secret-holiday').files[0].cached, part, 'search has the same field');
+    await collect(ec.readPlain(rec, 0, bigO.length - 1));
+    assert.strictEqual(cf('secret-holiday-film.mp4'), 1, 'all pieces: complete');
+    const names = [...ec.cacheScan().keys()];
+    ec.cacheDel(names[0]); // one piece gone -> the answer is not stale
+    const lost = cf('secret-holiday-film.mp4');
+    assert.ok(lost > 0 && lost < 1, 'a deleted piece lowers it: ' + lost);
+    await collect(ec.readPlain(rec, 0, bigO.length - 1));
+    assert.strictEqual(cf('secret-holiday-film.mp4'), 1);
+    ec.cacheClear();
+    assert.strictEqual(cf('secret-holiday-film.mp4'), 0, 'clearing the cache sets it to 0');
+    await collect(ec.readPlain(rec, 0, bigO.length - 1));
+    assert.strictEqual(cf('secret-holiday-film.mp4'), 1);
+    await ec.cacheSet(0); // cache off
+    assert.strictEqual(cf('secret-holiday-film.mp4'), 0, 'cache off: 0');
+    await collect(ec.readPlain(rec, 0, bigO.length - 1));
+    assert.strictEqual(cf('secret-holiday-film.mp4'), 0, 'cache off: nothing is kept');
+    await ec.cacheSet(5 * 1024 * 1024 * 1024);
+    // keys and prefixes never go to the page
+    const dump = JSON.stringify([ec.list('root'), ec.search('a')]);
+    assert.ok(!dump.includes(rec.key) && !dump.includes(rec.prefix) && !/"(key|prefix|parts|pf)"/.test(dump));
+    assert.ok(ec.list('root').folders.every((f) => f.cached === undefined));
+    // deleting a file drops its pieces (and the ratio)
+    await collect(ec.readPlain(rec, 0, bigO.length - 1));
+    assert.ok(ec.cacheInfo().files > 0);
+    await ec.remove([{ kind: 'file', id: rec.id }]);
+    assert.strictEqual(ec.cacheInfo().files, 0, 'delete removes the cached pieces');
+    await ec.shutdown();
+    ok('cached field: 0, part, 1; follows put / delete / clear / off; no keys in the answer; delete drops the pieces');
+  }
+
+  // ---- feature 2.1: the local copy of the index is exactly what is in the storage, encrypted
+  {
+    const D = await makeDrive('bk');
+    await putAll(D.eng);
+    await D.eng.mkdir('root', 'Private Folder Name');
+    await D.eng.flush();
+    const raw = fs.readFileSync(D.bk);
+    for (const w of ['secret-holiday-film', 'tax-papers', 'Private Folder', 'never-read', '"folders"', '"files"']) assert.ok(!raw.includes(Buffer.from(w)), 'plaintext in the copy: ' + w);
+    const n = raw.readUInt16BE(4);
+    assert.ok(raw.subarray(6, 6 + n).equals(Buffer.from(fs.readFileSync(path.join(D.store, 'index.salt'), 'utf8'), 'base64')), 'its salt = the storage salt');
+    assert.ok(raw.subarray(6 + n).equals(fs.readFileSync(path.join(D.store, 'index.bin'))), 'its blob = the very bytes of the storage');
+    assert.ok(DriveIndex.open(D.eng.keys.index, raw.subarray(6 + n)).stats().files === 6, 'opens with the key of the password');
+    assert.throws(() => DriveIndex.open(rnd(32), raw.subarray(6 + n)), 'a wrong key does not open it');
+    if (process.platform !== 'win32') assert.strictEqual(fs.statSync(D.bk).mode & 0o777, 0o600);
+    const left = fs.readdirSync(D.dataDir).filter((x) => x.startsWith('index-local'));
+    assert.ok(left.every((x) => x === 'index-local.bin' || x === 'index-local.prev') && left.length <= 2, 'no temporary leftovers, at most 2 copies: ' + left);
+    await D.eng.mkdir('root', 'Another');
+    await D.eng.flush();
+    const raw2 = fs.readFileSync(D.bk);
+    assert.ok(!raw2.equals(raw) && raw2.subarray(6 + raw2.readUInt16BE(4)).equals(fs.readFileSync(path.join(D.store, 'index.bin'))), 'every save refreshes the copy');
+    // read from Telegram again (unlock) rewrites it too
+    await D.eng.lock(); fs.rmSync(D.bk); D.eng.nextTry = 0;
+    await D.eng.unlock(D.pw);
+    assert.ok(fs.readFileSync(D.bk).subarray(6 + raw2.readUInt16BE(4)).equals(fs.readFileSync(path.join(D.store, 'index.bin'))), 'unlock writes it');
+    // refresh() (a change made on another computer) too
+    const other = mk(path.join(tmp, 'o-bk-pc2'));
+    await other.setupLocal(D.store, D.pw, { secretKey: fs.readFileSync(path.join(D.dataDir, 'secret.key'), 'utf8').trim() });
+    await other.mkdir('root', 'ByOther');
+    await D.eng.reload();
+    assert.ok(fs.readFileSync(D.bk).subarray(6 + raw2.readUInt16BE(4)).equals(fs.readFileSync(path.join(D.store, 'index.bin'))), 'refresh writes it');
+    await other.shutdown(); await D.eng.shutdown();
+    ok('offline copy of the index: the same encrypted bytes as the storage, no names, 0600, atomic, refreshed on save / unlock / refresh');
+  }
+
+  // ---- feature 2.2 + 2.3: no network -> opens from the copy; cached files play, the rest say "offline"; nothing changes
+  {
+    const D = await makeDrive('off');
+    const eng = D.eng;
+    await putAll(eng);
+    const docs = await eng.mkdir('root', 'Docs');
+    const movie = eng.index.file(fileOf(eng, 'secret-holiday-film.mp4').id);
+    const doc = eng.index.file(fileOf(eng, 'cached-doc.bin').id);
+    const half = eng.index.file(fileOf(eng, 'half-read.bin').id);
+    const nev = eng.index.file(fileOf(eng, 'never-read.bin').id);
+    await collect(eng.readPlain(movie, 0, bigO.length - 1));
+    await collect(eng.readPlain(doc, 0, doc.size - 1));
+    await collect(eng.readPlain(half, 0, 100)); // only its first part
+    await eng.flush();
+    await eng.lock(); D.ctl.down = true; eng.nextTry = 0;
+    await assert.rejects(eng.unlock('wrong password!!'), (x) => x.code === 'wrong-password'); // the password is still checked
+    eng.nextTry = 0;
+    assert.strictEqual(eng.state(), 'locked');
+    const st = await eng.unlock(D.pw);
+    assert.strictEqual(st.state, 'ready'); assert.strictEqual(st.offline, true); assert.strictEqual(eng.status().offline, true);
+    assert.ok(eng.backend instanceof OfflineBackend);
+    const names = eng.list('root').files.map((f) => f.name).sort();
+    assert.deepStrictEqual(names, ['cached-doc.bin', 'empty-one.txt', 'half-read.bin', 'never-read.bin', 'secret-holiday-film.mp4', 'tax-papers.pdf']);
+    assert.strictEqual(fileOf(eng, 'secret-holiday-film.mp4').cached, 1);
+    assert.strictEqual(fileOf(eng, 'never-read.bin').cached, 0);
+    assert.ok(fileOf(eng, 'half-read.bin').cached > 0 && fileOf(eng, 'half-read.bin').cached < 1);
+    assert.strictEqual(eng.search('half').files.length, 1); assert.strictEqual(eng.tree().length, 1);
+    // playing
+    assert.deepStrictEqual(await collect(eng.readPlain(movie, 0, bigO.length - 1)), bigO);
+    assert.deepStrictEqual(await collect(eng.readPlain(movie, C.FRAME * 3, C.FRAME * 5)), bigO.subarray(C.FRAME * 3, C.FRAME * 5 + 1));
+    assert.deepStrictEqual(await collect(eng.readPlain(doc, 0, doc.size - 1)), mid);
+    assert.deepStrictEqual(await collect(eng.readPlain(half, 5, 99)), halfBytes.subarray(5, 100));
+    await rej(() => collect(eng.readPlain(half, 0, halfBytes.length - 1))); // the part that was never read
+    await rej(() => collect(eng.readPlain(nev, 0, 10)));
+    // the HTTP side: 206 from the cache, 503 + Persian message otherwise
+    const tk = crypto.randomBytes(24).toString('hex');
+    const srv = createServer({ engine: eng, token: tk, port: 0, onQuit() {} });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const pt = srv.address().port;
+    const get = (method, p, headers = {}, body) => new Promise((resolve, reject) => {
+      const r = http.request({ host: '127.0.0.1', port: pt, method, path: p, headers: { host: `127.0.0.1:${pt}`, 'x-hd-token': tk, ...headers } }, (res) => {
+        const parts = []; res.on('data', (c) => parts.push(c)); res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(parts) }));
+      });
+      r.on('error', reject); if (body) r.write(body); r.end();
+    });
+    const g1 = await get('GET', `/api/file/${movie.id}`, { range: 'bytes=10-99' });
+    assert.strictEqual(g1.status, 206); assert.deepStrictEqual(g1.body, bigO.subarray(10, 100));
+    assert.deepStrictEqual((await get('GET', `/api/file/${doc.id}`)).body, mid);
+    const g2 = await get('GET', `/api/file/${nev.id}`);
+    assert.strictEqual(g2.status, 503);
+    const j2 = JSON.parse(g2.body);
+    assert.strictEqual(j2.error, 'offline'); assert.ok(j2.message.includes('آفلاین است'));
+    const g3 = await get('POST', '/api/folder', { 'content-type': 'application/json' }, Buffer.from(JSON.stringify({ parent: 'root', name: 'nope' })));
+    assert.strictEqual(g3.status, 503); assert.strictEqual(JSON.parse(g3.body).error, 'offline');
+    assert.strictEqual(JSON.parse((await get('GET', '/api/state')).body).offline, true);
+    srv.close();
+    // nothing may change: no mutation, no save, the storage is not touched
+    const before = snap(D.store); const listBefore = JSON.stringify(eng.list('root')); const w0 = D.ctl.writes;
+    const outDir = path.join(tmp, 'o-out');
+    await rej(() => eng.mkdir('root', 'X'));
+    await rej(() => eng.rename('file', nev.id, 'renamed'));
+    await rej(() => eng.move([{ kind: 'file', id: nev.id }], docs.id));
+    await rej(() => eng.remove([{ kind: 'file', id: nev.id }]));
+    await rej(() => eng.uploadPaths([path.join(srcO, 'never-read.bin')], 'root'));
+    await rej(() => eng.uploadStream(null, 'root', 'x'));
+    await rej(() => eng.changePassword(D.pw, 'another long password'));
+    await rej(() => eng.exportTo([{ kind: 'file', id: nev.id }], outDir)); // not in the cache
+    await rej(() => eng.exportTo([{ kind: 'file', id: half.id }], outDir)); // only partly
+    const jid = eng.exportTo([{ kind: 'file', id: movie.id }], outDir); // completely in the cache: possible
+    await idle(eng);
+    assert.strictEqual(eng.jobs.get(jid).state, 'done');
+    assert.deepStrictEqual(fs.readFileSync(path.join(outDir, 'secret-holiday-film.mp4')), bigO);
+    await rej(() => eng.saveIndex().then(() => { throw new Error('should not be called'); }), (x) => true); // never writes
+    assert.strictEqual(eng.dirty, false);
+    assert.strictEqual(snap(D.store), before, 'the storage is untouched'); assert.strictEqual(D.ctl.writes, w0);
+    assert.strictEqual(JSON.stringify(eng.list('root')), listBefore, 'the index is untouched');
+    // lock wipes the memory (as before) and stops the reconnect timer
+    await eng.lock();
+    assert.strictEqual(eng.state(), 'locked'); assert.strictEqual(eng.keys, null); assert.strictEqual(eng.index, null); assert.strictEqual(eng.vault, null);
+    assert.strictEqual(eng.offline, false); assert.strictEqual(eng.reconnectTimer, null);
+    await eng.shutdown();
+    ok('offline: opens with the password, lists, plays what is cached (HTTP 206 / 503), every change refused, storage and index untouched');
+  }
+
+  // ---- the 2-step code (and the password) are still needed offline
+  {
+    const D = await makeDrive('totp');
+    const eng = D.eng;
+    let clock = Date.now();
+    eng.now = () => clock;
+    const tick = () => { clock += 30000; };
+    const t = eng.totpStart();
+    await eng.totpEnable(totp.codeAt(t.secret, totp.stepNow(clock)));
+    await eng.lock(); eng.nextTry = 0; D.ctl.down = true;
+    await assert.rejects(eng.unlock(D.pw), (x) => x.code === 'totp-required');
+    await assert.rejects(eng.unlock(D.pw, undefined, '123456'), (x) => x.code === 'totp-wrong');
+    eng.nextTry = 0; tick();
+    const c = totp.codeAt(t.secret, totp.stepNow(clock));
+    assert.strictEqual((await eng.unlock(D.pw, undefined, c)).offline, true);
+    await eng.lock(); eng.nextTry = 0;
+    await assert.rejects(eng.unlock(D.pw, undefined, c), (x) => x.code === 'totp-wrong'); // a used code is refused offline too
+    eng.nextTry = 0; tick();
+    await assert.rejects(eng.unlock('wrong password here', undefined, totp.codeAt(t.secret, totp.stepNow(clock))), (x) => x.code === 'wrong-password');
+    assert.strictEqual(eng.state(), 'locked');
+    await eng.shutdown();
+    ok('offline keeps the password, Secret Key and 2-step code requirements');
+  }
+
+  // ---- no copy / no network: the old behaviour (an error), an empty index is never made
+  {
+    const D = await makeDrive('nobk');
+    await putAll(D.eng);
+    await D.eng.lock(); D.eng.nextTry = 0;
+    const bkFiles = () => fs.readdirSync(D.dataDir).filter((x) => x.startsWith('index-local'));
+    for (const f of bkFiles()) fs.rmSync(path.join(D.dataDir, f));
+    D.ctl.down = true;
+    const before = snap(D.store); const writes0 = D.ctl.writes;
+    await assert.rejects(D.eng.unlock(D.pw), (x) => x.code === 'offline');
+    assert.strictEqual(D.eng.state(), 'locked'); assert.ok(!D.eng.status().offline);
+    D.eng.nextTry = 0;
+    fs.writeFileSync(D.bk, rnd(500)); // a damaged copy
+    await assert.rejects(D.eng.unlock(D.pw), (x) => x.code === 'offline');
+    fs.writeFileSync(D.bk, Buffer.concat([Buffer.from('HDL1'), Buffer.from([0, 18]), rnd(18), rnd(400)])); // looks right, does not open
+    await assert.rejects(D.eng.unlock(D.pw), (x) => x.code === 'offline');
+    assert.strictEqual(D.eng.state(), 'locked'); assert.strictEqual(snap(D.store), before, 'no empty index was written anywhere'); assert.strictEqual(D.ctl.writes, writes0);
+    // a drive that never had an index opened (vault.hadIndex is false) is not opened offline, even with a real copy
+    const N = await makeDrive('new', {}, { unlockOnce: false });
+    assert.ok(fs.existsSync(N.bk)); await N.eng.lock(); N.eng.nextTry = 0; N.ctl.down = true;
+    await assert.rejects(N.eng.unlock(N.pw), (x) => x.code === 'offline');
+    // Telegram answering "your session expired" is not offline: the old error stays, the copy is not used
+    const A = await makeDrive('auth');
+    await A.eng.lock(); A.eng.nextTry = 0; A.ctl.authFail = true;
+    await assert.rejects(A.eng.unlock(A.pw), (x) => x.code === 'offline' && /منقضی/.test(x.message));
+    assert.strictEqual(A.eng.state(), 'locked'); assert.ok(!A.eng.status().offline);
+    // a hanging Telegram (the index never arrives) -> timeout -> offline from the copy
+    const H = await makeDrive('hang', { netTimeout: 150, indexTimeout: 150 });
+    await H.eng.lock(); H.eng.nextTry = 0; H.ctl.hangIndex = true;
+    assert.strictEqual((await H.eng.unlock(H.pw)).offline, true);
+    for (const x of [D, N, A, H]) await x.eng.shutdown();
+    ok('no copy / damaged copy / never-opened drive: the old "offline" error, nothing written; auth errors are not offline; timeouts are');
+  }
+
+  // ---- coming back online: Telegram's index wins, the v60 guard still holds, the timer does it by itself
+  {
+    const D = await makeDrive('back');
+    const eng = D.eng;
+    await putAll(eng);
+    await eng.lock(); eng.nextTry = 0; D.ctl.down = true;
+    assert.strictEqual((await eng.unlock(D.pw)).offline, true);
+    assert.ok(eng.reconnectTimer, 'a reconnect timer is running');
+    // meanwhile another computer changes the drive
+    const other = mk(path.join(tmp, 'o-back-pc2'));
+    await other.setupLocal(D.store, D.pw, { secretKey: fs.readFileSync(path.join(D.dataDir, 'secret.key'), 'utf8').trim() });
+    await other.mkdir('root', 'FromOtherPC');
+    // still no internet: the button says so and nothing changes
+    let st = await eng.goOnline();
+    assert.strictEqual(st.offline, true); assert.ok(st.reconnectError && st.reconnectError.length > 0);
+    assert.ok(!eng.list('root').folders.some((f) => f.name === 'FromOtherPC'));
+    // internet is back but the index message is not found: stay offline, keep the copy's index, write nothing
+    D.ctl.down = false;
+    const idxf = path.join(D.store, 'index.bin'); const keep = fs.readFileSync(idxf); fs.rmSync(idxf);
+    st = await eng.goOnline();
+    assert.strictEqual(st.offline, true); assert.ok(!fs.existsSync(idxf), 'no empty index was written');
+    assert.strictEqual(eng.list('root').files.length, 6);
+    fs.writeFileSync(idxf, keep);
+    // now it works: back online, Telegram's index is the one that is used
+    st = await eng.goOnline();
+    assert.strictEqual(st.offline, false);
+    assert.ok(!(eng.backend instanceof OfflineBackend)); assert.strictEqual(eng.reconnectTimer, null);
+    assert.ok(eng.list('root').folders.some((f) => f.name === 'FromOtherPC'), 'the index of Telegram won');
+    await eng.mkdir('root', 'AfterReturn'); // changes are possible again
+    assert.ok(eng.list('root').folders.some((f) => f.name === 'AfterReturn'));
+    assert.ok(fs.readFileSync(D.bk).subarray(6 + fs.readFileSync(D.bk).readUInt16BE(4)).equals(fs.readFileSync(idxf)), 'the copy follows again');
+    const f1 = await eng.uploadPaths([path.join(srcO, 'tax-papers.pdf')], 'root'); await idle(eng); assert.strictEqual(eng.jobs.get(f1[0]).state, 'done');
+    // the 30-second timer (here 120 ms) does it by itself
+    const T = await makeDrive('auto', { reconnectMs: 120 });
+    await T.eng.lock(); T.eng.nextTry = 0; T.ctl.down = true;
+    assert.strictEqual((await T.eng.unlock(T.pw)).offline, true);
+    T.ctl.down = false;
+    for (let i = 0; i < 100 && T.eng.offline; i++) await wait(50);
+    assert.strictEqual(T.eng.offline, false, 'it went online by itself'); assert.strictEqual(T.eng.reconnectTimer, null);
+    await other.shutdown(); await eng.shutdown(); await T.eng.shutdown();
+    ok('back online: the button and the timer reconnect, Telegram wins, a missing index keeps it offline, changes work again');
+  }
+
+  // ---- a new password re-writes (or removes) the old copy; the old password never opens it
+  {
+    const D = await makeDrive('pw');
+    await putAll(D.eng);
+    const old = fs.readFileSync(D.bk);
+    const oldKeys = await D.eng.keysFor(D.pw, old.subarray(6, 6 + old.readUInt16BE(4)), fs.readFileSync(path.join(D.dataDir, 'secret.key'), 'utf8').trim());
+    D.eng.nextTry = 0;
+    await D.eng.changePassword(D.pw, 'brand new offline password');
+    const now = fs.readFileSync(D.bk);
+    assert.ok(!now.equals(old)); assert.ok(!fs.existsSync(path.join(D.dataDir, 'index-local.prev')), 'no copy of the old password is left');
+    const blob = now.subarray(6 + now.readUInt16BE(4));
+    assert.ok(DriveIndex.open(D.eng.keys.index, blob).stats().files === 6);
+    assert.throws(() => DriveIndex.open(oldKeys.index, blob), 'the old key does not open the new copy');
+    await D.eng.lock(); D.eng.nextTry = 0; D.ctl.down = true;
+    await assert.rejects(D.eng.unlock(D.pw), (x) => x.code === 'wrong-password');
+    D.eng.nextTry = 0;
+    const st = await D.eng.unlock('brand new offline password');
+    assert.strictEqual(st.offline, true); assert.strictEqual(D.eng.list('root').files.length, 6);
+    await D.eng.shutdown();
+    ok('password change: the local copy is re-written with the new key, no copy of the old one stays');
+  }
+
+  // =====================================================================================================================
+  // v64: pin (keep a file / folder on this computer by hand)
+  // =====================================================================================================================
+  const allFilesUnder = (dir) => { const out = []; const walk = (d) => { for (const n of fs.readdirSync(d)) { const p = path.join(d, n); if (fs.statSync(p).isDirectory()) walk(p); else out.push(p); } }; walk(dir); return out; };
+  const GB5 = 5 * 1024 * 1024 * 1024;
+  const pinJobs = (eng) => eng.jobList().filter((j) => j.kind === 'pin');
+  const recOf = (eng, name) => eng.index.file(fileOf(eng, name).id);
+
+  // ---- pin: a background job fetches every piece; the list of pins is kept in the encrypted vault
+  {
+    const D = await makeDrive('pin1');
+    const ep = D.eng;
+    await putAll(ep);
+    let film = fileOf(ep, 'secret-holiday-film.mp4');
+    assert.strictEqual(film.pinned, false); assert.strictEqual(film.cached, 0);
+    const r = await ep.pin([{ kind: 'file', id: film.id }]);
+    assert.ok(r.job && r.files === 1);
+    await idle(ep);
+    const jb = pinJobs(ep)[0];
+    assert.strictEqual(jb.kind, 'pin'); assert.strictEqual(jb.state, 'done'); assert.ok(jb.progress > 0.999, 'progress reaches 100 %: ' + jb.progress);
+    film = fileOf(ep, 'secret-holiday-film.mp4');
+    assert.strictEqual(film.pinned, true); assert.strictEqual(film.cached, 1);
+    assert.strictEqual(ep.search('holiday').files[0].pinned, true, 'search has the field too');
+    let ci = ep.cacheInfo();
+    assert.strictEqual(ci.pin.files, 1); assert.strictEqual(ci.pin.segs, 3); assert.strictEqual(ci.pin.bytes, C.encryptedSize(bigO.length));
+    assert.strictEqual(ci.used, 0, 'pinned pieces do not count against the cache limit'); assert.strictEqual(ci.files, 0);
+    assert.deepStrictEqual(ep.vault.pins, [film.id]); assert.strictEqual(ep.status().pins, 1);
+    // pinning what is already complete starts nothing
+    assert.strictEqual((await ep.pin([{ kind: 'file', id: film.id }])).job, null);
+    assert.strictEqual(pinJobs(ep).length, 1);
+    // the pins survive lock / unlock (they are in the vault)
+    await ep.lock(); ep.nextTry = 0; await ep.unlock(D.pw);
+    film = fileOf(ep, 'secret-holiday-film.mp4');
+    assert.strictEqual(film.pinned, true); assert.strictEqual(film.cached, 1); assert.strictEqual(ep.cacheInfo().pin.bytes, ci.pin.bytes);
+    assert.strictEqual(pinJobs(ep).length, 1, 'nothing is missing: unlock starts no new job');
+    await ep.shutdown();
+    ok('pin: a background job with progress fetches every piece; counted apart from the cache; kept in the vault over lock / unlock');
+  }
+
+  // ---- clearing the cache, turning it off, and a full cache never remove pinned pieces
+  {
+    const D = await makeDrive('pin2');
+    const ep = D.eng;
+    await putAll(ep);
+    const film = fileOf(ep, 'secret-holiday-film.mp4');
+    await ep.pin([{ kind: 'file', id: film.id }]); await idle(ep);
+    const pinBytes = ep.cacheInfo().pin.bytes;
+    // read an unpinned file: it is normal cache; clearing the cache removes it and keeps the pin
+    const doc = recOf(ep, 'cached-doc.bin');
+    await collect(ep.readPlain(doc, 0, doc.size - 1));
+    assert.strictEqual(fileOf(ep, 'cached-doc.bin').cached, 1);
+    ep.cacheClear();
+    assert.strictEqual(fileOf(ep, 'cached-doc.bin').cached, 0, 'the normal cache is cleared');
+    assert.strictEqual(fileOf(ep, 'secret-holiday-film.mp4').cached, 1, 'the pin is not');
+    assert.strictEqual(ep.cacheInfo().pin.bytes, pinBytes);
+    // cache off (limit 0): pins stay, and the pinned file plays without Telegram
+    await ep.cacheSet(0);
+    assert.strictEqual(ep.cacheInfo().on, false);
+    assert.strictEqual(fileOf(ep, 'secret-holiday-film.mp4').cached, 1); assert.strictEqual(ep.cacheInfo().pin.bytes, pinBytes);
+    const hidden = D.store + '-hidden';
+    fs.renameSync(D.store, hidden);
+    assert.deepStrictEqual(await collect(ep.readPlain(recOf(ep, 'secret-holiday-film.mp4'), 0, bigO.length - 1)), bigO);
+    fs.renameSync(hidden, D.store);
+    await collect(ep.readPlain(doc, 0, doc.size - 1));
+    assert.strictEqual(fileOf(ep, 'cached-doc.bin').cached, 0, 'cache off: unpinned files are not kept');
+    // a small limit that is filled up many times over: the cache is trimmed, the pin is not
+    const cap = C.FRAME_ENC * 4;
+    await ep.cacheSet(cap);
+    let totalEnc = 0;
+    for (const n of ['cached-doc.bin', 'never-read.bin', 'half-read.bin', 'tax-papers.pdf']) { const rec = recOf(ep, n); totalEnc += C.encryptedSize(rec.size); await collect(ep.readPlain(rec, 0, rec.size - 1)); }
+    const ci = ep.cacheInfo();
+    assert.ok(totalEnc > cap * 1.5, 'more than the limit was read: ' + totalEnc);
+    assert.ok(ci.used <= cap && ci.used < totalEnc, 'the normal cache is trimmed: ' + ci.used);
+    assert.strictEqual(ci.pin.bytes, pinBytes); assert.strictEqual(ci.pin.segs, 3);
+    assert.strictEqual(fileOf(ep, 'secret-holiday-film.mp4').cached, 1);
+    assert.strictEqual(fs.readdirSync(path.join(D.dataDir, 'cache')).length, ci.files + ci.pin.segs, 'on disk: normal pieces + pinned pieces');
+    // a smaller limit later never touches them either (the pins alone are bigger than the limit)
+    await ep.cacheSet(C.FRAME_ENC);
+    assert.ok(pinBytes > C.FRAME_ENC);
+    assert.strictEqual(ep.cacheInfo().pin.bytes, pinBytes); assert.strictEqual(fileOf(ep, 'secret-holiday-film.mp4').cached, 1);
+    await ep.shutdown();
+    ok('pin: clearing the cache, cache off and a full cache (trim) never remove pinned pieces; the pin is not part of the limit');
+  }
+
+  // ---- unpin: the pieces go from this computer, the file stays in the drive
+  {
+    const D = await makeDrive('pin3');
+    const ep = D.eng;
+    await putAll(ep);
+    const film = fileOf(ep, 'secret-holiday-film.mp4');
+    await ep.pin([{ kind: 'file', id: film.id }]); await idle(ep);
+    await collect(ep.readPlain(recOf(ep, 'cached-doc.bin'), 0, 69999)); // some normal cache next to it
+    const normal = ep.cacheInfo().files;
+    assert.ok(normal > 0);
+    assert.deepStrictEqual(await ep.unpin([{ kind: 'file', id: fileOf(ep, 'never-read.bin').id }]), { unpinned: 0 });
+    assert.deepStrictEqual(await ep.unpin([{ kind: 'file', id: film.id }]), { unpinned: 1 });
+    const f = fileOf(ep, 'secret-holiday-film.mp4');
+    assert.strictEqual(f.pinned, false); assert.strictEqual(f.cached, 0);
+    assert.deepStrictEqual(ep.vault.pins, []);
+    const ci = ep.cacheInfo();
+    assert.strictEqual(ci.pin.bytes, 0); assert.strictEqual(ci.pin.files, 0); assert.strictEqual(ci.files, normal, 'the normal cache is not touched');
+    assert.strictEqual(fs.readdirSync(path.join(D.dataDir, 'cache')).length, normal, 'the pieces are gone from the disk');
+    assert.deepStrictEqual(await collect(ep.readPlain(recOf(ep, 'secret-holiday-film.mp4'), 0, bigO.length - 1)), bigO, 'the file is still in the drive');
+    // the pin is also gone after lock / unlock
+    await ep.lock(); ep.nextTry = 0; await ep.unlock(D.pw);
+    assert.strictEqual(fileOf(ep, 'secret-holiday-film.mp4').pinned, false);
+    await ep.shutdown();
+    ok('unpin: the pieces are removed from this computer, the normal cache is untouched, the file stays in the drive');
+  }
+
+  // ---- folders: all files below; a file deleted from the drive loses its pin
+  {
+    const D = await makeDrive('pin4');
+    const ep = D.eng;
+    const srcT = path.join(tmp, 'osrc-trip'); fs.mkdirSync(srcT, { recursive: true });
+    fs.writeFileSync(path.join(srcT, 'one.bin'), rnd(C.FRAME * 4 + 9)); fs.writeFileSync(path.join(srcT, 'two.bin'), rnd(3000)); fs.writeFileSync(path.join(srcT, 'zero.txt'), '');
+    const trip = await ep.mkdir('root', 'Trip');
+    const sub = await ep.mkdir(trip.id, 'Inner');
+    await ep.uploadPaths([path.join(srcT, 'one.bin'), path.join(srcT, 'zero.txt')], trip.id);
+    await ep.uploadPaths([path.join(srcT, 'two.bin')], sub.id); await idle(ep); await ep.flush();
+    const tripFolder = () => ep.list('root').folders.find((x) => x.name === 'Trip');
+    assert.strictEqual(tripFolder().pinned, false); assert.ok(!tripFolder().pinSome);
+    const r = await ep.pin([{ kind: 'folder', id: trip.id }]);
+    assert.strictEqual(r.files, 3); await idle(ep);
+    const one = ep.list(trip.id).files.find((x) => x.name === 'one.bin'); const zero = ep.list(trip.id).files.find((x) => x.name === 'zero.txt'); const two = ep.list(sub.id).files[0];
+    assert.ok([one, zero, two].every((x) => x.pinned === true), 'every file below the folder is pinned');
+    assert.strictEqual(one.cached, 1); assert.strictEqual(two.cached, 1);
+    assert.strictEqual(tripFolder().pinned, true);
+    assert.strictEqual(ep.vault.pins.length, 3);
+    await ep.unpin([{ kind: 'file', id: two.id }]);
+    assert.strictEqual(tripFolder().pinned, false); assert.strictEqual(tripFolder().pinSome, true);
+    // delete one pinned file: its pin and its pieces go at once
+    await ep.remove([{ kind: 'file', id: one.id }]); await wait(50);
+    assert.ok(!ep.vault.pins.includes(one.id) && !ep.isPinned(one.id));
+    assert.strictEqual(ep.cacheInfo().pin.bytes, 0); assert.strictEqual(fs.readdirSync(path.join(D.dataDir, 'cache')).length, 0);
+    // delete the folder: the other pin goes too
+    await ep.remove([{ kind: 'folder', id: trip.id }]);
+    assert.deepStrictEqual(ep.vault.pins, []);
+    await ep.shutdown();
+    ok('pin on a folder: all files below, folder state (all / some); a deleted file or folder loses its pin and its pieces');
+  }
+
+  // ---- a file deleted on ANOTHER computer loses its pin here too
+  {
+    const D = await makeDrive('pin5');
+    await putAll(D.eng);
+    const other = mk(path.join(tmp, 'o-pin5-pc2'));
+    await other.setupLocal(D.store, D.pw, { secretKey: fs.readFileSync(path.join(D.dataDir, 'secret.key'), 'utf8').trim() });
+    const doc = fileOf(D.eng, 'cached-doc.bin'); const tax = fileOf(D.eng, 'tax-papers.pdf');
+    await D.eng.pin([{ kind: 'file', id: doc.id }, { kind: 'file', id: tax.id }]); await idle(D.eng);
+    assert.strictEqual(D.eng.vault.pins.length, 2);
+    await other.remove([{ kind: 'file', id: doc.id }]);
+    await D.eng.mkdir('root', 'trigger refresh'); // the next change here reloads the index first
+    assert.ok(!D.eng.isPinned(doc.id) && D.eng.isPinned(tax.id));
+    assert.deepStrictEqual(D.eng.vault.pins, [tax.id]);
+    assert.strictEqual(D.eng.cacheInfo().pin.bytes, C.encryptedSize(tax.size), 'only the pieces of the remaining pin are left');
+    assert.strictEqual(fs.readdirSync(path.join(D.dataDir, 'cache')).length, D.eng.cacheInfo().pin.segs);
+    // and when this computer was locked meanwhile: the unlock drops the pin
+    await D.eng.lock(); D.eng.nextTry = 0;
+    await other.remove([{ kind: 'file', id: tax.id }]);
+    await D.eng.unlock(D.pw);
+    assert.deepStrictEqual(D.eng.vault.pins, []); assert.strictEqual(D.eng.cacheInfo().pin.files, 0);
+    await other.shutdown(); await D.eng.shutdown();
+    ok('pin: a file deleted on another computer loses its pin (on refresh and on unlock)');
+  }
+
+  // ---- offline: pinned files are complete without Telegram, even when the cache is off
+  {
+    const D = await makeDrive('pin6');
+    const eng = D.eng;
+    await putAll(eng);
+    const film = fileOf(eng, 'secret-holiday-film.mp4'); const taxF = fileOf(eng, 'tax-papers.pdf');
+    await eng.pin([{ kind: 'file', id: film.id }, { kind: 'file', id: taxF.id }]); await idle(eng);
+    await eng.cacheSet(0);
+    await eng.lock(); eng.nextTry = 0; D.ctl.down = true;
+    const st = await eng.unlock(D.pw);
+    assert.strictEqual(st.offline, true);
+    const l = eng.list('root').files;
+    assert.ok(l.find((x) => x.name === film.name).pinned && l.find((x) => x.name === film.name).cached === 1);
+    assert.strictEqual(l.find((x) => x.name === 'never-read.bin').cached, 0);
+    assert.deepStrictEqual(await collect(eng.readPlain(recOf(eng, 'secret-holiday-film.mp4'), 0, bigO.length - 1)), bigO);
+    assert.deepStrictEqual(await collect(eng.readPlain(recOf(eng, 'secret-holiday-film.mp4'), C.FRAME * 3 + 5, C.FRAME * 6)), bigO.subarray(C.FRAME * 3 + 5, C.FRAME * 6 + 1));
+    assert.deepStrictEqual(await collect(eng.readPlain(recOf(eng, 'tax-papers.pdf'), 0, tax.length - 1)), tax, 'a pinned small file too');
+    await rej(() => collect(eng.readPlain(recOf(eng, 'never-read.bin'), 0, 100)));
+    const out = path.join(tmp, 'pin6-out');
+    eng.exportTo([{ kind: 'file', id: film.id }], out); await idle(eng);
+    assert.ok(fs.readFileSync(path.join(out, film.name)).equals(bigO), 'saving a pinned file works offline');
+    assert.ok(eng.jobList().every((j) => j.state !== 'error'));
+    const w = D.ctl.writes;
+    await rej(() => eng.pin([{ kind: 'file', id: fileOf(eng, 'never-read.bin').id }])); // pinning needs Telegram
+    assert.strictEqual(D.ctl.writes, w); assert.ok(!eng.isPinned(fileOf(eng, 'never-read.bin').id));
+    // taking a pin off is local: possible offline
+    assert.deepStrictEqual(await eng.unpin([{ kind: 'file', id: taxF.id }]), { unpinned: 1 });
+    assert.strictEqual(fileOf(eng, 'tax-papers.pdf').cached, 0);
+    assert.strictEqual(fileOf(eng, 'secret-holiday-film.mp4').cached, 1);
+    // back online: pinning works again
+    D.ctl.down = false; await eng.goOnline(); assert.strictEqual(eng.offline, false);
+    await eng.pin([{ kind: 'file', id: taxF.id }]); await idle(eng);
+    assert.strictEqual(fileOf(eng, 'tax-papers.pdf').cached, 1);
+    await eng.shutdown();
+    ok('pin offline: pinned files are complete and can be saved (even with the cache off); pin needs Telegram, unpin does not');
+  }
+
+  // ---- cancel: what is not complete is not pinned; pinning again goes on with the pieces that are there
+  {
+    const D = await makeDrive('pin7');
+    const eng = D.eng;
+    await putAll(eng);
+    const film = fileOf(eng, 'secret-holiday-film.mp4');
+    const orig = eng.backend.getRange.bind(eng.backend);
+    eng.backend.getRange = (a, b, c) => { const g = orig(a, b, c); return (async function* () { await wait(60); yield* g; })(); }; // slow storage
+    const r = await eng.pin([{ kind: 'file', id: film.id }]);
+    assert.ok(eng.isPinned(film.id), 'marked at once');
+    for (let i = 0; i < 300 && !(fileOf(eng, 'secret-holiday-film.mp4').cached > 0); i++) await wait(10); // the first piece has arrived
+    assert.strictEqual(eng.cancel(r.job), true); await idle(eng);
+    assert.strictEqual(eng.jobs.get(r.job).state, 'cancelled');
+    assert.ok(!eng.isPinned(film.id) && eng.vault.pins.length === 0, 'a cancelled pin is taken back');
+    const part = fileOf(eng, 'secret-holiday-film.mp4');
+    assert.strictEqual(part.pinned, false); assert.ok(part.cached > 0 && part.cached < 1, 'what arrived stays as normal cache: ' + part.cached);
+    assert.strictEqual(eng.cacheInfo().pin.bytes, 0); assert.ok(eng.cacheInfo().used > 0);
+    eng.backend.getRange = orig;
+    await eng.pin([{ kind: 'file', id: film.id }]); await idle(eng);
+    const done = fileOf(eng, 'secret-holiday-film.mp4');
+    assert.strictEqual(done.pinned, true); assert.strictEqual(done.cached, 1);
+    assert.strictEqual(eng.cacheInfo().used, 0, 'the piece that was already there became part of the pin'); assert.strictEqual(eng.cacheInfo().pin.bytes, C.encryptedSize(bigO.length));
+    // an error in the middle (storage gone) also takes the pin back
+    await eng.unpin([{ kind: 'file', id: film.id }]);
+    const hidden = D.store + '-hidden'; fs.renameSync(D.store, hidden);
+    const r2 = await eng.pin([{ kind: 'file', id: film.id }]); await idle(eng);
+    fs.renameSync(hidden, D.store);
+    assert.strictEqual(eng.jobs.get(r2.job).state, 'error'); assert.ok(!eng.isPinned(film.id));
+    await eng.shutdown();
+    ok('pin: cancel / error take the unfinished pin back, arrived pieces stay as normal cache, pinning again goes on');
+  }
+
+  // ---- a pin that was not finished (engine closed) goes on at the next unlock
+  {
+    const D = await makeDrive('pin8');
+    const eng = D.eng;
+    await putAll(eng);
+    const film = fileOf(eng, 'secret-holiday-film.mp4');
+    await eng.ensureCacheKey(); await eng.savePins([film.id]); // marked, but nothing fetched: what a closed engine leaves
+    assert.strictEqual(fileOf(eng, 'secret-holiday-film.mp4').cached, 0);
+    await eng.lock(); eng.nextTry = 0; await eng.unlock(D.pw);
+    assert.strictEqual(pinJobs(eng).length, 1, 'unlock started a job');
+    await idle(eng);
+    assert.strictEqual(fileOf(eng, 'secret-holiday-film.mp4').cached, 1); assert.strictEqual(fileOf(eng, 'secret-holiday-film.mp4').pinned, true);
+    await eng.shutdown();
+    ok('pin: an unfinished pin is continued when the drive is unlocked');
+  }
+
+  // ---- nothing readable on the disk; the list is only file ids inside the sealed vault
+  {
+    const D = await makeDrive('pin9');
+    const eng = D.eng;
+    await putAll(eng);
+    const film = fileOf(eng, 'secret-holiday-film.mp4'); const taxF = fileOf(eng, 'tax-papers.pdf');
+    await eng.pin([{ kind: 'file', id: film.id }, { kind: 'file', id: taxF.id }]); await idle(eng);
+    await collect(eng.readPlain(recOf(eng, 'cached-doc.bin'), 0, 69999));
+    const files = allFilesUnder(D.dataDir);
+    const all = Buffer.concat(files.map((f) => fs.readFileSync(f)));
+    for (const id of eng.vault.pins) assert.ok(!all.includes(Buffer.from(id)), 'no file id in plain text on the disk');
+    for (const word of ['secret-holiday-film', 'tax-papers', 'cached-doc', 'pins', 'pinned', '.mp4']) assert.ok(!all.includes(Buffer.from(word)), 'no readable "' + word + '" on the disk');
+    const fk = recOf(eng, 'tax-papers.pdf').key;
+    assert.ok(!all.includes(bigO.subarray(1000, 1064)) && !all.includes(tax.subarray(100, 164)), 'no file content');
+    assert.ok(!all.includes(Buffer.from(fk)) && !all.includes(Buffer.from(fk, 'base64')), 'no file key');
+    for (const n of fs.readdirSync(path.join(D.dataDir, 'cache'))) assert.ok(/^[0-9a-f]{40}\.seg$/.test(n), 'pinned pieces have meaningless names too: ' + n);
+    assert.ok(!('pins' in JSON.parse(fs.readFileSync(path.join(D.dataDir, 'config.json'), 'utf8'))), 'config.json says nothing about pins');
+    // the list is inside the sealed vault, as file ids only
+    const sealed = fs.readFileSync(path.join(D.dataDir, 'vault.bin'));
+    const v = JSON.parse(C.open(eng.keys.vault, sealed, 'vault').toString('utf8'));
+    assert.deepStrictEqual([...v.pins].sort(), [film.id, taxF.id].sort());
+    assert.ok(!JSON.stringify(v.pins).includes('film') && !JSON.stringify(v.pins).includes('tax'));
+    const sk = fs.readFileSync(path.join(D.dataDir, 'secret.key'), 'utf8').trim();
+    const cfgSalt = Buffer.from(JSON.parse(fs.readFileSync(path.join(D.dataDir, 'config.json'), 'utf8')).salt, 'base64');
+    const wrongPw = C.sub(await C.deriveMaster('some other password', cfgSalt, sk), 'vault');
+    assert.throws(() => C.open(wrongPw, sealed, 'vault'), 'the vault does not open with a wrong password');
+    const noSk = C.sub(await C.deriveMaster(D.pw, cfgSalt, C.newSecretKey()), 'vault');
+    assert.throws(() => C.open(noSk, sealed, 'vault'), 'nor with a wrong Secret Key');
+    // removing every pin leaves no pinned piece behind
+    await eng.pinClearAll();
+    assert.deepStrictEqual(eng.vault.pins, []);
+    assert.deepStrictEqual(JSON.parse(C.open(eng.keys.vault, fs.readFileSync(path.join(D.dataDir, 'vault.bin')), 'vault').toString('utf8')).pins, []);
+    assert.strictEqual(eng.cacheInfo().pin.bytes, 0); assert.strictEqual(fs.readdirSync(path.join(D.dataDir, 'cache')).length, eng.cacheInfo().files);
+    await eng.shutdown();
+    ok('pin: no file id, name, key or content readable on the disk; the list is file ids inside the sealed vault');
+  }
+
+  // ---- the HTTP API
+  {
+    const D = await makeDrive('pin10');
+    await putAll(D.eng);
+    const tok = crypto.randomBytes(24).toString('hex');
+    const srv = createServer({ engine: D.eng, token: tok, port: 0, onQuit() {} });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const prt = srv.address().port;
+    const call = (method, p, body) => new Promise((resolve, reject) => {
+      const data = body ? Buffer.from(JSON.stringify(body)) : null;
+      const rq = http.request({ host: '127.0.0.1', port: prt, method, path: p, headers: { host: `127.0.0.1:${prt}`, 'x-hd-token': tok, ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) } }, (res) => {
+        const parts = []; res.on('data', (c) => parts.push(c)); res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(parts).toString('utf8') || '{}') }));
+      });
+      rq.on('error', reject); if (data) rq.write(data); rq.end();
+    });
+    const rootFile = async (n) => (await call('GET', '/api/list?folder=root')).json.files.find((x) => x.name === n);
+    const film = await rootFile('secret-holiday-film.mp4');
+    const p1 = await call('POST', '/api/pin', { items: [{ kind: 'file', id: film.id }] });
+    assert.strictEqual(p1.status, 200); assert.ok(p1.json.job); await idle(D.eng);
+    assert.deepStrictEqual([(await rootFile('secret-holiday-film.mp4')).pinned, (await rootFile('secret-holiday-film.mp4')).cached], [true, 1]);
+    assert.ok(!/"(key|prefix|parts|pf)"/.test(JSON.stringify((await call('GET', '/api/list?folder=root')).json)), 'no keys in the answer');
+    let c = (await call('GET', '/api/cache')).json;
+    assert.ok(c.pin.bytes > 0 && c.used === 0 && c.pin.files === 1);
+    assert.strictEqual((await call('POST', '/api/cache/clear', {})).status, 200);
+    assert.strictEqual((await rootFile('secret-holiday-film.mp4')).cached, 1, '"clear the cache" keeps the pin');
+    assert.strictEqual((await call('POST', '/api/unpin', { items: [{ kind: 'file', id: film.id }] })).json.unpinned, 1);
+    assert.strictEqual((await rootFile('secret-holiday-film.mp4')).cached, 0);
+    await call('POST', '/api/pin', { items: [{ kind: 'file', id: film.id }] }); await idle(D.eng);
+    c = (await call('POST', '/api/cache/clear', { pins: true })).json;
+    assert.strictEqual(c.pin.files, 0); assert.strictEqual(c.pin.bytes, 0);
+    assert.deepStrictEqual([(await rootFile('secret-holiday-film.mp4')).pinned, (await rootFile('secret-holiday-film.mp4')).cached], [false, 0], 'only "clear with pins" removes them');
+    // offline: 503
+    await D.eng.lock(); D.eng.nextTry = 0; D.ctl.down = true; await D.eng.unlock(D.pw);
+    assert.strictEqual((await call('POST', '/api/pin', { items: [{ kind: 'file', id: film.id }] })).status, 503);
+    await D.eng.shutdown(); srv.close();
+    ok('http: /api/pin, /api/unpin, cache info with pin, clear keeps pins unless asked, 503 offline');
+  }
+
   await e.shutdown(); await e2.shutdown(); server.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\nall ${passed} groups passed`);

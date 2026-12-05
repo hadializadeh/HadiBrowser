@@ -1,5 +1,5 @@
-:root { color-scheme: light dark; --bg:#f2f5fb; --card:#fff; --text:#1b2433; --muted:#6a7a96; --line:#d9e1ef; --acc:#2f6fed; --acc2:#2459cc; --on:#fff; --bad:#c42b1c; --track:#e5ebf6; --sel:#dce8ff; --warn:#b26a00; }
-@media (prefers-color-scheme: dark) { :root { --bg:#12161f; --card:#1a2030; --text:#e6ecf8; --muted:#8c9bb8; --line:#2a3348; --acc:#5b93ff; --acc2:#85adff; --on:#0b1426; --bad:#ff8795; --track:#252d42; --sel:#243556; --warn:#ffc266; } }
+:root { color-scheme: light dark; --bg:#f2f5fb; --card:#fff; --text:#1b2433; --muted:#6a7a96; --line:#d9e1ef; --acc:#2f6fed; --acc2:#2459cc; --on:#fff; --bad:#c42b1c; --track:#e5ebf6; --sel:#dce8ff; --warn:#b26a00; --ok:#1f9d55; --onok:#fff; }
+@media (prefers-color-scheme: dark) { :root { --bg:#12161f; --card:#1a2030; --text:#e6ecf8; --muted:#8c9bb8; --line:#2a3348; --acc:#5b93ff; --acc2:#85adff; --on:#0b1426; --bad:#ff8795; --track:#252d42; --sel:#243556; --warn:#ffc266; --ok:#3ecf8e; --onok:#08281a; } }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font: 13px/1.5 "Vazirmatn", "Segoe UI", Tahoma, sans-serif; overflow: hidden; }
@@ -124,3 +124,25 @@ footer .bad { color: var(--bad); }
 .skbox { font: 600 15px/1.6 Consolas, "Courier New", monospace; letter-spacing: .5px; background: var(--bg); border: 1px dashed var(--acc); border-radius: 10px; padding: 12px; text-align: center; user-select: all; word-break: break-all; }
 .qrbox { font: 12px/1.5 Consolas, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; direction: ltr; text-align: left; user-select: all; word-break: break-all; margin-top: 6px; }
 .cachebox select { width: auto; }
+
+/* v63: cache mark next to a file name (green tick = all of it is on this computer, ring = a part) */
+.nmw { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.nmw .nm { min-width: 0; flex: 0 1 auto; }
+.cb { flex: none; display: inline-grid; place-items: center; line-height: 0; }
+.cb svg { width: 15px; height: 15px; }
+.cb .cbfill { fill: var(--ok); stroke: none; }
+.cb .cbtick { fill: none; stroke: var(--onok); stroke-width: 3; }
+.cb .cbring { fill: none; stroke: var(--line); stroke-width: 3.2; }
+.cb .cbarc { fill: none; stroke: var(--ok); stroke-width: 3.2; stroke-linecap: butt; }
+/* v64: pin (kept by hand on this computer): the pin sits next to the green tick / ring */
+.cb.pinned { display: inline-flex; align-items: center; gap: 2px; }
+.cb .pinic { display: inline-grid; place-items: center; color: var(--acc); }
+.cb .pinic svg { width: 13px; height: 13px; stroke-width: 2.2; }
+.cb.pinned.some .pinic { opacity: .5; }
+.pininfo { margin-top: 2px; }
+/* v63: offline mode */
+.offbar { display: flex; align-items: center; gap: 10px; padding: 7px 12px; color: var(--text); background: color-mix(in srgb, var(--warn) 16%, var(--card)); border-bottom: 1px solid var(--warn); }
+.offbar svg { color: var(--warn); }
+.offbar .sp { flex: 1; }
+.item.off { opacity: .45; }
+.item.off.sel { opacity: .7; }

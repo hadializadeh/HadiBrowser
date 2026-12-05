@@ -74,26 +74,51 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
     const name = encodeURIComponent(f.name);
     h['Content-Disposition'] = (url.searchParams.get('dl') ? 'attachment' : 'inline') + `; filename*=UTF-8''${name}`;
     h['Content-Length'] = String(size === 0 ? 0 : end - start + 1);
+    if (req.method === 'HEAD' || size === 0) {
+      res.writeHead(code, h);
+      return res.end();
+    }
+    // the first piece is read before the headers go out: when this file is not on this computer and the drive is offline the
+    // answer is a clean 503 with a message (v63) instead of a stream that breaks
+    const it = engine.readPlain(f, start, end)[Symbol.asyncIterator]();
+    let first;
+    let firstErr = null;
+    try {
+      first = await it.next();
+    } catch (e) {
+      firstErr = e;
+    }
+    if (firstErr && firstErr.code === 'offline') return json(res, 503, { error: 'offline', message: 'آفلاین است؛ این فایل روی کامپیوتر نیست' }, cors);
     res.writeHead(code, h);
-    if (req.method === 'HEAD' || size === 0) return res.end();
+    if (firstErr) {
+      engine.log('warn', 'stream failed: ' + firstErr.message);
+      return res.destroy();
+    }
     let closed = false;
     res.on('close', () => (closed = true));
     try {
-      for await (const b of engine.readPlain(f, start, end)) {
+      let cur = first;
+      while (!cur.done) {
         if (closed) break;
-        if (!res.write(b)) await new Promise((r) => res.once('drain', r).once('close', r));
+        if (!res.write(cur.value)) await new Promise((r) => res.once('drain', r).once('close', r));
+        cur = await it.next();
       }
       res.end();
     } catch (e) {
       engine.log('warn', 'stream failed: ' + e.message);
       res.destroy();
+    } finally {
+      try { await it.return(); } catch { /* already finished */ }
     }
   }
 
   const routes = {
     'GET /api/state': () => engine.status(),
     'GET /api/cache': () => (engine.need(), engine.cacheInfo()),
-    'POST /api/cache/clear': () => (engine.need(), engine.cacheClear()),
+    // clearing the cache keeps the pins; `{ pins: true }` clears them too (only when the person asks for exactly that)
+    'POST /api/cache/clear': (_q, b) => (engine.need(), b && b.pins ? engine.pinClearAll() : engine.cacheClear()),
+    'POST /api/pin': (_q, b) => engine.pin(b.items || []),
+    'POST /api/unpin': (_q, b) => engine.unpin(b.items || []),
     'POST /api/cache/limit': (_q, b) => engine.cacheSet(b.max),
     'GET /api/jobs': () => ({ jobs: engine.jobList() }),
     'GET /api/list': (q) => engine.list(q.get('folder')),
@@ -102,6 +127,7 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
     'POST /api/unlock': (_q, b) => engine.unlock(b.password, b.newPassword, b.totp, b.secretKey),
     'POST /api/lock': () => engine.lock(),
     'POST /api/reload': async () => (await engine.reload(), engine.list('root')),
+    'POST /api/reconnect': () => engine.goOnline(),
     'POST /api/password': (_q, b) => engine.changePassword(b.old, b.new, b.totp, b.secretKey),
     'POST /api/secret/show': (_q, b) => engine.showSecretKey(b.password, b.totp),
     'POST /api/2fa/start': () => engine.totpStart(),
@@ -152,8 +178,9 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
       const out = await fn(url.searchParams, body);
       return json(res, 200, out === undefined ? { ok: true } : out, cors);
     } catch (e) {
+      try { req.resume(); } catch { /* the body is not needed (e.g. an upload refused because the drive is offline) */ }
       const code = e.code && /^[a-z-]+$/.test(e.code) ? e.code : 'error';
-      const status = code === 'locked' ? 423 : ['wrong-password', 'password-changed', 'totp-required', 'totp-wrong', 'need-secret-key', 'too-fast'].includes(code) ? 403 : 400;
+      const status = code === 'locked' ? 423 : code === 'offline' ? 503 : ['wrong-password', 'password-changed', 'totp-required', 'totp-wrong', 'need-secret-key', 'too-fast'].includes(code) ? 403 : 400;
       return json(res, status, { error: code, message: e.message || String(e) }, cors);
     }
   });
