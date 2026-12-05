@@ -5142,7 +5142,7 @@ async function syncAfterCfg(proxyToo) {
 // ================================================================ v54: speed dials per COMPUTER, pictures shared by all computers
 // - the list of tiles (cfg.apps) belongs to this computer; the lists of the other computers are copies (cfg.sdDevices), synced by computer
 // - the picture of a site (96 px) is one for all computers: a change on one computer reaches the others (newer wins)
-let sdPics = {}; // site (host without www) -> { d: data URL ('' = picture removed), t: when }
+let sdPics = {}; // tile address (see picKey) -> { d: data URL ('' = picture removed), t: when }  (older versions: site name)
 const sdPicsFile = () => path.join(app.getPath('userData'), 'sd-pics.json');
 function loadSdPics() {
   try {
@@ -5163,7 +5163,17 @@ function saveSdPics() {
     }
   }, 400);
 }
+// v56: a picture belongs to ONE tile (its whole address). Before, it belonged to the whole site, so two tiles of the same site
+// (two Telegram bots, two pages of one site...) shared a picture and the newer one replaced the older one.
 const picKey = (u) => {
+  try {
+    const x = new URL(normalizeAppUrl(u));
+    return (x.protocol + '//' + x.host.replace(/^www\./i, '') + x.pathname.replace(/\/+$/, '') + x.search).toLowerCase();
+  } catch {
+    return '';
+  }
+};
+const picHost = (u) => {
   try {
     return new URL(normalizeAppUrl(u)).hostname.replace(/^www\./, '').toLowerCase();
   } catch {
@@ -5172,8 +5182,27 @@ const picKey = (u) => {
 };
 const sdPicOf = (u) => {
   const e = sdPics[picKey(u)];
-  return e && e.d ? e.d : '';
+  if (e) return e.d || ''; // '' = the picture was removed on purpose
+  // a picture saved by an older version (one per site) still shows when this is the only tile of that site
+  const h = picHost(u);
+  const old = h ? sdPics[h] : null;
+  if (old && old.d && ((cfg && cfg.apps) || []).filter((a) => picHost(a.url) === h).length <= 1) return old.d;
+  return '';
 };
+// old per-site pictures: every tile of that site keeps what it showed, from now on each can be changed alone
+function sdMigrateSiteKeys() {
+  let n = 0;
+  for (const [k, e] of Object.entries(sdPics)) {
+    if (k.includes('://') || !e || !e.d) continue;
+    const tiles = cfg.apps.filter((a) => picHost(a.url) === k);
+    if (tiles.length < 2) continue;
+    for (const a of tiles) {
+      const pk = picKey(a.url);
+      if (pk && !sdPics[pk]) { sdPics[pk] = { d: e.d, t: e.t || Date.now() }; n++; }
+    }
+  }
+  if (n) saveSdPics();
+}
 function sdSetPic(u, data) {
   const k = picKey(u);
   if (!k || (data && !goodIcon(data))) return false;
@@ -5629,6 +5658,7 @@ ipcMain.handle('hdrive:remember', (e, pw) => {
 });
 ipcMain.handle('hdrive:forget', (e) => { if (!fromDrive(e)) return false; cfg.drive.pw = ''; writeCfg(); return true; });
 ipcMain.handle('hdrive:hasSaved', (e) => fromDrive(e) && !!cfg.drive.pw);
+ipcMain.handle('hdrive:unlockSaved', async (e, code) => (fromDrive(e) ? driveMgr.unlockSaved(String(code || '')) : { error: 'not allowed' }));
 ipcMain.handle('hdrive:engine', async (e, action) => {
   if (!fromDrive(e)) return false;
   if (action === 'restart') return driveMgr.restart();
@@ -5697,6 +5727,26 @@ ipcMain.handle('sy:run', async (e) => {
   if (!fromSettings(e)) return null;
   const r = await syncLib.run('manual');
   return { result: r, view: syncLib.view() };
+});
+// v57: the password of the sync (what protects passwords / cookies in the cloud folder)
+ipcMain.handle('sy:protSet', async (e, d) => {
+  if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
+  try {
+    const r = await syncLib.setPassword(String(d.password || ''), d.useSecretKey !== false);
+    return { ok: true, secretKey: r.secretKey || '' };
+  } catch (err) { return { ok: false, error: err.message || String(err) }; }
+});
+ipcMain.handle('sy:protJoin', async (e, d) => {
+  if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
+  try {
+    await syncLib.joinPassword(String(d.password || ''), String(d.secretKey || ''));
+    return { ok: true };
+  } catch (err) { return { ok: false, error: err.message || String(err) }; }
+});
+ipcMain.handle('sy:protForget', (e) => {
+  if (!fromSettings(e)) return false;
+  syncLib.forgetKey();
+  return true;
 });
 ipcMain.handle('sy:clearLog', (e) => {
   if (!fromSettings(e)) return false;
@@ -6820,6 +6870,17 @@ app.whenReady().then(async () => {
     getCfg: () => cfg.sync,
     cats: syncCats(),
     onChange: () => {},
+    // v57: the key made from the sync password is kept here, encrypted by Windows for this user (the password itself is never stored)
+    loadKey: () => {
+      try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptBuffer(fs.readFileSync(path.join(app.getPath('userData'), 'sync-key.bin'))) : null; } catch { return null; }
+    },
+    storeKey: (k) => {
+      const f = path.join(app.getPath('userData'), 'sync-key.bin');
+      try {
+        if (!k) fs.rmSync(f, { force: true });
+        else if (safeStorage.isEncryptionAvailable()) fs.writeFileSync(f, safeStorage.encryptBuffer(k));
+      } catch { /* kept in memory only */ }
+    },
     // v55: the sync folder is missing: start Proton Drive and wait for the folder (ms = how long to wait)
     ensureDir: async (dir, ms) => {
       if (!cfg.cloudApps.proton.auto) return false;
@@ -6838,6 +6899,7 @@ app.whenReady().then(async () => {
   hdlStart(); // v46: the Downloader
   if (cfg.drive.auto) driveMgr.ensure().catch(() => {}); // v56: Hadi Drive engine together with the browser (if chosen)
   loadSdPics();
+  sdMigrateSiteKeys(); // v56
   {
     // v54: pictures that older versions kept inside the tile move to the store shared by all computers
     let moved = false;

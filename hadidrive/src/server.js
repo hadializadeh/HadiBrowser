@@ -96,11 +96,15 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
     'GET /api/list': (q) => engine.list(q.get('folder')),
     'GET /api/tree': () => ({ folders: engine.tree() }),
     'GET /api/search': (q) => engine.search(q.get('q')),
-    'POST /api/unlock': (_q, b) => engine.unlock(b.password, b.newPassword),
+    'POST /api/unlock': (_q, b) => engine.unlock(b.password, b.newPassword, b.totp, b.secretKey),
     'POST /api/lock': () => engine.lock(),
     'POST /api/reload': async () => (await engine.reload(), engine.list('root')),
-    'POST /api/password': (_q, b) => engine.changePassword(b.old, b.new),
-    'POST /api/setup/local': (_q, b) => engine.setupLocal(b.dir, b.password),
+    'POST /api/password': (_q, b) => engine.changePassword(b.old, b.new, b.totp),
+    'POST /api/secret/show': (_q, b) => engine.showSecretKey(b.password, b.totp),
+    'POST /api/2fa/start': () => engine.totpStart(),
+    'POST /api/2fa/enable': (_q, b) => engine.totpEnable(b.code),
+    'POST /api/2fa/disable': (_q, b) => engine.totpDisable(b.password, b.totp),
+    'POST /api/setup/local': (_q, b) => engine.setupLocal(b.dir, b.password, { secretKey: b.secretKey, useSecretKey: b.useSecretKey }),
     'POST /api/setup/telegram': (_q, b) => engine.tgStart(b),
     'POST /api/setup/submit': (_q, b) => engine.tgSubmit(b.kind, b.value),
     'GET /api/setup/channels': async () => ({ channels: await engine.tgChannels() }),
@@ -146,7 +150,7 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
       return json(res, 200, out === undefined ? { ok: true } : out, cors);
     } catch (e) {
       const code = e.code && /^[a-z-]+$/.test(e.code) ? e.code : 'error';
-      const status = code === 'locked' ? 423 : code === 'wrong-password' || code === 'password-changed' ? 403 : 400;
+      const status = code === 'locked' ? 423 : ['wrong-password', 'password-changed', 'totp-required', 'totp-wrong', 'need-secret-key', 'too-fast'].includes(code) ? 403 : 400;
       return json(res, status, { error: code, message: e.message || String(e) }, cors);
     }
   });

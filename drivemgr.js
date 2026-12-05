@@ -199,6 +199,15 @@ function create({ app, getCfg, dataDir, log, notify, savedPassword }) {
     if (!r.ok) log('warn', 'drive: saved password was refused');
   }
 
+  // the page asks: open the lock with the saved password and this 2-step code
+  async function unlockWithSaved(code) {
+    if (!conn) return { error: 'down', message: 'موتور اجرا نیست' };
+    const pw = savedPassword();
+    if (!pw) return { error: 'no-saved', message: 'پسوردی ذخیره نشده' };
+    const r = await call(conn, 'POST', '/api/unlock', { password: pw, totp: code || undefined }, 60000);
+    return r.body || { error: 'down', message: 'پاسخی نیامد' };
+  }
+
   async function ensure() {
     if (conn && state === 'running' && (await healthy(conn))) return { ok: true, port: conn.port, token: conn.token };
     if (!startP) startP = launch().finally(() => { startP = null; });
@@ -226,6 +235,7 @@ function create({ app, getCfg, dataDir, log, notify, savedPassword }) {
   return {
     ensure, stop, restart,
     current: () => state,
+    unlockSaved: unlockWithSaved,
     status: async () => {
       const exe = findExe();
       let engine = null;

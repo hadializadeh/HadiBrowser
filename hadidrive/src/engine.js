@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const C = require('./crypto');
+const totp = require('./totp');
 const { DriveIndex, ROOT } = require('./index');
 const { LocalBackend } = require('./backends/local');
 
@@ -16,7 +17,9 @@ const mimeOf = (name) => MIME[path.extname(String(name)).toLowerCase()] || 'appl
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class Engine {
-  constructor({ dataDir, log, partMax, allowLocal, proxy }) {
+  constructor({ dataDir, log, partMax, allowLocal, proxy, logN }) {
+    this.logN = logN || C.LOGN;
+    this.now = () => Date.now(); // (tests move this clock)
     this.dataDir = dataDir;
     this.log = log || (() => {});
     this.partMax = partMax || 1900 * 1000 * 1000; // a Telegram file may be 2 GB (4 GB with Premium); stay below
@@ -26,6 +29,8 @@ class Engine {
     fs.mkdirSync(this.tmpDir, { recursive: true });
     this.cfgFile = path.join(dataDir, 'config.json');
     this.vaultFile = path.join(dataDir, 'vault.bin');
+    this.secretFile = path.join(dataDir, 'secret.key');
+    this.pendingTotp = null;
     this.cfg = null;
     this.readConfig();
     this.master = null;
@@ -62,7 +67,8 @@ class Engine {
   }
   status() {
     const st = this.state();
-    const out = { state: st, busy: this.busy(), allowLocal: this.allowLocal, proxy: this.proxy ? 'on' : 'off' };
+    const out = { state: st, busy: this.busy(), allowLocal: this.allowLocal, proxy: this.proxy ? 'on' : 'off', totp: st === 'ready' ? !!this.vault.totp : !!(this.cfg && this.cfg.totp) };
+    if (this.cfg && this.cfg.salt) { const si = C.parseSalt(Buffer.from(this.cfg.salt, 'base64')); out.secretKey = !!(si.flags & 1); out.secretKeyHere = !!this.loadSecret(); }
     if (st === 'ready') {
       out.backend = this.vault.backend;
       out.channel = this.vault.channel ? this.vault.channel.title : this.vault.dir || '';
@@ -82,25 +88,37 @@ class Engine {
     } catch { /* nothing */ }
   }
 
-  // ---------------------------------------------------------------- password, vault, backend
-  async keysFor(password, salt) {
-    const master = await C.deriveMaster(password, salt);
+  // ---------------------------------------------------------------- password, Secret Key, 2-step code, vault, backend
+  // password (+ Secret Key) --scrypt--> master key --HKDF--> index key / vault key
+  async keysFor(password, saltBuf, secretKey) {
+    const master = await C.deriveMaster(password, saltBuf, secretKey);
     return { master, index: C.sub(master, 'index'), vault: C.sub(master, 'vault') };
   }
-  async writeVault(vault, keys, salt) {
-    const cfg = { v: 1, salt: salt.toString('base64'), kdf: C.KDF, backend: vault.backend, created: (this.cfg && this.cfg.created) || Date.now() };
+  async writeVault(vault, keys, saltBuf) {
+    const cfg = { v: 2, salt: saltBuf.toString('base64'), backend: vault.backend, totp: !!vault.totp, created: (this.cfg && this.cfg.created) || Date.now() };
     fs.writeFileSync(this.vaultFile + '.tmp', C.seal(keys.vault, Buffer.from(JSON.stringify(vault)), 'vault'));
     fs.renameSync(this.vaultFile + '.tmp', this.vaultFile);
     fs.writeFileSync(this.cfgFile, JSON.stringify(cfg));
     this.cfg = cfg;
+  }
+  // The Secret Key stays on this computer (never uploaded): you type only the password here; a new computer needs the key typed once.
+  loadSecret() {
+    try { return fs.readFileSync(this.secretFile, 'utf8').trim() || null; } catch { return null; }
+  }
+  saveSecret(sk) {
+    if (!sk) { fs.rmSync(this.secretFile, { force: true }); return; }
+    fs.writeFileSync(this.secretFile, sk, { mode: 0o600 });
   }
   makeBackend(vault, client) {
     if (vault.backend === 'local') return new LocalBackend({ dir: vault.dir });
     const { TelegramBackend } = require('./backends/telegram');
     return new TelegramBackend({ apiId: vault.apiId, apiHash: vault.apiHash, session: vault.session, channel: vault.channel, proxy: this.proxy, client, log: this.log });
   }
+  // a new password: 12+ characters, and not something trivial
   checkPassword(password) {
-    if (String(password || '').length < 8) throw this.err('weak-password', 'پسورد باید حداقل ۸ حرف باشد');
+    const p = String(password || '');
+    if (p.length < 12) throw this.err('weak-password', 'پسورد باید حداقل ۱۲ حرف باشد (یک جملهٔ بلند بهتر از یک کلمهٔ پیچیده است)');
+    if (/^\d+$/.test(p) || /^(.)\1+$/.test(p) || new Set(p.toLowerCase()).size < 5) throw this.err('weak-password', 'این پسورد خیلی ساده است');
   }
   err(code, message) {
     const e = new Error(message || code);
@@ -108,32 +126,43 @@ class Engine {
     return e;
   }
 
+  // open the drive that already exists in this storage, or create a new one there
+  async openOrCreate(vault, backend, password, opts) {
+    const existing = await backend.getIndex();
+    if (existing) {
+      const si = C.parseSalt(existing.salt);
+      const sk = si.flags & 1 ? String(opts.secretKey || '').trim() : null;
+      if (si.flags & 1 && !sk) throw this.err('need-secret-key', 'این درایو Secret Key دارد؛ آن را وارد کن');
+      let keys;
+      let index;
+      try {
+        keys = await this.keysFor(password, existing.salt, sk);
+        index = DriveIndex.open(keys.index, existing.blob);
+      } catch (e) {
+        throw this.err(e.code === 'need-secret-key' || e.message === 'bad-secret-key' ? 'wrong-password' : 'wrong-password', 'پسورد یا Secret Key درست نیست');
+      }
+      this.saveSecret(sk);
+      return this.finish(vault, keys, existing.salt, backend, index, existing.ref, false, null);
+    }
+    this.checkPassword(password);
+    const sk = opts.useSecretKey === false ? null : C.newSecretKey();
+    const salt = C.makeSalt(this.logN, sk ? 1 : 0);
+    const keys = await this.keysFor(password, salt, sk);
+    this.saveSecret(sk);
+    return this.finish(vault, keys, salt, backend, DriveIndex.empty(), null, true, sk);
+  }
+
   // first run with a plain folder as the storage (tests / development only)
-  async setupLocal(dir, password) {
+  async setupLocal(dir, password, opts = {}) {
     if (!this.allowLocal) throw this.err('forbidden', 'فقط برای آزمایش');
     if (this.state() !== 'needs-setup') throw this.err('already', 'قبلاً راه‌اندازی شده');
-    this.checkPassword(password);
-    const salt = C.randomBytes(16);
-    const keys = await this.keysFor(password, salt);
     const vault = { backend: 'local', dir: path.resolve(dir) };
     const backend = this.makeBackend(vault);
     await backend.connect();
-    const existing = await backend.getIndex();
-    let index;
-    if (existing) {
-      const k2 = await this.keysFor(password, existing.salt);
-      try {
-        index = DriveIndex.open(k2.index, existing.blob);
-      } catch {
-        throw this.err('wrong-password', 'پسورد این درایو درست نیست');
-      }
-      return this.finish(vault, k2, existing.salt, backend, index, existing.ref);
-    }
-    index = DriveIndex.empty();
-    return this.finish(vault, keys, salt, backend, index, null, true);
+    return this.openOrCreate(vault, backend, password, opts);
   }
 
-  async finish(vault, keys, salt, backend, index, ref, saveNow) {
+  async finish(vault, keys, salt, backend, index, ref, saveNow, newSecretKey) {
     await this.writeVault(vault, keys, salt);
     this.keys = keys;
     this.salt = salt;
@@ -146,7 +175,9 @@ class Engine {
       await this.saveIndex();
     }
     this.log('info', 'drive ready: ' + vault.backend);
-    return this.status();
+    const st = this.status();
+    if (newSecretKey) st.newSecretKey = newSecretKey; // shown once
+    return st;
   }
 
   // ---- Telegram first run: login -> channel -> password
@@ -169,8 +200,7 @@ class Engine {
     return this.login.channels();
   }
   // channel: { id, accessHash, title } or { create: 'title' }
-  async tgFinish({ channel, password }) {
-    this.checkPassword(password);
+  async tgFinish({ channel, password, secretKey, useSecretKey }) {
     if (!this.login || this.login.status().step !== 'done') throw this.err('no-login', 'اول وارد تلگرام شو');
     let ch = channel;
     if (channel && channel.create) ch = await this.login.createChannel(String(channel.create).slice(0, 100) || 'Hadi Drive');
@@ -179,41 +209,53 @@ class Engine {
     const backend = this.makeBackend(vault, this.login.client);
     this.login.handedOver = true;
     await backend.connect();
-    const existing = await backend.getIndex();
-    let result;
-    if (existing) {
-      const keys = await this.keysFor(password, existing.salt);
-      let index;
-      try {
-        index = DriveIndex.open(keys.index, existing.blob);
-      } catch {
-        throw this.err('wrong-password', 'این کانال قبلاً درایو بوده و پسورد درست نیست');
-      }
-      result = await this.finish(vault, keys, existing.salt, backend, index, existing.ref);
-    } else {
-      const salt = C.randomBytes(16);
-      const keys = await this.keysFor(password, salt);
-      result = await this.finish(vault, keys, salt, backend, DriveIndex.empty(), null, true);
-    }
+    const result = await this.openOrCreate(vault, backend, password, { secretKey, useSecretKey });
     this.login = null;
     return result;
   }
 
-  async unlock(password, newPassword) {
+  // ---- 2-step code (Authenticator app). It is a lock on the app: the secret lives inside the encrypted vault.
+  // (It does not make stolen files harder to open: for that the password and the Secret Key are what count.)
+  checkTotp(vault, code) {
+    if (!vault.totp) return;
+    if (!code) throw this.err('totp-required', 'کد برنامهٔ Authenticator را وارد کن');
+    const st = totp.verify(vault.totp.secret, code, vault.totp.last || 0, this.now());
+    if (st < 0) throw this.err('totp-wrong', 'کد Authenticator درست نیست یا قبلاً استفاده شده');
+    vault.totp.last = st; // the same code is never accepted twice
+  }
+  fail() {
+    this.fails++;
+    this.nextTry = Date.now() + Math.min(30000, 500 * 2 ** Math.min(this.fails, 6));
+  }
+
+  async unlock(password, newPassword, code, secretKeyIn) {
     if (this.state() === 'ready') return this.status();
     if (this.state() !== 'locked') throw this.err('needs-setup', 'اول راه‌اندازی کن');
     if (Date.now() < this.nextTry) throw this.err('too-fast', 'کمی صبر کن و دوباره امتحان کن');
     const salt = Buffer.from(this.cfg.salt, 'base64');
-    let keys = await this.keysFor(password, salt);
+    const si = C.parseSalt(salt);
+    let sk = null;
+    if (si.flags & 1) {
+      sk = String(secretKeyIn || '').trim() || this.loadSecret();
+      if (!sk) throw this.err('need-secret-key', 'Secret Key این درایو را وارد کن');
+    }
+    let keys;
     let vault;
     try {
+      keys = await this.keysFor(password, salt, sk);
       vault = JSON.parse(C.open(keys.vault, fs.readFileSync(this.vaultFile), 'vault').toString('utf8'));
     } catch {
-      this.fails++;
-      this.nextTry = Date.now() + Math.min(5000, 400 * this.fails);
-      throw this.err('wrong-password', 'پسورد درست نیست');
+      this.fail();
+      throw this.err('wrong-password', 'پسورد (یا Secret Key) درست نیست');
+    }
+    try {
+      this.checkTotp(vault, code); // before anything else is touched
+    } catch (e) {
+      if (e.code === 'totp-wrong') this.fail();
+      throw e;
     }
     this.fails = 0;
+    if (vault.totp) await this.writeVault(vault, keys, salt); // remember the used code
     const backend = this.makeBackend(vault);
     try {
       await backend.connect();
@@ -235,11 +277,13 @@ class Engine {
           await backend.close();
           throw this.err('password-changed', 'پسورد درایو در کامپیوتر دیگری عوض شده؛ پسورد جدید را هم وارد کن');
         }
-        const k2 = await this.keysFor(newPassword, remote.salt);
+        let k2;
         try {
+          k2 = await this.keysFor(newPassword, remote.salt, sk);
           index = DriveIndex.open(k2.index, remote.blob);
         } catch {
           await backend.close();
+          this.fail();
           throw this.err('wrong-password', 'پسورد جدید درست نیست');
         }
         keys = k2;
@@ -247,6 +291,7 @@ class Engine {
         await this.writeVault(vault, keys, useSalt); // this computer now uses the new password
       }
     }
+    if (secretKeyIn) this.saveSecret(sk);
     this.keys = keys;
     this.salt = useSalt;
     this.vault = vault;
@@ -268,17 +313,32 @@ class Engine {
     this.index = null;
     this.keys = null;
     this.vault = null;
+    this.pendingTotp = null;
     this.readConfig();
     return this.status();
   }
 
-  async changePassword(oldPassword, newPassword) {
+  // asks for the password again (and the 2-step code) before the sensitive things below
+  async confirmIdentity(password, code) {
     this.need();
+    if (Date.now() < this.nextTry) throw this.err('too-fast', 'کمی صبر کن و دوباره امتحان کن');
+    let ok = false;
+    try {
+      const k = await this.keysFor(password, this.salt, C.parseSalt(this.salt).flags & 1 ? this.loadSecret() : null);
+      ok = crypto.timingSafeEqual(k.master, this.keys.master);
+    } catch { ok = false; }
+    if (!ok) { this.fail(); throw this.err('wrong-password', 'پسورد فعلی درست نیست'); }
+    try { this.checkTotp(this.vault, code); } catch (e) { if (e.code === 'totp-wrong') this.fail(); throw e; }
+    this.fails = 0;
+    if (this.vault.totp) await this.writeVault(this.vault, this.keys, this.salt);
+  }
+
+  async changePassword(oldPassword, newPassword, code) {
+    await this.confirmIdentity(oldPassword, code);
     this.checkPassword(newPassword);
-    const k = await this.keysFor(oldPassword, this.salt);
-    if (!crypto.timingSafeEqual(k.master, this.keys.master)) throw this.err('wrong-password', 'پسورد فعلی درست نیست');
-    const salt = C.randomBytes(16);
-    const keys = await this.keysFor(newPassword, salt);
+    const flags = C.parseSalt(this.salt).flags;
+    const salt = C.makeSalt(this.logN, flags);
+    const keys = await this.keysFor(newPassword, salt, flags & 1 ? this.loadSecret() : null);
     await this.exclusive(async () => {
       this.keys = keys;
       this.salt = salt;
@@ -286,6 +346,37 @@ class Engine {
       this.dirty = true;
       await this.saveIndex();
     });
+    return this.status();
+  }
+
+  async showSecretKey(password, code) {
+    await this.confirmIdentity(password, code);
+    const sk = this.loadSecret();
+    if (!sk) throw this.err('no-secret-key', 'این درایو Secret Key ندارد');
+    return { secretKey: sk };
+  }
+
+  totpStart() {
+    this.need();
+    if (this.vault.totp) throw this.err('already', 'رمز دومرحله‌ای قبلاً روشن شده');
+    const secret = totp.newSecret();
+    this.pendingTotp = secret;
+    return { secret, uri: totp.uri(secret, 'Hadi Drive', 'HadiDrive') };
+  }
+  async totpEnable(codeIn) {
+    this.need();
+    if (!this.pendingTotp) throw this.err('no-pending', 'اول «روشن کردن» را بزن');
+    const st = totp.verify(this.pendingTotp, codeIn, 0, this.now());
+    if (st < 0) throw this.err('totp-wrong', 'کد درست نیست؛ ساعت گوشی و کامپیوتر را چک کن');
+    this.vault.totp = { secret: this.pendingTotp, last: st };
+    this.pendingTotp = null;
+    await this.writeVault(this.vault, this.keys, this.salt);
+    return this.status();
+  }
+  async totpDisable(password, code) {
+    await this.confirmIdentity(password, code);
+    delete this.vault.totp;
+    await this.writeVault(this.vault, this.keys, this.salt);
     return this.status();
   }
 

@@ -48,13 +48,17 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
   // ---- 2. the engine on a local folder, small parts so one file spans several
   const store = path.join(tmp, 'store');
   const data1 = path.join(tmp, 'pc1');
-  const mk = (dir, extra) => new Engine({ dataDir: dir, allowLocal: true, partMax: C.FRAME_ENC * 3, ...extra });
+  const mk = (dir, extra) => new Engine({ dataDir: dir, allowLocal: true, partMax: C.FRAME_ENC * 3, logN: 12, ...extra }); // logN 12 only to keep the tests quick
   let e = mk(data1);
   assert.strictEqual(e.state(), 'needs-setup');
-  await assert.rejects(e.setupLocal(store, 'short'), (x) => x.code === 'weak-password');
-  await e.setupLocal(store, 'correct horse battery');
+  for (const bad of ['short', '12345678901234', 'aaaaaaaaaaaaaaaa', 'abababababab']) await assert.rejects(e.setupLocal(store, bad), (x) => x.code === 'weak-password', bad);
+  const made = await e.setupLocal(store, 'correct horse battery');
   assert.strictEqual(e.state(), 'ready');
-  ok('setup needs a password of 8+ characters');
+  const SK = made.newSecretKey;
+  assert.ok(/^([A-Z2-7]{4}-){6}[A-Z2-7]{2}$/.test(SK), 'secret key shown once: ' + SK);
+  assert.strictEqual(made.secretKey, true);
+  assert.ok(C.parseSalt(Buffer.from(JSON.parse(fs.readFileSync(path.join(data1, 'config.json'), 'utf8')).salt, 'base64')).logN === 12);
+  ok('new drive: weak passwords refused, Secret Key made, cost recorded in the salt');
 
   const src = path.join(tmp, 'src'); fs.mkdirSync(path.join(src, 'photos', 'inner'), { recursive: true });
   const big = rnd(C.FRAME * 7 + 1234);
@@ -106,8 +110,10 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
 
   // another computer with the same storage
   const e2 = mk(path.join(tmp, 'pc2'));
-  await assert.rejects(e2.setupLocal(store, 'not the password'), (x) => x.code === 'wrong-password');
-  await e2.setupLocal(store, 'correct horse battery');
+  await assert.rejects(e2.setupLocal(store, 'correct horse battery'), (x) => x.code === 'need-secret-key'); // password alone is not enough on a new computer
+  await assert.rejects(e2.setupLocal(store, 'correct horse battery', { secretKey: C.newSecretKey() }), (x) => x.code === 'wrong-password');
+  await assert.rejects(e2.setupLocal(store, 'not the password!!', { secretKey: SK }), (x) => x.code === 'wrong-password');
+  await e2.setupLocal(store, 'correct horse battery', { secretKey: SK });
   assert.strictEqual(e2.list(f1.id).files[0].name, 'movie.mp4');
   const recB = e2.index.file(film.id);
   assert.deepStrictEqual(await collect(e2.readPlain(recB, 100, 200000)), big.subarray(100, 200001));
@@ -127,6 +133,8 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
 
   // change password; the other computer notices
   await assert.rejects(e.changePassword('bad old password', 'brand new password'), (x) => x.code === 'wrong-password');
+  await assert.rejects(e.changePassword('correct horse battery', 'brand new password'), (x) => x.code === 'too-fast'); // guessing is slowed down
+  e.nextTry = 0;
   await e.changePassword('correct horse battery', 'brand new password');
   await e.lock(); e.nextTry = 0;
   await assert.rejects(e.unlock('correct horse battery'), (x) => x.code === 'wrong-password');
@@ -139,6 +147,47 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
   await e2.lock(); e2.nextTry = 0;
   await e2.unlock('brand new password'); // from now on the new password works there too
   ok('password change: old refused, other computer asked for the new password once');
+
+  // ---- 2-step code (Authenticator), with a clock we can move
+  const totp = require('../src/totp');
+  {
+    let clock = Date.now();
+    e.now = () => clock;
+    const tick = () => { clock += 30000; };
+    const t = e.totpStart();
+    assert.ok(/^[A-Z2-7]{32}$/.test(t.secret) && t.uri.startsWith('otpauth://totp/'));
+    const codeNow = () => totp.codeAt(t.secret, totp.stepNow(clock));
+    await assert.rejects(e.totpEnable('000000'), (x) => x.code === 'totp-wrong');
+    await e.totpEnable(codeNow());
+    assert.strictEqual(e.status().totp, true);
+    await e.lock(); e.nextTry = 0;
+    assert.strictEqual(e.status().totp, true); // the lock screen knows a code is needed
+    await assert.rejects(e.unlock('brand new password'), (x) => x.code === 'totp-required');
+    await assert.rejects(e.unlock('brand new password', undefined, '123456'), (x) => x.code === 'totp-wrong');
+    e.nextTry = 0;
+    tick();
+    const c1 = codeNow();
+    await e.unlock('brand new password', undefined, c1);
+    await e.lock(); e.nextTry = 0;
+    await assert.rejects(e.unlock('brand new password', undefined, c1), (x) => x.code === 'totp-wrong'); // the same code twice: refused
+    e.nextTry = 0;
+    await assert.rejects(e.unlock('wrong password here', undefined, codeNow()), (x) => x.code === 'wrong-password');
+    e.nextTry = 0; tick();
+    await e.unlock('brand new password', undefined, codeNow());
+    // sensitive actions ask for the password and a fresh code
+    await assert.rejects(e.showSecretKey('brand new password'), (x) => x.code === 'totp-required');
+    e.nextTry = 0; tick();
+    assert.strictEqual((await e.showSecretKey('brand new password', codeNow())).secretKey, SK);
+    await assert.rejects(e.totpDisable('wrong password here', codeNow()), (x) => x.code === 'wrong-password');
+    e.nextTry = 0; tick();
+    await assert.rejects(e.totpDisable('brand new password', '111111'), (x) => x.code === 'totp-wrong');
+    e.nextTry = 0; tick();
+    await e.totpDisable('brand new password', codeNow());
+    assert.strictEqual(e.status().totp, false);
+    await e.lock(); e.nextTry = 0; await e.unlock('brand new password'); // no code needed any more
+    e.now = () => Date.now();
+  }
+  ok('2-step code: needed to unlock, a used code is refused, password + code needed for sensitive actions');
 
   // ---- 3. HTTP
   await e.lock(); e.nextTry = 0; await e.unlock('brand new password');

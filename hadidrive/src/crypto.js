@@ -11,18 +11,64 @@
 //   aad    = "HDF1" || frameIndex || lastFlag      (reordering / truncating frames is detected)
 // Every frame is independent, so any byte range of a file can be decrypted without the rest (video seeking).
 const crypto = require('crypto');
+const randomBytes = (n) => crypto.randomBytes(n);
 
 const FRAME = 64 * 1024; // plaintext bytes per frame
 const TAG = 16;
 const FRAME_ENC = FRAME + TAG;
-const KDF = { N: 1 << 15, r: 8, p: 1 }; // scrypt: about 100 ms, 32 MB
+// scrypt, memory-hard: N = 2^17 needs 128 MB and about half a second per guess, so guessing passwords offline is very expensive.
+// The cost is stored with the salt (byte 16 = log2 N), so a drive made with other settings still opens.
+const LOGN = 17;
+const KDF = { N: 1 << LOGN, r: 8, p: 1 };
 
-const randomBytes = (n) => crypto.randomBytes(n);
+// "salt" as stored: 16 random bytes + logN + flags (bit 0 = a Secret Key is mixed in). Old drives have 16 bytes (logN 15, no flags).
+function makeSalt(logN = LOGN, flags = 0) {
+  return Buffer.concat([randomBytes(16), Buffer.from([logN, flags])]);
+}
+function parseSalt(buf) {
+  if (buf.length >= 18) return { salt: buf.subarray(0, 16), logN: buf[16], flags: buf[17], raw: buf };
+  return { salt: buf.subarray(0, 16), logN: 15, flags: 0, raw: buf };
+}
 
-function deriveMaster(password, salt, kdf = KDF) {
+// Secret Key: 128 random bits, shown once, never uploaded. It is mixed into the key, so even a very weak password
+// cannot be guessed from the copy of the data that sits in the cloud / Telegram.
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function newSecretKey() {
+  const raw = randomBytes(16);
+  let bits = 0, val = 0, out = '';
+  for (const b of raw) {
+    val = (val << 8) | b; bits += 8;
+    while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
+  return out.slice(0, 26).match(/.{1,4}/g).join('-'); // 26 letters/digits
+}
+function secretKeyBytes(text) {
+  const clean = String(text || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  if (clean.length !== 26) throw new Error('bad-secret-key');
+  let bits = 0, val = 0;
+  const out = [];
+  for (const ch of clean) {
+    val = (val << 5) | B32.indexOf(ch); bits += 5;
+    if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(out.slice(0, 16));
+}
+
+function scryptAsync(pw, salt, logN) {
   return new Promise((resolve, reject) => {
-    crypto.scrypt(Buffer.from(String(password).normalize('NFKC'), 'utf8'), salt, 32, { N: kdf.N, r: kdf.r, p: kdf.p, maxmem: 256 * 1024 * 1024 }, (err, key) => (err ? reject(err) : resolve(key)));
+    const N = 1 << logN;
+    crypto.scrypt(pw, salt, 32, { N, r: 8, p: 1, maxmem: 160 * N * 8 + 64 * 1024 * 1024 }, (err, key) => (err ? reject(err) : resolve(key)));
   });
+}
+// password (+ Secret Key) -> master key
+async function deriveMaster(password, saltBuf, secretKey) {
+  const si = parseSalt(saltBuf);
+  const pw = Buffer.from(String(password).normalize('NFKC'), 'utf8');
+  const k = await scryptAsync(pw, si.salt, si.logN);
+  if (!(si.flags & 1)) return k;
+  if (!secretKey) throw Object.assign(new Error('need-secret-key'), { code: 'need-secret-key' });
+  return Buffer.from(crypto.hkdfSync('sha256', Buffer.concat([k, secretKeyBytes(secretKey)]), si.salt, 'HadiDrive/master+secretkey', 32));
 }
 const sub = (master, label) => Buffer.from(crypto.hkdfSync('sha256', master, Buffer.alloc(0), 'HadiDrive/' + label, 32));
 
@@ -137,4 +183,4 @@ function decryptRange(key, prefix, size, start, end, enc) {
   return all.subarray(skip, skip + (end - start + 1));
 }
 
-module.exports = { FRAME, TAG, FRAME_ENC, KDF, randomBytes, deriveMaster, sub, seal, open, FrameEncryptor, frameCount, encryptedSize, planRange, decryptRange, decryptFrame };
+module.exports = { FRAME, TAG, FRAME_ENC, KDF, LOGN, makeSalt, parseSalt, newSecretKey, secretKeyBytes, randomBytes, deriveMaster, sub, seal, open, FrameEncryptor, frameCount, encryptedSize, planRange, decryptRange, decryptFrame };

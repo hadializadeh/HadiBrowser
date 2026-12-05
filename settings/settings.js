@@ -863,6 +863,103 @@ async function caRefresh() {
     box.append(row);
   }
 }
+// v57: the password of the sync
+let spBusy = false;
+function spSecretDialog(key) {
+  const m = mk('div', '');
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;z-index:99;padding:14px';
+  const card = mk('div', 'box');
+  card.style.cssText = 'max-width:460px;width:100%';
+  const box = mk('div', '', key);
+  box.dir = 'ltr';
+  box.style.cssText = 'font:600 15px Consolas,monospace;letter-spacing:.5px;padding:12px;border:1px dashed var(--acc,#2f6fed);border-radius:10px;text-align:center;user-select:all;margin:10px 0';
+  const ok = mk('input'); ok.type = 'checkbox';
+  const done = mk('button', '', 'ادامه'); done.type = 'button'; done.disabled = true;
+  ok.addEventListener('change', () => { done.disabled = !ok.checked; });
+  done.addEventListener('click', () => m.remove());
+  const cp = mk('button', '', 'کپی'); cp.type = 'button';
+  cp.addEventListener('click', async () => { try { await navigator.clipboard.writeText(key); toast(true, 'کپی شد'); } catch { toast(false, 'کپی نشد؛ دستی بنویس'); } });
+  const lab = mk('label', 'check'); lab.append(ok, mk('span', '', 'Secret Key را جای امن ذخیره کردم'));
+  card.append(mk('h3', '', 'Secret Key همگام‌سازی'),
+    mk('p', 'hint', 'این کلید با پسورد ترکیب می‌شود. کامپیوتر دوم برای اتصال هر دو را می‌خواهد. فقط همین یک بار نشان داده می‌شود؛ آن را در مدیر رمز یا روی کاغذ نگه دار. اگر پسورد و کلید هر دو گم شوند، اطلاعات همگام‌شده برای همیشه از دست می‌روند.'),
+    box, cp, mk('p', 'hint warn', 'بدون آن، کامپیوتر دیگری نمی‌تواند وصل شود.'), lab, done);
+  m.append(card);
+  document.body.append(m);
+}
+async function spRefresh() {
+  const box = $('#spRow');
+  if (!box || spBusy || box.contains(document.activeElement)) return;
+  const st = await bapi.syState();
+  if (!st) return;
+  const pr = (st.view && st.view.protection) || { mode: 'legacy' };
+  box.textContent = '';
+  const row = mk('div', 'syc');
+  const line = mk('div', 'row fields');
+  const inp = (ph) => { const i = mk('input'); i.type = 'password'; i.placeholder = ph; i.autocomplete = 'off'; return i; };
+  const go = (btn, fn) => btn.addEventListener('click', async () => {
+    spBusy = true; btn.disabled = true;
+    try { await fn(); } finally { spBusy = false; btn.disabled = false; }
+    spRefresh();
+  });
+  const form = (label, withRepeat, withKey) => {
+    const pw = inp('پسورد (حداقل ۱۲ حرف؛ یک جملهٔ بلند بهتر است)');
+    const pw2 = withRepeat ? inp('تکرار پسورد') : null;
+    const sk = withKey ? mk('input') : null;
+    if (sk) { sk.type = 'text'; sk.dir = 'ltr'; sk.placeholder = 'Secret Key'; sk.autocomplete = 'off'; }
+    const useSk = withRepeat ? mk('input') : null;
+    if (useSk) { useSk.type = 'checkbox'; useSk.checked = true; }
+    const b = mk('button', '', label); b.type = 'button';
+    const f = mk('div', 'row fields');
+    f.append(pw);
+    if (pw2) f.append(pw2);
+    if (sk) f.append(sk);
+    if (useSk) { const l = mk('label', 'check'); l.append(useSk, mk('span', '', 'Secret Key بساز (قوی‌تر؛ پیشنهاد می‌شود)')); f.append(l); }
+    f.append(b);
+    return { f, pw, pw2, sk, useSk, b };
+  };
+  if (pr.mode === 'legacy') {
+    line.append(mk('b', '', 'بدون رمز'), mk('span', 'muted', '— فایل‌های ابری با کلید داخل برنامه رمز شده‌اند و در عمل محافظت نمی‌شوند (برنامه روی GitHub عمومی است).'));
+    const f = form('تنظیم رمز', true, false);
+    go(f.b, async () => {
+      if (f.pw.value !== f.pw2.value) return toast(false, 'تکرار پسورد با پسورد یکی نیست');
+      const r = await bapi.syProtSet({ password: f.pw.value, useSecretKey: f.useSk.checked });
+      if (!r.ok) return toast(false, r.error || 'انجام نشد');
+      toast(true, 'رمز تنظیم شد؛ همه‌چیز دوباره رمزشده ارسال می‌شود');
+      if (r.secretKey) spSecretDialog(r.secretKey);
+    });
+    row.append(line, f.f);
+  } else if (pr.mode === 'protected') {
+    line.append(mk('b', '', 'محافظت‌شده'), mk('span', 'muted', '— کلید روی این کامپیوتر هست.'));
+    const f = form('عوض کردن پسورد', true, false);
+    go(f.b, async () => {
+      if (f.pw.value !== f.pw2.value) return toast(false, 'تکرار پسورد با پسورد یکی نیست');
+      const r = await bapi.syProtSet({ password: f.pw.value, useSecretKey: f.useSk.checked });
+      if (!r.ok) return toast(false, r.error || 'انجام نشد');
+      toast(true, 'پسورد عوض شد؛ در کامپیوترهای دیگر یک بار پسورد جدید را وارد کن');
+      if (r.secretKey) spSecretDialog(r.secretKey);
+    });
+    const fg = mk('button', '', 'فراموش کردن کلید روی این کامپیوتر'); fg.type = 'button';
+    go(fg, async () => { await bapi.syProtForget(); toast(true, 'کلید پاک شد؛ برای ادامه پسورد را دوباره وارد کن'); });
+    row.append(line, f.f, fg);
+  } else if (pr.mode === 'locked') {
+    const why = { 'needs-password': 'همگام‌سازی رمز دارد و این کامپیوتر هنوز آن را وارد نکرده.', 'key-changed': 'رمز در کامپیوتر دیگری عوض شده؛ پسورد جدید را وارد کن.', 'key-missing': 'فایل key.json در پوشهٔ همگام‌سازی نیست (حذف شده یا هنوز دانلود نشده). برای امنیت چیزی ارسال نمی‌شود.' }[pr.reason] || 'قفل است.';
+    line.append(mk('b', 'bad', 'قفل'), mk('span', 'muted', '— ' + why));
+    row.append(line);
+    if (pr.reason !== 'key-missing') {
+      const f = form('وصل شدن', false, pr.secretKey);
+      go(f.b, async () => {
+        const r = await bapi.syProtJoin({ password: f.pw.value, secretKey: f.sk ? f.sk.value : '' });
+        if (!r.ok) return toast(false, r.error || 'انجام نشد');
+        toast(true, 'وصل شد');
+      });
+      row.append(f.f);
+    }
+  } else {
+    line.append(mk('b', 'bad', 'خطا'), mk('span', 'muted', '— ' + (pr.reason || '')));
+    row.append(line);
+  }
+  box.append(row);
+}
 // v56: Hadi Drive engine (HadiDrive.exe) status and settings
 let drBusy = false;
 const DR_STATES = { running: 'در حال اجرا', starting: 'در حال اجرا شدن…', stopped: 'بسته است', error: 'خطا' };
@@ -919,9 +1016,10 @@ async function drRefresh() {
 async function loadSync() {
   caRefresh();
   drRefresh();
+  spRefresh();
   await syRefresh();
   stopSyncPoll();
-  syPoll = setInterval(() => { if (!$('#tab-sync').hidden) { syRefresh(); caRefresh(); drRefresh(); } }, 3000);
+  syPoll = setInterval(() => { if (!$('#tab-sync').hidden) { syRefresh(); caRefresh(); drRefresh(); spRefresh(); } }, 3000);
 }
 $('#syOn').addEventListener('change', async () => {
   const on = $('#syOn').checked;

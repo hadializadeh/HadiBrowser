@@ -247,6 +247,7 @@ if (location.protocol === 'hadidrive:' && window.top === window) {
     remember: call('hdrive:remember'),
     forget: call('hdrive:forget'),
     hasSaved: call('hdrive:hasSaved'),
+    unlockSaved: call('hdrive:unlockSaved'),
     engine: call('hdrive:engine'),
     pathsOf: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } }, // dropped files -> their path on disk
     onEngine: (cb) => ipcRenderer.on('hdrive:engine', (_e, st) => cb(st))
@@ -283,6 +284,9 @@ if (location.protocol === 'file:') {
     syPickDir: call('sy:pickDir'),
     syRun: call('sy:run'),
     syClearLog: call('sy:clearLog'),
+    syProtSet: call('sy:protSet'),
+    syProtJoin: call('sy:protJoin'),
+    syProtForget: call('sy:protForget'),
     caState: call('ca:state'),
     caSave: call('ca:save'),
     caPickExe: call('ca:pickExe'),

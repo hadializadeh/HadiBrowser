@@ -4,8 +4,10 @@
 // the browser only reads / writes files in <folder>/HadiBrowser-Sync/<part>.hsync, the cloud program moves them.
 //
 // Every part (settings, passwords, bookmarks, cookies ...) is its own file: gzip(JSON) -> AES-256-GCM.
-// The key is built into HadiBrowser (no password to type, the same idea as the passwords transfer file of v28):
-// other programs / people who only get the file can not read it. Keep the cloud folder private.
+// v57: the key now comes from a password that YOU choose (+ an optional Secret Key): scrypt 128 MB -> AES-256-GCM. The key is NOT in the
+// program any more (the program is public on GitHub, so an in-program key protects nothing). Without the password the files are unreadable.
+// Until the password is set the old built-in key is still used ("legacy"), and the settings page says it is not protected.
+// A file <folder>/HadiBrowser-Sync/key.json holds the salt and a check value; a computer that sees it will never go back to the old key.
 //
 // How a part is synced (three-way, per part):
 //   local changed since the last sync?  remote changed since the last sync?
@@ -14,6 +16,7 @@
 //   - none        -> nothing
 // "changed" is decided by a hash of the part's data that is remembered in <userData>/sync-state.json.
 const crypto = require('crypto');
+const strong = require('./strongkey');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -34,10 +37,15 @@ let again = false;
 let debounce = null;
 let timer = null;
 let onChange = () => {};
+let keyV2 = null; // the key made from the password; null = not known on this computer
+let loadKey = () => null; // () => Buffer|null   (main.js keeps it encrypted by Windows, on this computer only)
+let storeKey = () => {}; // (Buffer|null) => void
+let prot = { mode: 'legacy' }; // legacy | protected | locked, decided at the start of every run
 let ensureDir = async () => false; // v55: starts Proton Drive and waits for the folder
 
 const stateFile = () => path.join(userData, 'sync-state.json');
-const getKey = () => key || (key = crypto.scryptSync(SECRET, 'hadisync-v1', 32, { N: 16384, r: 8, p: 1 }));
+const legacyKey = () => key || (key = crypto.scryptSync(SECRET, 'hadisync-v1', 32, { N: 16384, r: 8, p: 1 }));
+const getKey = () => (prot.mode === 'protected' && keyV2 ? keyV2 : legacyKey()); // for the hashes
 
 function loadState() {
   try {
@@ -69,14 +77,20 @@ const hashOf = (id, data) => {
 };
 
 // ---- the encrypted container
-function seal(obj) {
+function seal(obj, id) {
   const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', getKey(), iv);
+  const v2 = prot.mode === 'protected' && keyV2;
+  const c = crypto.createCipheriv('aes-256-gcm', v2 ? keyV2 : legacyKey(), iv);
+  if (v2) c.setAAD(Buffer.from('HadiSync2|' + id)); // the file belongs to this part: it cannot be swapped for another part
   const enc = Buffer.concat([c.update(zlib.gzipSync(Buffer.from(JSON.stringify(obj), 'utf8'))), c.final()]);
-  return { iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: enc.toString('base64') };
+  return { ...(v2 ? { enc: 2 } : {}), iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: enc.toString('base64') };
 }
-function open(f) {
-  const d = crypto.createDecipheriv('aes-256-gcm', getKey(), Buffer.from(f.iv, 'base64'));
+function open(f, id) {
+  const v2 = f.enc === 2;
+  if (v2 && !keyV2) throw new Error('رمز همگام‌سازی روی این کامپیوتر وارد نشده');
+  if (!v2 && prot.mode === 'protected') throw new Error('این فایل با رمز قدیمی (بدون پسورد) ساخته شده؛ نادیده گرفته شد');
+  const d = crypto.createDecipheriv('aes-256-gcm', v2 ? keyV2 : legacyKey(), Buffer.from(f.iv, 'base64'));
+  if (v2) d.setAAD(Buffer.from('HadiSync2|' + id));
   d.setAuthTag(Buffer.from(f.tag, 'base64'));
   const raw = Buffer.concat([d.update(Buffer.from(f.data, 'base64')), d.final()]);
   return JSON.parse(zlib.gunzipSync(raw).toString('utf8'));
@@ -99,7 +113,7 @@ function readRemote(id) {
 }
 function writeRemote(id, data, hash) {
   const c = getCfg();
-  const body = JSON.stringify({ format: FORMAT, v: 1, cat: id, hash, updated: Date.now(), device: { id: c.deviceId, name: c.deviceName }, ...seal(data) });
+  const body = JSON.stringify({ format: FORMAT, v: 1, cat: id, hash, updated: Date.now(), device: { id: c.deviceId, name: c.deviceName }, ...seal(data, id) });
   fs.mkdirSync(remoteDir(), { recursive: true });
   const f = remoteFile(id);
   try {
@@ -115,12 +129,132 @@ function writeRemote(id, data, hash) {
   }
 }
 
+
+// ---- the password: <folder>/HadiBrowser-Sync/key.json = { salt (+cost, +Secret Key flag), check (a sealed word) }
+const keyFile = () => path.join(remoteDir(), 'key.json');
+function sealCheck(k) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', k, iv);
+  c.setAAD(Buffer.from('HadiSyncKey'));
+  const enc = Buffer.concat([c.update('hadisync-ok'), c.final()]);
+  return { iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: enc.toString('base64') };
+}
+function checkOk(ki, k) {
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', k, Buffer.from(ki.check.iv, 'base64'));
+    d.setAAD(Buffer.from('HadiSyncKey'));
+    d.setAuthTag(Buffer.from(ki.check.tag, 'base64'));
+    return Buffer.concat([d.update(Buffer.from(ki.check.data, 'base64')), d.final()]).toString() === 'hadisync-ok';
+  } catch {
+    return false;
+  }
+}
+function readKeyInfo() {
+  let j;
+  try {
+    j = JSON.parse(fs.readFileSync(keyFile(), 'utf8'));
+  } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw new Error('فایل کلید همگام‌سازی خوانده نشد (شاید هنوز کامل دانلود نشده)');
+  }
+  if (!j || j.format !== 'HadiSyncKey' || j.v !== 2 || typeof j.salt !== 'string' || !j.check) throw new Error('فایل کلید همگام‌سازی معتبر نیست');
+  return j;
+}
+// what is the state of the protection right now?  legacy = no password was ever set; protected = ok;
+// locked = a password exists but this computer does not have it (or it was changed / the key file vanished): nothing is read or written then
+function protection() {
+  if (!keyV2) keyV2 = loadKey() || null;
+  const ki = readKeyInfo();
+  if (ki) {
+    if (!keyV2) return { mode: 'locked', reason: 'needs-password', secretKey: !!(strong.parseSalt(Buffer.from(ki.salt, 'base64')).flags & 1) };
+    if (!checkOk(ki, keyV2)) return { mode: 'locked', reason: 'key-changed', secretKey: !!(strong.parseSalt(Buffer.from(ki.salt, 'base64')).flags & 1) };
+    return { mode: 'protected' };
+  }
+  if (keyV2) return { mode: 'locked', reason: 'key-missing' }; // never go back to the old built-in key
+  return { mode: 'legacy' };
+}
+const LOCK_TEXT = {
+  'needs-password': 'همگام‌سازی رمز دارد؛ پسورد آن را در تنظیمات ← همگام‌سازی وارد کن',
+  'key-changed': 'رمز همگام‌سازی در کامپیوتر دیگری عوض شده؛ پسورد جدید را در تنظیمات وارد کن',
+  'key-missing': 'فایل کلید (key.json) در پوشهٔ همگام‌سازی نیست؛ برای امنیت چیزی ارسال نمی‌شود'
+};
+function writeKeyInfo(saltBuf, k) {
+  fs.mkdirSync(remoteDir(), { recursive: true });
+  const body = JSON.stringify({ format: 'HadiSyncKey', v: 2, salt: saltBuf.toString('base64'), check: sealCheck(k) });
+  const f = keyFile();
+  try {
+    fs.writeFileSync(f + '.tmp', body);
+    fs.renameSync(f + '.tmp', f);
+  } catch {
+    fs.writeFileSync(f, body);
+    try { fs.rmSync(f + '.tmp', { force: true }); } catch { /* ignore */ }
+  }
+}
+// first time (or a new password): makes the key and the key file. Returns the Secret Key once, to be written down.
+async function setPassword(password, useSecretKey) {
+  const bad = strong.checkPassword(password);
+  if (bad) throw new Error(bad);
+  const cfg = getCfg();
+  if (!cfg.dir || !fs.existsSync(cfg.dir)) throw new Error('پوشهٔ همگام‌سازی پیدا نشد');
+  if (running) throw new Error('همگام‌سازی در حال اجراست؛ چند لحظه بعد دوباره امتحان کن');
+  const cur = protection();
+  if (cur.mode === 'locked') throw new Error('اول پسورد فعلی را وارد کن (یا کلید را فراموش کن)');
+  const sk = useSecretKey === false ? null : strong.newSecretKey();
+  const salt = strong.makeSalt(strong.LOGN, sk ? 1 : 0);
+  const k = await strong.derive(password, salt, sk);
+  fs.mkdirSync(remoteDir(), { recursive: true });
+  writeKeyInfo(salt, k);
+  keyV2 = k;
+  storeKey(k);
+  prot = { mode: 'protected' };
+  state.lastError = '';
+  saveState();
+  schedule(1500); // everything is sent again, sealed with the new key
+  return { secretKey: sk };
+}
+// another computer: the same password (+ Secret Key)
+async function joinPassword(password, secretKey) {
+  const cfg = getCfg();
+  if (!cfg.dir || !fs.existsSync(cfg.dir)) throw new Error('پوشهٔ همگام‌سازی پیدا نشد');
+  const ki = readKeyInfo();
+  if (!ki) throw new Error('در این پوشه هنوز رمزی تنظیم نشده؛ اول در کامپیوتر اول «تنظیم رمز» را بزن');
+  let k;
+  try {
+    k = await strong.derive(password, Buffer.from(ki.salt, 'base64'), secretKey);
+  } catch (e) {
+    if (e.code) throw e;
+    throw new Error('پسورد یا Secret Key درست نیست');
+  }
+  if (!checkOk(ki, k)) throw new Error('پسورد یا Secret Key درست نیست');
+  keyV2 = k;
+  storeKey(k);
+  prot = { mode: 'protected' };
+  state.lastError = '';
+  saveState();
+  schedule(1500);
+  return { ok: true };
+}
+// forget the key on THIS computer (the files in the folder stay protected)
+function forgetKey() {
+  keyV2 = null;
+  storeKey(null);
+  prot = protection();
+}
+function protectionView() {
+  try {
+    const p = protection();
+    return { mode: p.mode, reason: p.reason || '', secretKey: !!p.secretKey, keyHere: !!keyV2 };
+  } catch (e) {
+    return { mode: 'error', reason: String((e && e.message) || e), keyHere: !!keyV2 };
+  }
+}
+
 // a safety copy of what this computer had, before something received replaces it (the last 3 per part)
 function keepCopy(id, data) {
   try {
     const dir = path.join(userData, 'sync-backup');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, id + '-' + Date.now() + '.hsync'), JSON.stringify({ format: FORMAT, v: 1, cat: id, ...seal(data) }));
+    fs.writeFileSync(path.join(dir, id + '-' + Date.now() + '.hsync'), JSON.stringify({ format: FORMAT, v: 1, cat: id, ...seal(data, id) }));
     const mine = fs.readdirSync(dir).filter((x) => x.startsWith(id + '-')).sort();
     for (const old of mine.slice(0, -3)) fs.rmSync(path.join(dir, old), { force: true });
   } catch {
@@ -186,7 +320,7 @@ async function syncCat(id, phase) {
   // something from the other computer has to be taken
   let rdata;
   try {
-    rdata = open(remote.raw);
+    rdata = open(remote.raw, id);
   } catch {
     throw new Error('فایل «' + c.label + '» خراب است یا با نسخهٔ دیگری ساخته شده');
   }
@@ -243,6 +377,24 @@ async function run(reason, opts) {
     saveState();
     onChange();
     return { ok: false, error: state.lastError };
+  }
+  try {
+    prot = protection();
+  } catch (e) {
+    state.lastRun = Date.now();
+    state.lastError = String((e && e.message) || e);
+    log('', 'error', state.lastError);
+    saveState();
+    onChange();
+    return { ok: false, error: state.lastError };
+  }
+  if (prot.mode === 'locked') {
+    state.lastRun = Date.now();
+    state.lastError = LOCK_TEXT[prot.reason] || 'همگام‌سازی قفل است';
+    log('', 'error', state.lastError);
+    saveState();
+    onChange();
+    return { ok: false, error: state.lastError, locked: true };
   }
   running = true;
   onChange();
@@ -303,6 +455,8 @@ function init(o) {
   cats = o.cats;
   onChange = o.onChange || (() => {});
   ensureDir = o.ensureDir || (async () => false);
+  loadKey = o.loadKey || (() => null);
+  storeKey = o.storeKey || (() => {});
   loadState();
   restartTimer();
 }
@@ -314,6 +468,7 @@ function view() {
     lastOk: state.lastOk,
     lastError: state.lastError,
     log: state.log.slice(-120).reverse(),
+    protection: protectionView(),
     cats: Object.keys(cats).map((id) => ({ id, label: cats[id].label, hint: cats[id].hint || '' }))
   };
 }
@@ -324,4 +479,4 @@ function clearLog() {
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r({ ok: false, timeout: true }), ms))]);
 
-module.exports = { init, run, schedule, restartTimer, view, clearLog, withTimeout, SUBDIR };
+module.exports = { init, run, schedule, restartTimer, view, clearLog, withTimeout, SUBDIR, setPassword, joinPassword, forgetKey };

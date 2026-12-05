@@ -126,37 +126,67 @@
   }
   function route(st) {
     if (st.state === 'ready') return mainScreen(st);
-    if (st.state === 'locked') return unlockScreen();
+    if (st.state === 'locked') return unlockScreen('', { totp: !!st.totp, secretKey: !!(st.secretKey && !st.secretKeyHere) });
     setupScreen(st);
   }
   const screen = (node) => { root.replaceChildren(node); };
 
   // ---------------------------------------------------------------- unlock
-  function unlockScreen(note, needNew) {
+  const lockInfo = { totp: false, secretKey: false };
+  async function showLock() {
+    try { const st = await api('GET', '/api/state'); unlockScreen('', { totp: !!st.totp, secretKey: !!(st.secretKey && !st.secretKeyHere) }); } catch { unlockScreen(''); }
+  }
+  function unlockScreen(note, opts) {
+    Object.assign(lockInfo, opts || {});
     const pw = h('input', { type: 'password', placeholder: 'پسورد درایو', autofocus: true });
-    const pw2 = needNew ? h('input', { type: 'password', placeholder: 'پسورد جدید درایو' }) : null;
+    const pw2 = lockInfo.needNew ? h('input', { type: 'password', placeholder: 'پسورد جدید درایو' }) : null;
+    const code = lockInfo.totp ? h('input', { class: 'ltr', inputmode: 'numeric', maxlength: 7, placeholder: 'کد ۶ رقمی برنامهٔ Authenticator' }) : null;
+    const sk = lockInfo.secretKey ? h('input', { class: 'ltr', placeholder: 'Secret Key (روی این کامپیوتر فقط یک بار)' }) : null;
     const remember = h('input', { type: 'checkbox' });
     const err = h('div', { class: 'err', text: note || '' });
     const go = async () => {
       err.textContent = '';
       try {
-        const st = await api('POST', '/api/unlock', { password: pw.value, newPassword: pw2 ? pw2.value : undefined });
-        if (host && host.remember) { if (remember.checked) await host.remember(pw2 && pw2.value ? pw2.value : pw.value); }
+        const st = await api('POST', '/api/unlock', { password: pw.value, newPassword: pw2 ? pw2.value : undefined, totp: code ? code.value : undefined, secretKey: sk ? sk.value : undefined });
+        if (host && host.remember && remember.checked) await host.remember(pw2 && pw2.value ? pw2.value : pw.value);
+        lockInfo.needNew = false;
         route(st);
       } catch (e) {
-        if (e.code === 'password-changed') return unlockScreen(e.message, true);
+        if (e.code === 'password-changed') return unlockScreen(e.message, { needNew: true });
+        if (e.code === 'totp-required' || e.code === 'totp-wrong') return unlockScreen(e.message, { totp: true });
+        if (e.code === 'need-secret-key') return unlockScreen(e.message, { secretKey: true });
         err.textContent = e.message;
       }
     };
-    pw.addEventListener('keydown', (e) => e.key === 'Enter' && go());
+    [pw, code, sk, pw2].forEach((i) => i && i.addEventListener('keydown', (e) => e.key === 'Enter' && go()));
+    const withSaved = host && host.unlockSaved && host.hasSaved && lockInfo.totp ? btn('پسورد ذخیره‌شده + کد', 'lock', 'ghost', async () => {
+      err.textContent = '';
+      try { const r = await host.unlockSaved(code ? code.value : ''); if (r && r.error) throw new Error(r.message || r.error); route(r); } catch (e) { err.textContent = (e && e.message) || 'باز نشد'; }
+    }) : null;
     screen(h('div', { class: 'center' }, h('div', { class: 'card' },
       h('h1', {}, icon('lock'), 'Hadi Drive قفل است'),
-      h('p', { text: 'فایل‌ها با پسورد تو رمز شده‌اند. بدون پسورد هیچ‌کس، حتی تلگرام، نمی‌تواند آن‌ها را بخواند.' }),
-      pw, pw2,
-      host && host.remember ? h('label', { class: 'check' }, remember, 'این کامپیوتر را به خاطر بسپار') : null,
+      h('p', { text: 'فایل‌ها با پسورد تو (و Secret Key) رمز شده‌اند. بدون آن‌ها هیچ‌کس، حتی تلگرام، نمی‌تواند آن‌ها را بخواند.' }),
+      pw, pw2, code, sk,
+      host && host.remember ? h('label', { class: 'check' }, remember, 'این کامپیوتر را به خاطر بسپار (فقط پسورد؛ کد Authenticator هر بار لازم است)') : null,
       err,
-      h('div', { class: 'row' }, btn('باز کردن قفل', 'lock', '', go)))));
+      h('div', { class: 'row' }, btn('باز کردن قفل', 'lock', '', go), withSaved))));
     setTimeout(() => pw.focus(), 50);
+  }
+
+  // the Secret Key is shown once: it must be kept somewhere safe (a password manager, a paper)
+  function secretKeyScreen(key, next) {
+    const done = h('input', { type: 'checkbox' });
+    const go = btn('ادامه', 'next', '', () => next());
+    go.disabled = true;
+    done.addEventListener('change', () => { go.disabled = !done.checked; });
+    screen(h('div', { class: 'center' }, h('div', { class: 'card' },
+      h('h1', {}, icon('lock'), 'Secret Key شما'),
+      h('p', { text: 'این کلید با پسورد ترکیب می‌شود و رمزنگاری را خیلی قوی‌تر می‌کند: حتی اگر کسی نسخهٔ ابری فایل‌ها را بدزدد و پسورد را حدس بزند، بدون این کلید هیچ کاری نمی‌تواند بکند. کامپیوتر دوم برای اتصال به درایو، پسورد و این کلید را با هم می‌خواهد.' }),
+      h('div', { class: 'skbox', dir: 'ltr', text: key }),
+      h('div', { class: 'row' }, btn('کپی', 'file', 'ghost', async () => { try { await navigator.clipboard.writeText(key); toast('کپی شد'); } catch { toast('کپی نشد؛ دستی بنویس'); } })),
+      h('p', { class: 'warn', text: 'همین حالا آن را جای امن بنویس (مدیر رمز یا کاغذ). فقط همین یک بار نشان داده می‌شود؛ بعداً فقط با وارد کردن پسورد (و کد Authenticator) در تنظیمات دوباره دیده می‌شود. اگر پسورد و Secret Key هر دو گم شوند، فایل‌ها برای همیشه از دست می‌روند.' }),
+      h('label', { class: 'check' }, done, 'Secret Key را جای امن ذخیره کردم'),
+      h('div', { class: 'row' }, go))));
   }
 
   // ---------------------------------------------------------------- first run (Telegram login -> channel -> password)
@@ -226,33 +256,41 @@
       const addOpt = (val, label, checked) => { const r = h('input', { type: 'radio', name: 'ch', value: val, checked }); radios.push(r); list.append(h('label', {}, r, h('span', { text: label }))); };
       addOpt('new', 'ساخت کانال خصوصی جدید «Hadi Drive»', true);
       chans.forEach((c, i) => addOpt(String(i), 'استفاده از کانال: ' + c.title, false));
-      const pw = h('input', { type: 'password', placeholder: 'پسورد درایو (حداقل ۸ حرف)' });
-      const pw2 = h('input', { type: 'password', placeholder: 'تکرار پسورد' });
+      const pw = h('input', { type: 'password', placeholder: 'پسورد درایو (حداقل ۱۲ حرف؛ یک جملهٔ بلند بهتر است)' });
+      const pw2 = h('input', { type: 'password', placeholder: 'تکرار پسورد (فقط برای درایو جدید)' });
+      const useSk = h('input', { type: 'checkbox', checked: true });
+      const skIn = h('input', { class: 'ltr', placeholder: 'Secret Key (فقط اگر این کانال از قبل درایو بوده)' });
       err.textContent = '';
       box.replaceChildren(
         h('h1', {}, icon('cloud'), 'کانال و پسورد'),
         h('p', { text: 'فایل‌ها در این کانال ذخیره می‌شوند. کانال را خصوصی نگه دار و کسی را به آن اضافه نکن.' }),
         list,
         h('label', { text: 'پسورد رمزنگاری' }), pw, pw2,
-        h('p', { class: 'warn', text: 'اگر این پسورد را فراموش کنی، فایل‌ها برای همیشه از دست می‌روند؛ هیچ راه بازیابی‌ای نیست. اگر کانال از قبل درایو بوده، همان پسورد قبلی را وارد کن (تکرار لازم نیست).' }),
+        h('label', { class: 'check' }, useSk, 'یک Secret Key بساز (قوی‌تر؛ پیشنهاد می‌شود)'),
+        skIn,
+        h('p', { class: 'warn', text: 'اگر پسورد (یا Secret Key) را فراموش کنی، فایل‌ها برای همیشه از دست می‌روند؛ هیچ راه بازیابی‌ای نیست. اگر کانال از قبل درایو بوده، همان پسورد قبلی و Secret Key را وارد کن.' }),
         err,
         h('div', { class: 'row' }, btn('ساخت / اتصال درایو', 'lock', '', async () => {
           const sel = radios.find((r) => r.checked).value;
-          if (sel === 'new' && pw.value !== pw2.value) { err.textContent = 'تکرار پسورد با پسورد یکی نیست'; return; }
+          if (sel === 'new') {
+            if (pw.value.length < 12) { err.textContent = 'پسورد باید حداقل ۱۲ حرف باشد'; return; }
+            if (pw.value !== pw2.value) { err.textContent = 'تکرار پسورد با پسورد یکی نیست'; return; }
+          }
           try {
-            wait('در حال آماده‌سازی درایو…');
-            const st2 = await api('POST', '/api/setup/finish', { channel: sel === 'new' ? { create: 'Hadi Drive' } : chans[Number(sel)], password: pw.value });
+            wait('در حال آماده‌سازی درایو (چند ثانیه)…');
+            const st2 = await api('POST', '/api/setup/finish', { channel: sel === 'new' ? { create: 'Hadi Drive' } : chans[Number(sel)], password: pw.value, useSecretKey: useSk.checked, secretKey: skIn.value });
             if (host && host.remember && confirm_remember) await host.remember(pw.value);
+            if (st2.newSecretKey) return secretKeyScreen(st2.newSecretKey, () => route(st2));
             route(st2);
           } catch (e) { await stepChannel(); err.textContent = e.message; }
         })));
     }
-    const confirm_remember = true; // the first password is remembered on this computer (can be turned off in the settings)
+    const confirm_remember = false; // v57: nothing is remembered unless he ticks "remember" on the lock screen
     function stepLocal() {
       const dir = h('input', { class: 'ltr', placeholder: 'C:\\HadiDriveTest' });
-      const pw = h('input', { type: 'password', placeholder: 'پسورد (حداقل ۸ حرف)' });
+      const pw = h('input', { type: 'password', placeholder: 'پسورد (حداقل ۱۲ حرف)' });
       box.replaceChildren(h('h1', {}, icon('folder'), 'حالت آزمایشی'), dir, pw, err, h('div', { class: 'row' }, btn('ساخت', 'next', '', async () => {
-        try { route(await api('POST', '/api/setup/local', { dir: dir.value, password: pw.value })); } catch (e) { err.textContent = e.message; }
+        try { const st3 = await api('POST', '/api/setup/local', { dir: dir.value, password: pw.value }); if (st3.newSecretKey) secretKeyScreen(st3.newSecretKey, () => route(st3)); else route(st3); } catch (e) { err.textContent = e.message; }
       })));
     }
     const l0 = st.login;
@@ -319,7 +357,7 @@
       }
       S.status = await api('GET', '/api/state');
     } catch (e) {
-      if (e.code === 'locked') return unlockScreen();
+      if (e.code === 'locked') return showLock();
       if (e.code === 'not-found') { S.folder = 'root'; return load(); }
       if (e.code === 'down') return engineDown();
       toast(e.message);
@@ -493,7 +531,7 @@
     const m = h('div', { class: 'modal' }, h('div', { class: 'card' }, h('h1', { text: title }), h('p', { text }), h('div', { class: 'row' }, btn(label || 'تأیید', '', 'danger', () => done(true)), btn('انصراف', '', 'ghost', () => done(false)))));
     document.body.append(m);
   });
-  const run = async (fn) => { try { await fn(); } catch (e) { if (e.code === 'locked') return unlockScreen(); toast(e.message); } await load(); loadTree(); };
+  const run = async (fn) => { try { await fn(); } catch (e) { if (e.code === 'locked') return showLock(); toast(e.message); } await load(); loadTree(); };
   async function newFolder() { const n = await ask('پوشهٔ جدید', '', 'پوشهٔ جدید'); if (n) run(() => api('POST', '/api/folder', { parent: S.folder, name: n })); }
   async function renameSel() { const s = selected(); if (s.length !== 1) return; const n = await ask('تغییر نام', '', s[0].o.name); if (n) run(() => api('POST', '/api/rename', { kind: s[0].kind, id: s[0].id, name: n })); }
   async function delSel() {
@@ -641,36 +679,75 @@
   }
 
   // ---------------------------------------------------------------- settings / lock
-  async function lockNow() { try { if (host && host.forget) await host.forget(); await api('POST', '/api/lock'); unlockScreen(); } catch (e) { toast(e.message); } }
-  async function settings() {
-    const old = h('input', { type: 'password', placeholder: 'پسورد فعلی' });
-    const n1 = h('input', { type: 'password', placeholder: 'پسورد جدید (حداقل ۸ حرف)' });
-    const n2 = h('input', { type: 'password', placeholder: 'تکرار پسورد جدید' });
+  async function lockNow() { try { if (host && host.forget) await host.forget(); await api('POST', '/api/lock'); showLock(); } catch (e) { toast(e.message); } }
+  // a small dialog with some fields; run(values) may throw (the message is shown); anything else closes the dialog
+  function form({ title, intro, fields, label, run, warn, extra }) {
+    const inputs = {};
     const err = h('div', { class: 'err' });
+    const m = h('div', { class: 'modal', onclick: (e) => e.target === m && m.remove() });
+    const submit = async () => {
+      err.textContent = '';
+      try {
+        const vals = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
+        if ((await run(vals)) !== false) m.remove();
+      } catch (e) { err.textContent = e.message; }
+    };
+    const kids = fields.map((f) => { const i = h('input', { type: f.type || 'password', placeholder: f.ph, class: f.ltr ? 'ltr' : '', inputmode: f.num ? 'numeric' : null }); i.addEventListener('keydown', (e) => e.key === 'Enter' && submit()); inputs[f.k] = i; return i; });
+    m.append(h('div', { class: 'card' }, h('h1', { text: title }), intro ? h('p', { text: intro }) : null, extra, ...kids, warn ? h('p', { class: 'warn', text: warn }) : null, err,
+      h('div', { class: 'row' }, btn(label, '', '', submit), btn('بستن', '', 'ghost', () => m.remove()))));
+    document.body.append(m);
+    setTimeout(() => kids[0] && kids[0].focus(), 50);
+    return m;
+  }
+  async function settings() {
+    let st = S.status || {};
+    try { st = await api('GET', '/api/state'); S.status = st; } catch { /* keep the old one */ }
+    const totpOn = !!st.totp;
     const rem = h('input', { type: 'checkbox' });
     let saved = false;
     if (host && host.hasSaved) { saved = await host.hasSaved(); rem.checked = saved; }
+    const codeField = totpOn ? [{ k: 'code', ph: 'کد ۶ رقمی Authenticator', type: 'text', ltr: true, num: true }] : [];
     const m = h('div', { class: 'modal', onclick: (e) => e.target === m && m.remove() }, h('div', { class: 'card' },
-      h('h1', {}, icon('gear'), 'تنظیمات'),
-      host && host.remember ? h('label', { class: 'check' }, rem, 'این کامپیوتر را به خاطر بسپار (باز شدن خودکار قفل)') : null,
-      h('label', { text: 'تغییر پسورد' }), old, n1, n2,
-      h('p', { class: 'warn', text: 'بعد از تغییر پسورد، در کامپیوترهای دیگر یک بار باید پسورد جدید را وارد کنی.' }), err,
+      h('h1', {}, icon('gear'), 'تنظیمات و امنیت'),
+      host && host.remember ? h('label', { class: 'check' }, rem, 'این کامپیوتر را به خاطر بسپار (پسورد با رمزنگاری ویندوز نگه داشته می‌شود)') : null,
+      h('p', { class: 'meta', text: `رمز دومرحله‌ای: ${totpOn ? 'روشن' : 'خاموش'} — Secret Key: ${st.secretKey ? 'دارد' : 'ندارد'}` }),
       h('div', { class: 'row' },
-        btn('ذخیره', '', '', async () => {
-          err.textContent = '';
-          try {
-            if (host && host.remember && rem.checked !== saved) { if (!rem.checked) await host.forget(); else if (!n1.value) { err.textContent = 'برای به خاطر سپردن، پسورد را وارد کن'; return; } }
-            if (n1.value || old.value) {
-              if (n1.value !== n2.value) { err.textContent = 'تکرار پسورد جدید یکی نیست'; return; }
-              await api('POST', '/api/password', { old: old.value, new: n1.value });
-              if (host && host.hasSaved && await host.hasSaved()) await host.remember(n1.value);
-            }
-            if (host && host.remember && rem.checked && !saved && old.value) await host.remember(n1.value || old.value);
-            m.remove(); toast('ذخیره شد');
-          } catch (e) { err.textContent = e.message; }
-        }),
-        btn('بستن', '', 'ghost', () => m.remove())),
-      host && host.engine ? h('div', { class: 'row' }, btn('اجرای دوبارهٔ موتور', 'refresh', 'ghost', async () => { m.remove(); await host.engine('restart'); API = null; connect(); }), btn('باز کردن لاگ', 'file', 'ghost', () => host.engine('log'))) : null));
+        btn('عوض کردن پسورد', 'lock', 'ghost', () => form({ title: 'عوض کردن پسورد', fields: [{ k: 'old', ph: 'پسورد فعلی' }, { k: 'n1', ph: 'پسورد جدید (حداقل ۱۲ حرف)' }, { k: 'n2', ph: 'تکرار پسورد جدید' }, ...codeField], label: 'عوض کن',
+          warn: 'بعد از تغییر، در کامپیوترهای دیگر یک بار باید پسورد جدید را وارد کنی.',
+          run: async (v) => {
+            if (v.n1 !== v.n2) throw new Error('تکرار پسورد جدید یکی نیست');
+            await api('POST', '/api/password', { old: v.old, new: v.n1, totp: v.code });
+            if (host && host.hasSaved && (await host.hasSaved())) await host.remember(v.n1);
+            toast('پسورد عوض شد');
+          } }))),
+      h('div', { class: 'row' },
+        totpOn
+          ? btn('خاموش کردن رمز دومرحله‌ای', 'x', 'ghost', () => form({ title: 'خاموش کردن رمز دومرحله‌ای', fields: [{ k: 'pw', ph: 'پسورد درایو' }, ...codeField], label: 'خاموش کن', run: async (v) => { await api('POST', '/api/2fa/disable', { password: v.pw, totp: v.code }); toast('خاموش شد'); } }))
+          : btn('روشن کردن رمز دومرحله‌ای (Authenticator)', 'lock', 'ghost', async () => {
+            try {
+              const t = await api('POST', '/api/2fa/start', {});
+              form({ title: 'رمز دومرحله‌ای', intro: 'در برنامهٔ Authenticator (Google Authenticator، Aegis، Microsoft Authenticator، 2FAS…) یک حساب جدید بساز، گزینهٔ «وارد کردن کلید دستی» را بزن و این کلید را بنویس (نوع: زمانی / Time-based). بعد کد ۶ رقمی را اینجا وارد کن.',
+                extra: h('div', {}, h('div', { class: 'skbox', dir: 'ltr', text: t.secret }), h('div', { class: 'qrbox', text: t.uri })),
+                fields: [{ k: 'code', ph: 'کد ۶ رقمی', type: 'text', ltr: true, num: true }], label: 'تأیید و روشن کردن',
+                warn: 'این کد مثل یک قفل روی خود برنامه است. اگر گوشی را گم کنی و کلید بالا را جایی ننوشته باشی، باید با پسورد و Secret Key وارد شوی؛ کلید بالا را جای امن هم بنویس.',
+                run: async (v) => { await api('POST', '/api/2fa/enable', { code: v.code }); toast('روشن شد'); } });
+            } catch (e) { toast(e.message); }
+          })),
+      st.secretKey ? h('div', { class: 'row' }, btn('نمایش Secret Key', 'file', 'ghost', () => form({ title: 'نمایش Secret Key', fields: [{ k: 'pw', ph: 'پسورد درایو' }, ...codeField], label: 'نشان بده', run: async (v) => {
+        const r = await api('POST', '/api/secret/show', { password: v.pw, totp: v.code });
+        secretKeyScreenModal(r.secretKey);
+      } }))) : null,
+      host && host.engine ? h('div', { class: 'row' }, btn('اجرای دوبارهٔ موتور', 'refresh', 'ghost', async () => { m.remove(); await host.engine('restart'); API = null; connect(); }), btn('باز کردن لاگ', 'file', 'ghost', () => host.engine('log'))) : null,
+      h('div', { class: 'row' }, btn('ذخیره و بستن', '', '', async () => {
+        if (host && host.remember && rem.checked !== saved && !rem.checked) await host.forget();
+        if (host && host.remember && rem.checked && !saved) toast('برای به خاطر سپردن، یک بار قفل را با تیک «به خاطر بسپار» باز کن');
+        m.remove();
+      }))));
+    document.body.append(m);
+  }
+  function secretKeyScreenModal(key) {
+    const m = h('div', { class: 'modal', onclick: (e) => e.target === m && m.remove() }, h('div', { class: 'card' }, h('h1', { text: 'Secret Key' }), h('div', { class: 'skbox', dir: 'ltr', text: key }),
+      h('div', { class: 'row' }, btn('کپی', 'file', 'ghost', async () => { try { await navigator.clipboard.writeText(key); toast('کپی شد'); } catch { toast('کپی نشد'); } }), btn('بستن', '', '', () => m.remove()))));
     document.body.append(m);
   }
 
