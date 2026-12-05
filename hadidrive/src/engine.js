@@ -14,6 +14,8 @@ const MIME = {
   '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.json': 'application/json', '.zip': 'application/zip'
 };
 const mimeOf = (name) => MIME[path.extname(String(name)).toLowerCase()] || 'application/octet-stream';
+const CACHE_SEG = 16; // frames per cache piece (16 x 64 KB = 1 MB)
+const CACHE_DEFAULT = 5 * 1024 * 1024 * 1024; // 5 GB
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class Engine {
@@ -26,6 +28,9 @@ class Engine {
     this.allowLocal = !!allowLocal;
     this.proxy = proxy || '';
     this.tmpDir = path.join(dataDir, 'tmp');
+    this.cacheDir = path.join(dataDir, 'cache');
+    this.cacheIdx = null;
+    this.cacheUsed = 0;
     fs.mkdirSync(this.tmpDir, { recursive: true });
     this.cfgFile = path.join(dataDir, 'config.json');
     this.vaultFile = path.join(dataDir, 'vault.bin');
@@ -492,11 +497,134 @@ class Engine {
   async remove(items) {
     const gone = await this.mutate((ix) => ix.remove(items));
     const ids = gone.flatMap((f) => f.parts.map((p) => p.msg));
+    for (const f of gone) this.cacheDrop(f);
     if (ids.length) this.backend.deleteParts(ids).catch((e) => this.log('warn', 'could not delete parts: ' + e.message));
     return { removed: gone.length };
   }
 
+  // ---------------------------------------------------------------- encrypted disk cache (v59)
+  // What is cached is EXACTLY what Telegram stores: AES-256-GCM frames, still encrypted with the file's own random key.
+  // That key only exists inside the encrypted index (opened by password + Secret Key), so the cache folder alone is
+  // useless: no plaintext of any file is ever written to disk. The cache file names are HMAC-SHA256 values made with a
+  // random key that lives in the encrypted vault, so a name tells nothing about the file or its position.
+  // Every cached frame is checked again (GCM tag) when it is read; a damaged or swapped piece is deleted and downloaded again.
+  cacheMax() {
+    const v = this.vault && this.vault.cacheMax;
+    return typeof v === 'number' && v >= 0 ? v : CACHE_DEFAULT;
+  }
+  async ensureCacheKey() {
+    if (!this.vault.cacheKey) {
+      if (!this.cacheKeyJob) {
+        this.cacheKeyJob = (async () => {
+          this.vault.cacheKey = crypto.randomBytes(32).toString('base64');
+          await this.writeVault(this.vault, this.keys, this.salt);
+        })().finally(() => { this.cacheKeyJob = null; });
+      }
+      await this.cacheKeyJob; // parallel streams wait for the same single key
+    }
+    return Buffer.from(this.vault.cacheKey, 'base64');
+  }
+  segName(ck, file, part, s) {
+    return crypto.createHmac('sha256', ck).update(`${file.prefix}|${part.msg}|${s}`).digest('hex').slice(0, 40) + '.seg';
+  }
+  cacheScan() {
+    if (this.cacheIdx) return this.cacheIdx;
+    this.cacheIdx = new Map();
+    this.cacheUsed = 0;
+    try {
+      fs.mkdirSync(this.cacheDir, { recursive: true });
+      for (const n of fs.readdirSync(this.cacheDir)) {
+        const p = path.join(this.cacheDir, n);
+        if (!n.endsWith('.seg')) { fs.rmSync(p, { force: true }); continue; } // leftovers of an interrupted write
+        const st = fs.statSync(p);
+        this.cacheIdx.set(n, { size: st.size, t: st.mtimeMs });
+        this.cacheUsed += st.size;
+      }
+    } catch { /* an unreadable cache is just an empty cache */ }
+    return this.cacheIdx;
+  }
+  cacheInfo() {
+    const ix = this.cacheScan();
+    return { on: this.cacheMax() > 0, max: this.cacheMax(), used: this.cacheUsed, files: ix.size };
+  }
+  async cacheSet(max) {
+    this.need();
+    const n = Number(max);
+    if (!isFinite(n) || n < 0) throw this.err('bad-value', 'اندازهٔ کش درست نیست');
+    this.vault.cacheMax = Math.floor(n);
+    await this.writeVault(this.vault, this.keys, this.salt);
+    if (n === 0) this.cacheClear();
+    else this.cacheTrim();
+    return this.cacheInfo();
+  }
+  cacheClear() {
+    this.cacheScan();
+    for (const n of this.cacheIdx.keys()) fs.rmSync(path.join(this.cacheDir, n), { force: true });
+    this.cacheIdx.clear();
+    this.cacheUsed = 0;
+    return this.cacheInfo();
+  }
+  cacheDel(name) {
+    const e = this.cacheScan().get(name);
+    if (!e) return;
+    this.cacheIdx.delete(name);
+    this.cacheUsed -= e.size;
+    fs.rmSync(path.join(this.cacheDir, name), { force: true });
+  }
+  cacheTrim() { // oldest-used first, down to 90 % of the limit
+    const max = this.cacheMax();
+    if (this.cacheUsed <= max) return;
+    const order = [...this.cacheIdx.entries()].sort((x, y) => x[1].t - y[1].t);
+    for (const [n] of order) {
+      if (this.cacheUsed <= max * 0.9) break;
+      this.cacheDel(n);
+    }
+  }
+  cacheGet(name, want) {
+    const e = this.cacheScan().get(name);
+    if (!e || e.size !== want) { if (e) this.cacheDel(name); return null; }
+    try {
+      const buf = fs.readFileSync(path.join(this.cacheDir, name));
+      if (buf.length !== want) throw new Error('short');
+      e.t = Date.now();
+      fs.utimes(path.join(this.cacheDir, name), new Date(), new Date(), () => {});
+      return buf;
+    } catch {
+      this.cacheDel(name);
+      return null;
+    }
+  }
+  cachePut(name, buf) {
+    if (this.cacheMax() <= 0 || buf.length > this.cacheMax()) return;
+    try {
+      this.cacheScan();
+      const p = path.join(this.cacheDir, name);
+      const tmp = p + '.' + crypto.randomBytes(4).toString('hex') + '.part';
+      fs.writeFileSync(tmp, buf, { mode: 0o600 });
+      fs.renameSync(tmp, p);
+      const old = this.cacheIdx.get(name);
+      if (old) this.cacheUsed -= old.size;
+      this.cacheIdx.set(name, { size: buf.length, t: Date.now() });
+      this.cacheUsed += buf.length;
+      this.cacheTrim();
+    } catch (e) { this.log('warn', 'cache write failed: ' + e.message); }
+  }
+  // forget the cached pieces of a file that was deleted
+  async cacheDrop(file) {
+    try {
+      if (!this.vault.cacheKey) return;
+      const ck = Buffer.from(this.vault.cacheKey, 'base64');
+      const total = C.frameCount(file.size);
+      file.parts.forEach((part, p) => {
+        const frames = Math.min(file.pf, total - p * file.pf);
+        for (let s = 0; s * CACHE_SEG < frames; s++) this.cacheDel(this.segName(ck, file, part, s));
+      });
+    } catch { /* nothing */ }
+  }
+
   // ---------------------------------------------------------------- reading file contents (decrypt on the fly)
+  // The file is read in "segments" of CACHE_SEG frames (1 MB): a segment comes from the encrypted cache if it is there,
+  // otherwise it is downloaded from the backend (still encrypted), kept in the cache, and its frames are decrypted.
   async *readPlain(file, start, end) {
     this.need();
     const size = file.size;
@@ -506,6 +634,8 @@ class Engine {
     const { first, last } = C.planRange(size, start, end);
     const pf = file.pf;
     const encLen = (i) => (i === total - 1 ? size - i * C.FRAME : C.FRAME) + C.TAG;
+    const useCache = this.cacheMax() > 0;
+    const ck = useCache ? await this.ensureCacheKey() : null;
     this.streams++;
     try {
       let f = first;
@@ -513,26 +643,43 @@ class Engine {
         const p = Math.floor(f / pf);
         const part = file.parts[p];
         if (!part) throw new Error('missing-part');
+        const pStart = p * pf;
         const lastInPart = Math.min(last, (p + 1) * pf - 1);
-        const a = (f - p * pf) * C.FRAME_ENC;
-        const b = Math.min(part.size, (lastInPart - p * pf + 1) * C.FRAME_ENC) - 1;
-        let buf = Buffer.alloc(0);
-        let next = f;
-        for await (const chunk of this.backend.getRange(part.msg, a, b)) {
-          buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
-          while (next <= lastInPart && buf.length >= encLen(next)) {
-            const L = encLen(next);
-            const plain = C.decryptFrame(key, prefix, next, next === total - 1, buf.subarray(0, L));
-            buf = buf.subarray(L);
-            const fs0 = next * C.FRAME;
-            const from = Math.max(start, fs0) - fs0;
-            const to = Math.min(end, fs0 + plain.length - 1) - fs0;
-            yield plain.subarray(from, to + 1);
-            next++;
+        while (f <= lastInPart) {
+          const s = Math.floor((f - pStart) / CACHE_SEG);
+          const segFirst = pStart + s * CACHE_SEG;
+          const segLast = Math.min(segFirst + CACHE_SEG - 1, (p + 1) * pf - 1, total - 1);
+          const a = (segFirst - pStart) * C.FRAME_ENC;
+          const b = Math.min(part.size, (segLast - pStart + 1) * C.FRAME_ENC) - 1;
+          const name = useCache ? this.segName(ck, file, part, s) : '';
+          const decode = function* (seg) { // the frames of this segment that the caller asked for
+            let pos = 0;
+            for (let i = segFirst; i <= segLast && i <= lastInPart; i++) {
+              const L = encLen(i);
+              if (i >= f) {
+                const plain = C.decryptFrame(key, prefix, i, i === total - 1, seg.subarray(pos, pos + L));
+                const fs0 = i * C.FRAME;
+                yield plain.subarray(Math.max(start, fs0) - fs0, Math.min(end, fs0 + plain.length - 1) - fs0 + 1);
+              }
+              pos += L;
+            }
+          };
+          let out = null;
+          const cached = useCache ? this.cacheGet(name, b - a + 1) : null;
+          if (cached) {
+            try { out = [...decode(cached)]; } catch { this.cacheDel(name); out = null; } // damaged on disk: download it again
           }
+          if (!out) {
+            const chunks = [];
+            for await (const chunk of this.backend.getRange(part.msg, a, b)) chunks.push(chunk);
+            const seg = Buffer.concat(chunks);
+            if (seg.length !== b - a + 1) throw new Error('truncated-download');
+            out = [...decode(seg)]; // checked (GCM) before it is kept
+            if (useCache) this.cachePut(name, seg);
+          }
+          for (const o of out) yield o;
+          f = Math.min(segLast, lastInPart) + 1;
         }
-        if (next <= lastInPart) throw new Error('truncated-download');
-        f = lastInPart + 1;
       }
     } finally {
       this.streams--;

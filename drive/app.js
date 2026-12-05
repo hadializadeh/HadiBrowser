@@ -778,9 +778,31 @@
         const r = await api('POST', '/api/secret/show', { password: v.pw, totp: v.code });
         secretKeyScreenModal(r.secretKey);
       } }))) : null,
+      cacheBox(),
       host && host.engine ? h('div', { class: 'row' }, btn('اجرای دوبارهٔ موتور', 'refresh', 'ghost', async () => { m.remove(); await host.engine('restart'); API = null; connect(); }), btn('باز کردن لاگ', 'file', 'ghost', () => host.engine('log'))) : null,
       h('div', { class: 'row' }, btn('بستن', '', '', () => m.remove()))));
     document.body.append(m);
+  }
+  // v59: encrypted disk cache. It keeps the pieces you watched exactly as they are in Telegram (still AES-256-GCM encrypted
+  // with each file's own key), so nothing readable is ever written to the disk and a watched film does not need Telegram again.
+  function cacheBox() {
+    const GB = 1024 * 1024 * 1024;
+    const box = h('div', { class: 'cachebox' });
+    const info = h('p', { class: 'meta', text: 'کش رمزشده: در حال خواندن…' });
+    const sel = h('select', {});
+    for (const [v, t] of [[0, 'خاموش'], [1, '۱ گیگابایت'], [5, '۵ گیگابایت'], [20, '۲۰ گیگابایت'], [50, '۵۰ گیگابایت'], [200, '۲۰۰ گیگابایت']]) sel.append(h('option', { value: String(v), text: t }));
+    const show = (c) => {
+      const gb = Math.round(c.max / GB);
+      if (![...sel.options].some((o) => +o.value === gb)) sel.append(h('option', { value: String(gb), text: fa.format(gb) + ' گیگابایت' }));
+      sel.value = String(c.on ? gb : 0);
+      info.textContent = c.on ? `کش رمزشده: ${sizeText(c.used)} از ${sizeText(c.max)} پر است (${fa.format(c.files)} تکه). فایل‌ها بدون رمزگشایی و فقط به همان شکلِ رمزشدهٔ تلگرام روی دیسک می‌مانند و بدون پسورد خوانده نمی‌شوند.` : 'کش خاموش است؛ هر بار فیلم دوباره از تلگرام خوانده می‌شود.';
+    };
+    const load = async () => { try { show(await api('GET', '/api/cache')); } catch (e) { info.textContent = 'کش: ' + e.message; } };
+    sel.onchange = async () => { try { show(await api('POST', '/api/cache/limit', { max: Number(sel.value) * GB })); toast('اندازهٔ کش عوض شد'); } catch (e) { toast(e.message); load(); } };
+    box.append(info, h('div', { class: 'row' }, h('span', { class: 'meta', text: 'حداکثر اندازهٔ کش:' }), sel,
+      btn('پاک کردن کش', 'x', 'ghost', async () => { try { show(await api('POST', '/api/cache/clear', {})); toast('کش پاک شد'); } catch (e) { toast(e.message); } })));
+    load();
+    return box;
   }
   function secretKeyScreenModal(key) {
     const m = h('div', { class: 'modal', onclick: (e) => e.target === m && m.remove() }, h('div', { class: 'card' }, h('h1', { text: 'Secret Key' }), h('div', { class: 'skbox', dir: 'ltr', text: key }),

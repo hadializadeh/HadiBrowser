@@ -92,6 +92,9 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
 
   const routes = {
     'GET /api/state': () => engine.status(),
+    'GET /api/cache': () => (engine.need(), engine.cacheInfo()),
+    'POST /api/cache/clear': () => (engine.need(), engine.cacheClear()),
+    'POST /api/cache/limit': (_q, b) => engine.cacheSet(b.max),
     'GET /api/jobs': () => ({ jobs: engine.jobList() }),
     'GET /api/list': (q) => engine.list(q.get('folder')),
     'GET /api/tree': () => ({ folders: engine.tree() }),

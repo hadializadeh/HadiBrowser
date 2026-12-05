@@ -83,6 +83,45 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
   }
   ok('streaming: full file and ranges across parts decrypt correctly');
 
+  // v59: encrypted disk cache
+  {
+    const cdir = path.join(data1, 'cache');
+    const segs = fs.readdirSync(cdir);
+    assert.ok(segs.length > 0 && segs.every((n) => /^[0-9a-f]{40}\.seg$/.test(n)), 'cache pieces have meaningless names');
+    const cjoined = Buffer.concat(segs.map((n) => fs.readFileSync(path.join(cdir, n))));
+    assert.ok(!cjoined.includes(big.subarray(1000, 1064)) && !cjoined.includes(Buffer.from('film-secret-name')), 'no plaintext in the cache');
+    // the cache is the same encrypted bytes as the storage: a stolen cache folder gives nothing without the index key
+    // take the storage away: the film must still play from the cache
+    const hidden = path.join(tmp, 'store-hidden');
+    fs.renameSync(store, hidden);
+    assert.deepStrictEqual(await collect(e.readPlain(rec, 0, big.length - 1)), big);
+    assert.deepStrictEqual(await collect(e.readPlain(rec, C.FRAME * 2 + 5, C.FRAME * 5)), big.subarray(C.FRAME * 2 + 5, C.FRAME * 5 + 1));
+    // damage one cached piece: it is noticed (GCM), dropped and a clean copy is downloaded again
+    fs.renameSync(hidden, store);
+    const victim = path.join(cdir, segs[0]);
+    const bad = fs.readFileSync(victim); bad[10] ^= 1; fs.writeFileSync(victim, bad);
+    e.cacheIdx = null;
+    assert.deepStrictEqual(await collect(e.readPlain(rec, 0, big.length - 1)), big);
+    // a piece copied over another one is refused too
+    if (segs.length > 1) {
+      e.cacheIdx = null;
+      fs.copyFileSync(path.join(cdir, segs[1]), path.join(cdir, segs[0]));
+      assert.deepStrictEqual(await collect(e.readPlain(rec, 0, big.length - 1)), big);
+    }
+    // limit + clear
+    const info = e.cacheInfo();
+    assert.ok(info.used > 0 && info.files > 0);
+    await e.cacheSet(C.FRAME_ENC * 4);
+    assert.ok(e.cacheInfo().used <= C.FRAME_ENC * 4);
+    assert.deepStrictEqual(await collect(e.readPlain(rec, 0, big.length - 1)), big);
+    await e.cacheSet(0);
+    assert.strictEqual(fs.readdirSync(cdir).length, 0);
+    assert.deepStrictEqual(await collect(e.readPlain(rec, 0, big.length - 1)), big);
+    assert.strictEqual(fs.readdirSync(cdir).length, 0, 'cache off: nothing is kept');
+    await e.cacheSet(5 * 1024 * 1024 * 1024);
+    ok('encrypted cache: no plaintext, plays without the storage, damaged / swapped pieces refused, limit + clear');
+  }
+
   // nothing readable in the storage
   const blobs = fs.readdirSync(store).map((n) => fs.readFileSync(path.join(store, n)));
   const joined = Buffer.concat(blobs);

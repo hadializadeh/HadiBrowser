@@ -123,3 +123,4 @@ footer .bad { color: var(--bad); }
 .toast { position: fixed; bottom: 46px; inset-inline-start: 50%; transform: translateX(-50%); background: #222b3d; color: #fff; padding: 8px 16px; border-radius: 10px; z-index: 90; max-width: 80%; }
 .skbox { font: 600 15px/1.6 Consolas, "Courier New", monospace; letter-spacing: .5px; background: var(--bg); border: 1px dashed var(--acc); border-radius: 10px; padding: 12px; text-align: center; user-select: all; word-break: break-all; }
 .qrbox { font: 12px/1.5 Consolas, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; direction: ltr; text-align: left; user-select: all; word-break: break-all; margin-top: 6px; }
+.cachebox select { width: auto; }
