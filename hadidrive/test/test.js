@@ -304,6 +304,26 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     ok('one password + Secret Key: handed over for a new drive, and an old drive re-keyed to it');
   }
 
+  // v60: a missing index (e.g. Telegram search not answering) must never be replaced by an empty one
+  {
+    const e5 = mk(path.join(tmp, 'pc5'));
+    const store5 = path.join(tmp, 'store5');
+    await e5.setupLocal(store5, 'index guard password');
+    await e5.lock(); e5.nextTry = 0;
+    await e5.unlock('index guard password', undefined, undefined, fs.readFileSync(path.join(tmp, 'pc5', 'secret.key'), 'utf8')); // remembers "this drive had an index"
+    await e5.lock(); e5.nextTry = 0;
+    const idx = path.join(store5, 'index.bin');
+    const keep = fs.readFileSync(idx);
+    fs.rmSync(idx);
+    await assert.rejects(e5.unlock('index guard password'), (x) => x.code === 'index-missing');
+    assert.ok(!fs.existsSync(idx), 'no empty index was written');
+    fs.writeFileSync(idx, keep);
+    await e5.unlock('index guard password');
+    assert.strictEqual(e5.state(), 'ready');
+    await e5.shutdown();
+    ok('index guard: a missing index stops the unlock, nothing is overwritten');
+  }
+
   await e.shutdown(); await e2.shutdown(); server.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\nall ${passed} groups passed`);

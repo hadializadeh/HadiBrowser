@@ -270,7 +270,17 @@ class Engine {
     } catch (e) {
       throw this.err('offline', 'به تلگرام وصل نشد: ' + (e.message || e));
     }
-    const remote = await backend.getIndex();
+    let remote = await backend.getIndex();
+    // Telegram's search can miss the index message for a moment. If this drive HAD an index before, never replace it with an
+    // empty one (that would hide every file): look again, and if it is still missing stop with an error instead.
+    for (let t = 0; !remote && vault.hadIndex && t < 3; t++) {
+      await sleep(1500);
+      remote = await backend.getIndex();
+    }
+    if (!remote && vault.hadIndex) {
+      await backend.close().catch(() => {});
+      throw this.err('index-missing', 'فهرست درایو در کانال پیدا نشد (ممکن است تلگرام موقتاً جواب نداده باشد). چیزی تغییر نکرد؛ چند دقیقه بعد دوباره امتحان کن.');
+    }
     let index;
     let useSalt = salt;
     if (!remote) {
@@ -310,6 +320,7 @@ class Engine {
       this.dirty = true;
       await this.saveIndex();
     }
+    if (!vault.hadIndex) { vault.hadIndex = true; await this.writeVault(vault, keys, useSalt); } // from now on an empty index is never made by accident
     this.log('info', 'unlocked');
     return this.status();
   }
