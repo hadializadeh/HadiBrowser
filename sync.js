@@ -1,6 +1,6 @@
 'use strict';
 // v52: Sync between computers (home / work) through a folder that a cloud program keeps in step
-// (v55: Proton Drive only). No server, no account in the browser:
+// (v58: pCloud). No server, no account in the browser:
 // the browser only reads / writes files in <folder>/HadiBrowser-Sync/<part>.hsync, the cloud program moves them.
 //
 // Every part (settings, passwords, bookmarks, cookies ...) is its own file: gzip(JSON) -> AES-256-GCM.
@@ -41,7 +41,8 @@ let keyV2 = null; // the key made from the password; null = not known on this co
 let loadKey = () => null; // () => Buffer|null   (main.js keeps it encrypted by Windows, on this computer only)
 let storeKey = () => {}; // (Buffer|null) => void
 let prot = { mode: 'legacy' }; // legacy | protected | locked, decided at the start of every run
-let ensureDir = async () => false; // v55: starts Proton Drive and waits for the folder
+let ensureDir = async () => false; // v55: starts pCloud and waits for the folder
+let loadCreds = () => null; // v58: () => { password, secretKey } | null  (main.js keeps them encrypted by Windows, on this computer only)
 
 const stateFile = () => path.join(userData, 'sync-state.json');
 const legacyKey = () => key || (key = crypto.scryptSync(SECRET, 'hadisync-v1', 32, { N: 16384, r: 8, p: 1 }));
@@ -168,7 +169,7 @@ function protection() {
   if (ki) {
     if (!keyV2) return { mode: 'locked', reason: 'needs-password', secretKey: !!(strong.parseSalt(Buffer.from(ki.salt, 'base64')).flags & 1) };
     if (!checkOk(ki, keyV2)) return { mode: 'locked', reason: 'key-changed', secretKey: !!(strong.parseSalt(Buffer.from(ki.salt, 'base64')).flags & 1) };
-    return { mode: 'protected' };
+    return { mode: 'protected', secretKey: !!(strong.parseSalt(Buffer.from(ki.salt, 'base64')).flags & 1) };
   }
   if (keyV2) return { mode: 'locked', reason: 'key-missing' }; // never go back to the old built-in key
   return { mode: 'legacy' };
@@ -357,6 +358,28 @@ async function syncCat(id, phase) {
   return 'merge';
 }
 
+// v58: the password + Secret Key typed once on this computer are kept (encrypted by Windows). If the key itself is not known right now
+// (first start after an update, key.bin lost) it is made again from them: nothing is asked twice.
+async function autoUnlock() {
+  if (keyV2) return;
+  let ki;
+  try { ki = readKeyInfo(); } catch { return; }
+  if (!ki) return;
+  let c = null;
+  try { c = loadCreds(); } catch { c = null; }
+  if (!c || !c.password) return;
+  const sig = crypto.createHash('sha256').update(ki.salt + '\0' + c.password + '\0' + (c.secretKey || '')).digest('hex');
+  if (sig === autoBad) return; // these exact words were already tried and were wrong: do not burn 128 MB of scrypt again every few seconds
+  try {
+    const k = await strong.derive(c.password, Buffer.from(ki.salt, 'base64'), c.secretKey);
+    if (!checkOk(ki, k)) { autoBad = sig; return; }
+    keyV2 = k;
+    storeKey(k);
+    prot = { mode: 'protected' };
+  } catch { autoBad = sig; /* wrong or incomplete: stays locked, the settings page asks */ }
+}
+let autoBad = '';
+
 async function run(reason, opts) {
   opts = opts || {};
   const cfg = getCfg();
@@ -365,19 +388,20 @@ async function run(reason, opts) {
     again = true;
     return { ok: false, busy: true };
   }
-  // v55: the folder is missing (Proton Drive is not running): start it and wait a little. Not when the browser is closing.
+  // v55: the folder is missing (pCloud is not running): start it and wait a little. Not when the browser is closing.
   if (cfg.dir && !fs.existsSync(cfg.dir) && reason !== 'quit') {
     const wait = reason === 'start' ? 6000 : 45000;
     try { await ensureDir(cfg.dir, wait); } catch { /* handled below */ }
   }
   if (!cfg.dir || !fs.existsSync(cfg.dir)) {
     state.lastRun = Date.now();
-    state.lastError = 'پوشهٔ همگام‌سازی پیدا نشد؛ برنامهٔ Proton Drive باز و وصل است؟';
+    state.lastError = 'پوشهٔ همگام‌سازی پیدا نشد؛ برنامهٔ pCloud باز و وصل است؟';
     log('', 'error', state.lastError);
     saveState();
     onChange();
     return { ok: false, error: state.lastError };
   }
+  await autoUnlock();
   try {
     prot = protection();
   } catch (e) {
@@ -456,6 +480,7 @@ function init(o) {
   onChange = o.onChange || (() => {});
   ensureDir = o.ensureDir || (async () => false);
   loadKey = o.loadKey || (() => null);
+  loadCreds = o.loadCreds || (() => null);
   storeKey = o.storeKey || (() => {});
   loadState();
   restartTimer();
@@ -479,4 +504,4 @@ function clearLog() {
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r({ ok: false, timeout: true }), ms))]);
 
-module.exports = { init, run, schedule, restartTimer, view, clearLog, withTimeout, SUBDIR, setPassword, joinPassword, forgetKey };
+module.exports = { init, run, autoUnlock, schedule, restartTimer, view, clearLog, withTimeout, SUBDIR, setPassword, joinPassword, forgetKey };

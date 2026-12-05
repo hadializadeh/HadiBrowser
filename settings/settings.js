@@ -776,7 +776,7 @@ function syRender(st) {
   const cd = $('#syCands');
   cd.textContent = '';
   for (const k of st.candidates) {
-    const b = mk('button', '', 'Proton Drive: ' + k.path);
+    const b = mk('button', '', 'pCloud: ' + k.path);
     b.type = 'button';
     b.dir = 'ltr';
     b.addEventListener('click', async () => { await syPersist({ dir: k.path }); });
@@ -822,46 +822,45 @@ async function syPersist(d) {
   await syRefresh();
   return r;
 }
-const CA_NAMES = { proton: 'Proton Drive', pcloud: 'pCloud Drive' };
+const CA_NAMES = { pcloud: 'pCloud Drive' };
 let caBusy = false;
 async function caRefresh() {
   const box = $('#caRows');
   if (!box || caBusy || box.contains(document.activeElement)) return;
   const st = await bapi.caState();
-  if (!st) return;
+  if (!st || !st.pcloud) return;
+  const k = 'pcloud';
+  const a = st[k];
   box.textContent = '';
-  for (const k of ['proton', 'pcloud']) {
-    const a = st[k];
-    const row = mk('div', 'syc');
-    const t = mk('b', '', CA_NAMES[k]);
-    const state = mk('span', 'muted', !a.found ? 'پیدا نشد' : a.running ? 'در حال اجرا' : 'بسته است');
-    const lab = mk('label', 'check');
-    const inp = mk('input'); inp.type = 'checkbox'; inp.checked = !!a.auto;
-    inp.addEventListener('change', () => bapi.caSave(k, { auto: inp.checked }));
-    lab.append(inp, mk('span', '', 'اگر بسته بود خودکار اجرا شود'));
-    const exe = mk('input'); exe.type = 'text'; exe.dir = 'ltr'; exe.spellcheck = false;
-    exe.placeholder = 'مسیر برنامه (خودکار پیدا می‌شود)';
-    exe.value = a.chosen || a.exe || '';
-    exe.addEventListener('change', async () => { await bapi.caSave(k, { exe: exe.value }); caRefresh(); });
-    const pick = mk('button', '', 'انتخاب برنامه…'); pick.type = 'button';
-    pick.addEventListener('click', async () => {
-      const p = await bapi.caPickExe(k);
-      if (p) { await bapi.caSave(k, { exe: p }); caRefresh(); }
-    });
-    const run = mk('button', '', 'اجرا'); run.type = 'button';
-    run.addEventListener('click', async () => {
-      caBusy = true;
-      const r = await bapi.caLaunch(k);
-      caBusy = false;
-      if (r && r.ok) toast(true, r.already ? CA_NAMES[k] + ' از قبل باز است' : CA_NAMES[k] + ' اجرا شد');
-      else toast(false, (r && r.error) || 'اجرا نشد');
-      caRefresh();
-    });
-    const head = mk('div', 'row fields'); head.append(t, state, lab);
-    const line = mk('div', 'row fields'); line.append(exe, pick, run);
-    row.append(head, line);
-    box.append(row);
-  }
+  const stat = mk('div', 'stat');
+  stat.append(mk('span', 'dot ' + (a.running ? 'ok' : a.found ? 'wait' : 'bad')), mk('span', '', CA_NAMES[k] + ': ' + (!a.found ? 'پیدا نشد' : a.running ? 'در حال اجرا' : 'بسته است')));
+  const run = mk('button', 'sm', 'اجرا'); run.type = 'button';
+  run.addEventListener('click', async () => {
+    caBusy = true;
+    const r = await bapi.caLaunch(k);
+    caBusy = false;
+    if (r && r.ok) toast(true, r.already ? CA_NAMES[k] + ' از قبل باز است' : CA_NAMES[k] + ' اجرا شد');
+    else toast(false, (r && r.error) || 'اجرا نشد');
+    caRefresh();
+  });
+  const head = mk('div', 'spread'); head.append(stat, run);
+  const lab = mk('label', 'check');
+  const inp = mk('input'); inp.type = 'checkbox'; inp.checked = !!a.auto;
+  inp.addEventListener('change', () => bapi.caSave(k, { auto: inp.checked }));
+  lab.append(inp, mk('span', '', 'اگر بسته بود، با باز شدن مرورگر (و هر وقت همگام‌سازی به پوشه‌اش نیاز دارد) خودکار اجرا شود'));
+  const exe = mk('input'); exe.type = 'text'; exe.dir = 'ltr'; exe.spellcheck = false;
+  exe.placeholder = 'مسیر pCloud.exe (خودکار پیدا می‌شود)';
+  exe.value = a.chosen || a.exe || '';
+  exe.addEventListener('change', async () => { await bapi.caSave(k, { exe: exe.value }); caRefresh(); });
+  const pick = mk('button', 'sm', 'انتخاب برنامه…'); pick.type = 'button';
+  pick.addEventListener('click', async () => {
+    const p = await bapi.caPickExe(k);
+    if (p) { await bapi.caSave(k, { exe: p }); caRefresh(); }
+  });
+  const adv = mk('details', 'adv');
+  const row = mk('div', 'kvrow'); row.append(exe, pick);
+  adv.append(mk('summary', '', 'پیشرفته: مسیر برنامه'), row);
+  box.append(head, lab, adv);
 }
 // v57: the password of the sync
 let spBusy = false;
@@ -881,7 +880,7 @@ function spSecretDialog(key) {
   cp.addEventListener('click', async () => { try { await navigator.clipboard.writeText(key); toast(true, 'کپی شد'); } catch { toast(false, 'کپی نشد؛ دستی بنویس'); } });
   const lab = mk('label', 'check'); lab.append(ok, mk('span', '', 'Secret Key را جای امن ذخیره کردم'));
   card.append(mk('h3', '', 'Secret Key همگام‌سازی'),
-    mk('p', 'hint', 'این کلید با پسورد ترکیب می‌شود. کامپیوتر دوم برای اتصال هر دو را می‌خواهد. فقط همین یک بار نشان داده می‌شود؛ آن را در مدیر رمز یا روی کاغذ نگه دار. اگر پسورد و کلید هر دو گم شوند، اطلاعات همگام‌شده برای همیشه از دست می‌روند.'),
+    mk('p', 'hint', 'این کلید با پسورد ترکیب می‌شود. روی هر کامپیوتر دیگر یک بار پسورد و این کلید را می‌زنی و بعد دیگر چیزی نمی‌پرسد. آن را در مدیر رمز یا روی کاغذ هم نگه دار؛ اگر پسورد و کلید هر دو گم شوند، اطلاعات همگام‌شده و فایل‌های Hadi Drive برای همیشه از دست می‌روند. (روی همین کامپیوتر بعداً هم با «نمایش Secret Key» دیده می‌شود.)'),
     box, cp, mk('p', 'hint warn', 'بدون آن، کامپیوتر دیگری نمی‌تواند وصل شود.'), lab, done);
   m.append(card);
   document.body.append(m);
@@ -893,74 +892,70 @@ async function spRefresh() {
   if (!st) return;
   const pr = (st.view && st.view.protection) || { mode: 'legacy' };
   box.textContent = '';
-  const row = mk('div', 'syc');
-  const line = mk('div', 'row fields');
   const inp = (ph) => { const i = mk('input'); i.type = 'password'; i.placeholder = ph; i.autocomplete = 'off'; return i; };
   const go = (btn, fn) => btn.addEventListener('click', async () => {
     spBusy = true; btn.disabled = true;
     try { await fn(); } finally { spBusy = false; btn.disabled = false; }
     spRefresh();
   });
-  const form = (label, withRepeat, withKey) => {
-    const pw = inp('پسورد (حداقل ۱۲ حرف؛ یک جملهٔ بلند بهتر است)');
-    const pw2 = withRepeat ? inp('تکرار پسورد') : null;
-    const sk = withKey ? mk('input') : null;
-    if (sk) { sk.type = 'text'; sk.dir = 'ltr'; sk.placeholder = 'Secret Key'; sk.autocomplete = 'off'; }
-    const useSk = withRepeat ? mk('input') : null;
-    if (useSk) { useSk.type = 'checkbox'; useSk.checked = true; }
+  const stat = (cls, text) => { const d = mk('div', 'stat'); d.append(mk('span', 'dot ' + cls), mk('span', '', text)); return d; };
+  const joinForm = (needKey, label) => {
+    const pw = inp('پسورد');
+    const sk = mk('input'); sk.type = 'text'; sk.dir = 'ltr'; sk.placeholder = 'Secret Key'; sk.autocomplete = 'off'; sk.spellcheck = false;
     const b = mk('button', '', label); b.type = 'button';
-    const f = mk('div', 'row fields');
-    f.append(pw);
-    if (pw2) f.append(pw2);
-    if (sk) f.append(sk);
-    if (useSk) { const l = mk('label', 'check'); l.append(useSk, mk('span', '', 'Secret Key بساز (قوی‌تر؛ پیشنهاد می‌شود)')); f.append(l); }
+    const f = mk('div', 'kvrow'); f.append(pw);
+    if (needKey) f.append(sk);
     f.append(b);
-    return { f, pw, pw2, sk, useSk, b };
+    go(b, async () => {
+      const r = await bapi.syProtJoin({ password: pw.value, secretKey: needKey ? sk.value : '' });
+      if (!r.ok) return toast(false, r.error || 'انجام نشد');
+      toast(true, 'ذخیره شد؛ از این به بعد چیزی نمی‌پرسد');
+    });
+    return f;
   };
   if (pr.mode === 'legacy') {
-    line.append(mk('b', '', 'بدون رمز'), mk('span', 'muted', '— فایل‌های ابری با کلید داخل برنامه رمز شده‌اند و در عمل محافظت نمی‌شوند (برنامه روی GitHub عمومی است).'));
-    const f = form('تنظیم رمز', true, false);
-    go(f.b, async () => {
-      if (f.pw.value !== f.pw2.value) return toast(false, 'تکرار پسورد با پسورد یکی نیست');
-      const r = await bapi.syProtSet({ password: f.pw.value, useSecretKey: f.useSk.checked });
+    box.append(stat('wait', 'هنوز رمزی ساخته نشده'));
+    box.append(mk('p', 'hint', 'فقط روی اولین کامپیوتر: یک پسورد بلند بنویس (حداقل ۱۲ حرف؛ یک جمله بهتر از یک کلمه است). برنامه یک Secret Key هم می‌سازد و یک بار نشان می‌دهد. روی کامپیوترهای دیگر همین پسورد و Secret Key را یک بار می‌زنی. این دو، هم همگام‌سازی و هم Hadi Drive را باز می‌کنند.'));
+    if (!(st.cfg && st.cfg.dir)) box.append(mk('p', 'hint warn', 'اول پوشهٔ pCloud را در بخش بالا انتخاب کن.'));
+    const pw = inp('پسورد'); const pw2 = inp('تکرار پسورد');
+    const b = mk('button', '', 'ساخت رمز'); b.type = 'button';
+    const f = mk('div', 'kvrow'); f.append(pw, pw2, b);
+    go(b, async () => {
+      if (pw.value !== pw2.value) return toast(false, 'تکرار پسورد با پسورد یکی نیست');
+      const r = await bapi.syProtSet({ password: pw.value, useSecretKey: true });
       if (!r.ok) return toast(false, r.error || 'انجام نشد');
-      toast(true, 'رمز تنظیم شد؛ همه‌چیز دوباره رمزشده ارسال می‌شود');
+      toast(true, 'رمز ساخته و روی این کامپیوتر ذخیره شد');
       if (r.secretKey) spSecretDialog(r.secretKey);
     });
-    row.append(line, f.f);
+    box.append(f);
   } else if (pr.mode === 'protected') {
-    line.append(mk('b', '', 'محافظت‌شده'), mk('span', 'muted', '— کلید روی این کامپیوتر هست.'));
-    const f = form('عوض کردن پسورد', true, false);
-    go(f.b, async () => {
-      if (f.pw.value !== f.pw2.value) return toast(false, 'تکرار پسورد با پسورد یکی نیست');
-      const r = await bapi.syProtSet({ password: f.pw.value, useSecretKey: f.useSk.checked });
-      if (!r.ok) return toast(false, r.error || 'انجام نشد');
-      toast(true, 'پسورد عوض شد؛ در کامپیوترهای دیگر یک بار پسورد جدید را وارد کن');
-      if (r.secretKey) spSecretDialog(r.secretKey);
-    });
-    const fg = mk('button', '', 'فراموش کردن کلید روی این کامپیوتر'); fg.type = 'button';
-    go(fg, async () => { await bapi.syProtForget(); toast(true, 'کلید پاک شد؛ برای ادامه پسورد را دوباره وارد کن'); });
-    row.append(line, f.f, fg);
-  } else if (pr.mode === 'locked') {
-    const why = { 'needs-password': 'همگام‌سازی رمز دارد و این کامپیوتر هنوز آن را وارد نکرده.', 'key-changed': 'رمز در کامپیوتر دیگری عوض شده؛ پسورد جدید را وارد کن.', 'key-missing': 'فایل key.json در پوشهٔ همگام‌سازی نیست (حذف شده یا هنوز دانلود نشده). برای امنیت چیزی ارسال نمی‌شود.' }[pr.reason] || 'قفل است.';
-    line.append(mk('b', 'bad', 'قفل'), mk('span', 'muted', '— ' + why));
-    row.append(line);
-    if (pr.reason !== 'key-missing') {
-      const f = form('وصل شدن', false, pr.secretKey);
-      go(f.b, async () => {
-        const r = await bapi.syProtJoin({ password: f.pw.value, secretKey: f.sk ? f.sk.value : '' });
-        if (!r.ok) return toast(false, r.error || 'انجام نشد');
-        toast(true, 'وصل شد');
+    box.append(stat(st.master ? 'ok' : 'wait', st.master ? 'فعال است؛ روی این کامپیوتر ذخیره شده' : 'همگام‌سازی باز است، ولی پسورد و Secret Key روی این کامپیوتر ذخیره نشده'));
+    if (st.master) {
+      box.append(mk('p', 'hint', 'همگام‌سازی و Hadi Drive هر بار خودکار باز می‌شوند؛ دوباره نمی‌پرسد.'));
+      const act = mk('div', 'btns');
+      const show = mk('button', 'sm', 'نمایش Secret Key'); show.type = 'button';
+      go(show, async () => { const r = await bapi.syMasterShow(); if (r && r.secretKey) spSecretDialog(r.secretKey); else toast(false, 'Secret Key ذخیره نشده است'); });
+      const fg = mk('button', 'sm danger', 'فراموش کردن رمز روی این کامپیوتر'); fg.type = 'button';
+      go(fg, async () => {
+        if (!confirm('پسورد و Secret Key از این کامپیوتر پاک شوند؟ بعد از آن باید دوباره بزنی تا همگام‌سازی و Hadi Drive کار کنند.')) return;
+        await bapi.syProtForget();
+        toast(true, 'پاک شد');
       });
-      row.append(f.f);
+      act.append(show, fg);
+      box.append(act);
+    } else {
+      box.append(mk('p', 'hint', 'یک بار پسورد و Secret Key را بزن تا ذخیره شود و Hadi Drive هم بدون پرسیدن باز شود.'));
+      box.append(joinForm(pr.secretKey !== false, 'ذخیره'));
     }
+  } else if (pr.mode === 'locked') {
+    const why = { 'needs-password': 'این کامپیوتر هنوز پسورد و Secret Key را نمی‌داند. یک بار بزن؛ ذخیره می‌شود و دیگر نمی‌پرسد.', 'key-changed': 'رمز در کامپیوتر دیگری عوض شده؛ پسورد (و Secret Key) جدید را بزن.', 'key-missing': 'فایل key.json در پوشهٔ همگام‌سازی نیست (حذف شده یا pCloud هنوز آن را نیاورده). برای امنیت چیزی ارسال نمی‌شود.' }[pr.reason] || 'قفل است.';
+    box.append(stat('bad', 'قفل'), mk('p', 'hint', why));
+    if (pr.reason !== 'key-missing') box.append(joinForm(pr.secretKey !== false, 'وصل شدن'));
   } else {
-    line.append(mk('b', 'bad', 'خطا'), mk('span', 'muted', '— ' + (pr.reason || '')));
-    row.append(line);
+    box.append(stat('bad', 'خطا'), mk('p', 'hint', pr.reason || ''));
   }
-  box.append(row);
 }
-// v56: Hadi Drive engine (HadiDrive.exe) status and settings
+// v56/v58: Hadi Drive engine (HadiDrive.exe) status and settings
 let drBusy = false;
 const DR_STATES = { running: 'در حال اجرا', starting: 'در حال اجرا شدن…', stopped: 'بسته است', error: 'خطا' };
 async function drRefresh() {
@@ -970,29 +965,12 @@ async function drRefresh() {
   if (!st) return;
   const s = st.status;
   box.textContent = '';
-  const row = mk('div', 'syc');
-  const head = mk('div', 'row fields');
-  head.append(mk('b', '', 'موتور'), mk('span', 'muted', (DR_STATES[s.state] || s.state) + (s.state === 'running' ? (s.busy ? ' — انتقال در جریان' : '') : '') + (s.error ? ' — ' + s.error : '')));
-  const lab = mk('label', 'check');
-  const inp = mk('input'); inp.type = 'checkbox'; inp.checked = !!st.cfg.auto;
-  inp.addEventListener('change', () => bapi.drSave({ auto: inp.checked }));
-  lab.append(inp, mk('span', '', 'همراه با باز شدن مرورگر اجرا شود (وگرنه با باز کردن آیکون آبی)'));
-  head.append(lab);
-  const exe = mk('input'); exe.type = 'text'; exe.dir = 'ltr'; exe.spellcheck = false;
-  exe.placeholder = s.exe ? s.exe : 'HadiDrive.exe پیدا نشد؛ مسیرش را انتخاب کن';
-  exe.value = st.cfg.exe || '';
-  exe.addEventListener('change', async () => { await bapi.drSave({ exe: exe.value }); drRefresh(); });
-  const pick = mk('button', '', 'انتخاب برنامه…'); pick.type = 'button';
-  pick.addEventListener('click', async () => { const p = await bapi.drPickExe(); if (p) { await bapi.drSave({ exe: p }); drRefresh(); } });
-  const line = mk('div', 'row fields'); line.append(exe, pick);
-  const prx = mk('input'); prx.type = 'text'; prx.dir = 'ltr'; prx.spellcheck = false;
-  prx.placeholder = 'auto = پروکسی SOCKS خود مرورگر | off = بدون پروکسی | socks5://127.0.0.1:10808';
-  prx.value = st.cfg.proxy || 'auto';
-  prx.addEventListener('change', async () => { await bapi.drSave({ proxy: prx.value }); toast(true, 'با اجرای بعدی موتور اعمال می‌شود'); });
-  const pl = mk('label', ''); pl.append('پروکسی تلگرام: ', prx);
-  const act = mk('div', 'row fields');
+  // the state and the buttons
+  const stat = mk('div', 'stat');
+  stat.append(mk('span', 'dot ' + (s.state === 'running' ? 'ok' : s.state === 'error' ? 'bad' : 'wait')),
+    mk('span', '', 'موتور: ' + (DR_STATES[s.state] || s.state) + (s.state === 'running' && s.busy ? ' — انتقال در جریان' : '')));
   const mkBtn = (label, action, msg) => {
-    const b = mk('button', '', label); b.type = 'button';
+    const b = mk('button', 'sm', label); b.type = 'button';
     b.addEventListener('click', async () => {
       drBusy = true; b.disabled = true;
       const r = await bapi.drAction(action);
@@ -1002,16 +980,39 @@ async function drRefresh() {
     });
     return b;
   };
-  act.append(mkBtn('اجرا', 'start', 'موتور آماده است'), mkBtn('اجرای دوباره', 'restart', 'موتور دوباره اجرا شد'), mkBtn('توقف', 'stop', 'موتور بسته شد'), mkBtn('باز کردن لاگ', 'log'));
-  if (st.cfg.saved) {
-    const f = mk('button', '', 'فراموش کردن پسورد ذخیره‌شده روی این کامپیوتر'); f.type = 'button';
-    f.addEventListener('click', async () => { await bapi.drSave({ forgetPw: true }); toast(true, 'پسورد پاک شد'); drRefresh(); });
-    act.append(f);
-  }
-  const info = mk('p', 'hint', (s.exe ? 'برنامه: ' + s.exe + (s.exeKind === 'node' ? ' (حالت توسعه با Node)' : '') : '') + (s.hint ? ' — ' + s.hint : ''));
-  info.dir = 'auto';
-  row.append(head, line, pl, act, info);
-  box.append(row);
+  const btns = mk('div', 'btns');
+  btns.append(mkBtn('اجرا', 'start', 'موتور آماده است'), mkBtn('اجرای دوباره', 'restart', 'موتور دوباره اجرا شد'), mkBtn('توقف', 'stop', 'موتور بسته شد'), mkBtn('لاگ', 'log'));
+  const head = mk('div', 'spread'); head.append(stat, btns);
+  box.append(head);
+  if (s.error || s.hint) box.append(mk('p', 'hint warn', (s.error || '') + (s.error && s.hint ? ' — ' : '') + (s.hint || '')));
+  // options
+  const lab = mk('label', 'check');
+  const inp = mk('input'); inp.type = 'checkbox'; inp.checked = !!st.cfg.auto;
+  inp.addEventListener('change', () => bapi.drSave({ auto: inp.checked }));
+  lab.append(inp, mk('span', '', 'همراه با باز شدن مرورگر اجرا شود (وگرنه با باز کردن آیکون آبی)'));
+  box.append(lab);
+  const prx = mk('input'); prx.type = 'text'; prx.dir = 'ltr'; prx.spellcheck = false;
+  prx.placeholder = 'auto | off | socks5://127.0.0.1:10808';
+  prx.value = st.cfg.proxy || 'auto';
+  prx.addEventListener('change', async () => { await bapi.drSave({ proxy: prx.value }); toast(true, 'با اجرای بعدی موتور اعمال می‌شود'); });
+  const prow = mk('div', 'kvrow');
+  prow.append(mk('span', 'lbl', 'پروکسی تلگرام'), prx);
+  box.append(prow, mk('p', 'hint', 'auto = همان پروکسی SOCKS خود مرورگر؛ off = بدون پروکسی.'));
+  // the password: the one of this computer
+  box.append(mk('p', 'hint ' + (st.cfg.master ? '' : 'warn'), st.cfg.master ? 'رمز: همان پسورد و Secret Key این کامپیوتر (بالا) است؛ درایو بدون پرسیدن باز می‌شود.' : 'رمز اصلی این کامپیوتر هنوز تنظیم نشده؛ در «رمز و Secret Key» بالا بزن تا درایو هم خودکار باز شود.'));
+  // advanced: the program file
+  const exe = mk('input'); exe.type = 'text'; exe.dir = 'ltr'; exe.spellcheck = false;
+  exe.placeholder = s.exe ? s.exe : 'HadiDrive.exe پیدا نشد؛ مسیرش را انتخاب کن';
+  exe.value = st.cfg.exe || '';
+  exe.addEventListener('change', async () => { await bapi.drSave({ exe: exe.value }); drRefresh(); });
+  const pick = mk('button', 'sm', 'انتخاب برنامه…'); pick.type = 'button';
+  pick.addEventListener('click', async () => { const p = await bapi.drPickExe(); if (p) { await bapi.drSave({ exe: p }); drRefresh(); } });
+  const erow = mk('div', 'kvrow'); erow.append(exe, pick);
+  const adv = mk('details', 'adv');
+  const cur = mk('p', 'hint', s.exe ? 'برنامهٔ در حال استفاده: ' + s.exe + (s.exeKind === 'node' ? ' (حالت توسعه با Node)' : '') : '');
+  cur.dir = 'auto';
+  adv.append(mk('summary', '', 'پیشرفته: مسیر HadiDrive.exe'), erow, cur);
+  box.append(adv);
 }
 async function loadSync() {
   caRefresh();

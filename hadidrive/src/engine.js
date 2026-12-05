@@ -145,7 +145,10 @@ class Engine {
       return this.finish(vault, keys, existing.salt, backend, index, existing.ref, false, null);
     }
     this.checkPassword(password);
-    const sk = opts.useSecretKey === false ? null : C.newSecretKey();
+    // v58: the browser can hand over the Secret Key of this computer (the same one the sync uses) so there is only one
+    const given = String(opts.secretKey || '').trim();
+    if (given) { try { C.secretKeyBytes(given); } catch { throw this.err('wrong-password', 'Secret Key درست نیست'); } }
+    const sk = opts.useSecretKey === false ? null : given || C.newSecretKey();
     const salt = C.makeSalt(this.logN, sk ? 1 : 0);
     const keys = await this.keysFor(password, salt, sk);
     this.saveSecret(sk);
@@ -333,12 +336,21 @@ class Engine {
     if (this.vault.totp) await this.writeVault(this.vault, this.keys, this.salt);
   }
 
-  async changePassword(oldPassword, newPassword, code) {
+  // newSecretKey (v58, optional): the drive is re-keyed with this Secret Key too (used to make the drive follow the one password + Secret Key of this computer)
+  async changePassword(oldPassword, newPassword, code, newSecretKey) {
     await this.confirmIdentity(oldPassword, code);
     this.checkPassword(newPassword);
-    const flags = C.parseSalt(this.salt).flags;
+    let sk = null;
+    let flags = C.parseSalt(this.salt).flags;
+    if (newSecretKey) {
+      sk = String(newSecretKey).trim();
+      try { C.secretKeyBytes(sk); } catch { throw this.err('wrong-password', 'Secret Key درست نیست'); }
+      flags = 1;
+    } else if (flags & 1) {
+      sk = this.loadSecret();
+    }
     const salt = C.makeSalt(this.logN, flags);
-    const keys = await this.keysFor(newPassword, salt, flags & 1 ? this.loadSecret() : null);
+    const keys = await this.keysFor(newPassword, salt, flags & 1 ? sk : null);
     await this.exclusive(async () => {
       this.keys = keys;
       this.salt = salt;
@@ -346,6 +358,7 @@ class Engine {
       this.dirty = true;
       await this.saveIndex();
     });
+    if (newSecretKey) this.saveSecret(sk);
     return this.status();
   }
 

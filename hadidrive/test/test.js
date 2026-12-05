@@ -242,6 +242,29 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
   assert.strictEqual(e.search('b.png').files.length, 1);
   ok('search by name');
 
+  // v58: one password + Secret Key for everything: the browser can hand over its Secret Key for a NEW drive,
+  // and an EXISTING drive (with its own Secret Key) can be re-keyed to it
+  {
+    const mySk = C.newSecretKey();
+    const e3 = mk(path.join(tmp, 'pc3'));
+    const m3 = await e3.setupLocal(path.join(tmp, 'store3'), 'one password for all', { secretKey: mySk });
+    assert.strictEqual(m3.newSecretKey, mySk);
+    await e3.lock(); e3.nextTry = 0;
+    await e3.unlock('one password for all', undefined, undefined, mySk);
+    assert.strictEqual(e3.state(), 'ready');
+    await assert.rejects(mk(path.join(tmp, 'pc3b')).setupLocal(path.join(tmp, 'store3b'), 'one password for all', { secretKey: 'nonsense' }), (x) => x.code === 'wrong-password');
+    const e4 = mk(path.join(tmp, 'pc4'));
+    const m4 = await e4.setupLocal(path.join(tmp, 'store4'), 'old drive password');
+    await e4.changePassword('old drive password', 'one password for all', undefined, mySk);
+    await e4.lock(); e4.nextTry = 0;
+    await assert.rejects(e4.unlock('one password for all', undefined, undefined, m4.newSecretKey), (x) => x.code === 'wrong-password');
+    e4.nextTry = 0;
+    await e4.unlock('one password for all', undefined, undefined, mySk);
+    assert.strictEqual(e4.state(), 'ready');
+    await e3.shutdown(); await e4.shutdown();
+    ok('one password + Secret Key: handed over for a new drive, and an old drive re-keyed to it');
+  }
+
   await e.shutdown(); await e2.shutdown(); server.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\nall ${passed} groups passed`);

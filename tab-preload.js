@@ -235,7 +235,7 @@ if (location.protocol === 'hadidl:' && window.top === window) {
   });
 }
 
-// v56: the Hadi Drive page (hadidrive://app/): the engine's address and secret token, file dialogs, the remembered password.
+// v56: the Hadi Drive page (hadidrive://app/): the engine's address and secret token, file dialogs, the password of this computer.
 // The main process checks the page address again on every call.
 if (location.protocol === 'hadidrive:' && window.top === window) {
   contextBridge.exposeInMainWorld('hdrive', {
@@ -244,8 +244,7 @@ if (location.protocol === 'hadidrive:' && window.top === window) {
     pickFolder: call('hdrive:pickFolder'),
     pickSaveDir: call('hdrive:pickSaveDir'),
     pickExe: call('hdrive:pickExe'),
-    remember: call('hdrive:remember'),
-    forget: call('hdrive:forget'),
+    master: call('hdrive:master'), // v58: the password + Secret Key of this computer
     hasSaved: call('hdrive:hasSaved'),
     unlockSaved: call('hdrive:unlockSaved'),
     engine: call('hdrive:engine'),
@@ -287,6 +286,7 @@ if (location.protocol === 'file:') {
     syProtSet: call('sy:protSet'),
     syProtJoin: call('sy:protJoin'),
     syProtForget: call('sy:protForget'),
+    syMasterShow: call('sy:masterShow'),
     caState: call('ca:state'),
     caSave: call('ca:save'),
     caPickExe: call('ca:pickExe'),

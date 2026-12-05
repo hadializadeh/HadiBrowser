@@ -910,3 +910,21 @@ button.ibtn:hover:not(:disabled) { transform: translateY(-1px); }
 .syc { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 7px 12px; }
 .syc.me { border-color: var(--accent); }
 .syc .muted { color: var(--muted); font-size: 12px; }
+
+
+/* v58: the Sync tab (pCloud folder, password + Secret Key, Hadi Drive): one column, labelled rows, buttons that never wrap */
+.kvrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 10px 0; }
+.kvrow > .lbl { color: var(--muted); font-size: 12.5px; min-width: 0; }
+.kvrow > input[type=text], .kvrow > input[type=password] { flex: 1 1 220px; min-width: 160px; max-width: 100%; }
+.kvrow > input#syDev { flex: 0 1 200px; }
+.spread { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 8px; }
+.stat { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.ok { background: #22a45d; }
+.dot.bad { background: #d64545; }
+.dot.wait { background: #e0a100; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+button.sm, .btns button { min-height: 30px; padding: 4px 14px; font-size: 12px; white-space: nowrap; flex: none; }
+details.adv { margin-top: 10px; }
+details.adv > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 4px 0; }
+.hint.warn { color: #c98500; }

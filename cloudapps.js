@@ -1,5 +1,5 @@
 'use strict';
-// v55: the desktop programs of the cloud services (Proton Drive for sync, pCloud for other jobs).
+// v55/v58: the desktop program of the cloud service (pCloud Drive: the browser sync folder lives there).
 // If the program is not running the browser starts it (and waits until its folder / drive shows up).
 // The program is found from: the path chosen in Settings -> the usual install folders -> the Start Menu shortcuts.
 const fs = require('fs');
@@ -11,20 +11,6 @@ const env = (n) => process.env[n] || '';
 const join = (...a) => (a.every(Boolean) ? path.join(...a) : '');
 
 const KINDS = {
-  proton: {
-    label: 'Proton Drive',
-    shortcut: /proton\s*drive/i,
-    exeName: /^proton\s*drive.*\.exe$/i,
-    paths: () => [
-      join(env('LOCALAPPDATA'), 'Programs', 'Proton Drive', 'ProtonDrive.exe'),
-      join(env('LOCALAPPDATA'), 'Programs', 'Proton', 'Drive', 'ProtonDrive.exe'),
-      join(env('LOCALAPPDATA'), 'Proton', 'Proton Drive', 'ProtonDrive.exe'),
-      join(env('LOCALAPPDATA'), 'Proton Drive', 'ProtonDrive.exe'),
-      join(env('ProgramFiles'), 'Proton', 'Drive', 'ProtonDrive.exe'),
-      join(env('ProgramFiles'), 'Proton Drive', 'ProtonDrive.exe'),
-      join(env('ProgramFiles(x86)'), 'Proton', 'Drive', 'ProtonDrive.exe')
-    ]
-  },
   pcloud: {
     label: 'pCloud Drive',
     shortcut: /pcloud/i,
@@ -124,12 +110,14 @@ async function waitFor(dir, ms) {
   }
 }
 
-// folders where Proton Drive may keep its files (only those that exist are returned)
-function protonFolders(home) {
-  const list = [path.join(home, 'Proton Drive'), path.join(home, 'ProtonDrive'), path.join(home, 'Proton Drive', 'My files'), path.join(home, 'Documents', 'Proton Drive')];
+// folders where pCloud keeps its files (only those that exist are returned): the virtual drive (P: by default) and the usual folders
+function pcloudFolders(home) {
+  const list = [];
+  if (process.platform === 'win32') list.push('P:\\');
+  list.push(path.join(home, 'pCloudDrive'), path.join(home, 'pCloud Drive'), path.join(home, 'pCloudSync'), path.join(home, 'pCloud Sync'));
   return list.filter((p) => {
     try { return fs.statSync(p).isDirectory(); } catch { return false; }
   });
 }
 
-module.exports = { KINDS, findExe, isRunning, ensure, status, waitFor, protonFolders };
+module.exports = { KINDS, findExe, isRunning, ensure, status, waitFor, pcloudFolders };

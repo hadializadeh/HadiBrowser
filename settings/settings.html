@@ -386,7 +386,7 @@
     <section id="tab-sync" class="panel" hidden>
       <div class="panel-actions"><button id="syRun" type="button" class="primary">همگام‌سازی اکنون</button></div>
       <h2>همگام‌سازی</h2>
-      <p class="hint">تنظیمات و اطلاعات مرورگر را بین کامپیوتر خانه و محل کار یکی نگه می‌دارد. سرور لازم نیست: از پوشهٔ برنامهٔ <b>Proton Drive</b> روی همین کامپیوتر استفاده می‌شود؛ مرورگر فایل‌ها را آنجا می‌گذارد و Proton Drive به کامپیوتر دیگر می‌رساند. روی کامپیوتر دیگر هم همین بخش را روشن کن. رمز لازم نیست.</p>
+      <p class="hint">تنظیمات و اطلاعات مرورگر را بین کامپیوترها (خانه، محل کار…) یکی نگه می‌دارد. سرور لازم نیست: از پوشهٔ برنامهٔ <b>pCloud</b> روی همین کامپیوتر استفاده می‌شود؛ مرورگر فایل‌های رمزشده را آنجا می‌گذارد و pCloud به کامپیوتر دیگر می‌رساند. روی کامپیوتر دیگر هم همین بخش را روشن کن.</p>
 
       <div class="box">
         <label class="check"><input type="checkbox" id="syOn"> همگام‌سازی روشن باشد</label>
@@ -394,39 +394,34 @@
       </div>
 
       <div class="box">
-        <h3>پوشهٔ Proton Drive</h3>
-        <p class="hint" id="syMoved" hidden>همگام‌سازی قبلی (با سرویس دیگر) خاموش شد. همهٔ همگام‌سازی‌ها فقط با Proton Drive است؛ پوشهٔ آن را انتخاب کن و دوباره روشن کن.</p>
-        <p class="hint">برنامهٔ Proton Drive را روی این کامپیوتر نصب و وارد حساب کن، بعد پوشهٔ آن را انتخاب کن. اگر پیدا شد، دکمهٔ آن پایین می‌آید. داخل آن پوشهٔ <span dir="ltr">HadiBrowser-Sync</span> ساخته می‌شود.</p>
-        <div id="syCands" class="actions wrap"></div>
-        <div class="row fields">
-          <input id="syDir" type="text" dir="ltr" spellcheck="false" placeholder="مثلاً C:\Users\...\Proton Drive">
-          <button id="syPick" type="button">انتخاب پوشه…</button>
+        <h3>پوشهٔ pCloud</h3>
+        <p class="hint" id="syMoved" hidden>پوشهٔ همگام‌سازی قبلی دیگر معتبر نیست و همگام‌سازی خاموش شد؛ پوشهٔ pCloud را انتخاب کن و دوباره روشن کن.</p>
+        <p class="hint">برنامهٔ pCloud را روی این کامپیوتر نصب و وارد حساب کن، بعد پوشه‌ای از آن را انتخاب کن (مثلاً درایو <span dir="ltr">P:\</span>). اگر پیدا شد، دکمهٔ آن پایین می‌آید. داخل آن پوشهٔ <span dir="ltr">HadiBrowser-Sync</span> ساخته می‌شود.</p>
+        <div id="syCands" class="btns"></div>
+        <div class="kvrow">
+          <input id="syDir" type="text" dir="ltr" spellcheck="false" placeholder="مثلاً P:\ یا C:\Users\...\pCloudDrive">
+          <button id="syPick" type="button" class="sm">انتخاب پوشه…</button>
         </div>
-        <div class="row fields">
-          <label>نام این کامپیوتر: <input id="syDev" type="text" maxlength="40"></label>
-          <label>همگام‌سازی خودکار هر
-            <select id="syInt"><option value="2">۲ دقیقه</option><option value="5">۵ دقیقه</option><option value="10">۱۰ دقیقه</option><option value="30">۳۰ دقیقه</option><option value="60">یک ساعت</option></select>
-          </label>
+        <div class="kvrow">
+          <label class="lbl">نام این کامپیوتر</label><input id="syDev" type="text" maxlength="40">
+          <label class="lbl">همگام‌سازی خودکار هر</label>
+          <select id="syInt"><option value="2">۲ دقیقه</option><option value="5">۵ دقیقه</option><option value="10">۱۰ دقیقه</option><option value="30">۳۰ دقیقه</option><option value="60">یک ساعت</option></select>
         </div>
         <p class="hint">هنگام باز شدن و بسته شدن مرورگر و چند لحظه بعد از هر تغییر تنظیمات هم همگام می‌شود.</p>
+        <h3 class="spaced3">برنامهٔ pCloud</h3>
+        <div id="caRows"></div>
       </div>
 
       <div class="box">
-        <h3>برنامه‌های ابری</h3>
-        <p class="hint">اگر برنامه بسته باشد، با باز شدن مرورگر (و هر وقت همگام‌سازی به پوشه‌اش نیاز داشته باشد) خودکار اجرا می‌شود و مرورگر منتظر می‌ماند پوشه یا درایوش بالا بیاید. اگر برنامه پیدا نشد، فایل <span dir="ltr">.exe</span> آن را خودت انتخاب کن.</p>
-        <div id="caRows" class="carows"></div>
-      </div>
-
-      <div class="box">
-        <h3>رمز همگام‌سازی (محافظت از پسوردها و کوکی‌ها در فضای ابری)</h3>
-        <p class="hint">فایل‌های همگام‌سازی با کلیدی رمز می‌شوند که از <b>پسورد خودت</b> (و یک Secret Key اختیاری) ساخته می‌شود: AES-256-GCM با scrypt (۱۲۸ مگابایت حافظه، حدود نیم ثانیه برای هر حدس). بدون پسورد و Secret Key، فایل‌های داخل Proton Drive بی‌معنی‌اند. پسورد جایی ذخیره نمی‌شود؛ فقط کلید ساخته‌شده، رمزشده با ویندوز، روی همین کامپیوتر می‌ماند. <b>همهٔ کامپیوترها باید به نسخهٔ ۵۷ یا بالاتر به‌روز باشند.</b></p>
-        <div id="spRow" class="carows"></div>
+        <h3>رمز و Secret Key (برای همگام‌سازی و Hadi Drive)</h3>
+        <p class="hint">فایل‌های ابری با کلیدی رمز می‌شوند که از <b>پسورد خودت</b> و یک <b>Secret Key</b> ساخته می‌شود (AES-256-GCM با scrypt). بدون این دو، فایل‌های داخل pCloud و تلگرام بی‌معنی‌اند. <b>همین یک پسورد و Secret Key، هم همگام‌سازی و هم Hadi Drive را باز می‌کند.</b> روی هر کامپیوتر یک بار می‌زنی و روی همان کامپیوتر (رمزشده با ویندوز) ذخیره می‌شود؛ بعد از آن دوباره نمی‌پرسد. همهٔ کامپیوترها باید به نسخهٔ ۵۸ یا بالاتر به‌روز باشند.</p>
+        <div id="spRow"></div>
       </div>
 
       <div class="box">
         <h3>Hadi Drive (درایو رمزنگاری‌شده روی تلگرام)</h3>
-        <p class="hint">فایل‌ها با پسورد خودت رمز می‌شوند و در یک کانال خصوصی تلگرام می‌مانند. صفحهٔ آن از آیکون آبی کنار نوار باز می‌شود؛ کارها را برنامهٔ جدای <span dir="ltr">HadiDrive.exe</span> انجام می‌دهد که مرورگر خودش اجرا و کنترلش می‌کند. وقتی مرورگر بسته شود، آپلودهای در جریان را تمام می‌کند و بعد خودش بسته می‌شود.</p>
-        <div id="drRow" class="carows"></div>
+        <p class="hint">فایل‌ها قبل از ارسال با رمز بالا رمز می‌شوند و در یک کانال خصوصی تلگرام می‌مانند. صفحهٔ آن از آیکون آبی کنار نوار باز می‌شود؛ کارها را برنامهٔ جدای <span dir="ltr">HadiDrive.exe</span> انجام می‌دهد که مرورگر خودش اجرا و کنترلش می‌کند و با بسته شدن مرورگر، آپلودهای در جریان را تمام می‌کند.</p>
+        <div id="drRow"></div>
       </div>
 
       <div class="box">

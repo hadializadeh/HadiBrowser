@@ -99,7 +99,7 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
     'POST /api/unlock': (_q, b) => engine.unlock(b.password, b.newPassword, b.totp, b.secretKey),
     'POST /api/lock': () => engine.lock(),
     'POST /api/reload': async () => (await engine.reload(), engine.list('root')),
-    'POST /api/password': (_q, b) => engine.changePassword(b.old, b.new, b.totp),
+    'POST /api/password': (_q, b) => engine.changePassword(b.old, b.new, b.totp, b.secretKey),
     'POST /api/secret/show': (_q, b) => engine.showSecretKey(b.password, b.totp),
     'POST /api/2fa/start': () => engine.totpStart(),
     'POST /api/2fa/enable': (_q, b) => engine.totpEnable(b.code),

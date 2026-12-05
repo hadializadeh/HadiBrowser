@@ -2,7 +2,7 @@ const { app, protocol, Notification, Tray, nativeImage, BrowserWindow, WebConten
 const crypto = require('crypto');
 const os = require('os');
 const syncLib = require('./sync'); // v52: sync between computers through a cloud folder
-const cloudApps = require('./cloudapps'); // v55: starts the Proton Drive / pCloud programs when they are not running
+const cloudApps = require('./cloudapps'); // v55: starts the pCloud program when it is not running
 const net = require('net');
 const proxyLib = require('./proxy');
 const localServers = require('./localserver');
@@ -163,13 +163,13 @@ const DEFAULTS = {
   permPolicy: { camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'ask', 'clipboard-read': 'ask', openExternal: 'ask' },
   permissions: [], // remembered answers: { profile, origin, kind, decision }
   downloads: { dir: '', ask: false },
-  // v52: sync between computers through a folder kept by Proton Drive (see sync.js; v55: Proton Drive is the only service)
-  sync: { enabled: false, provider: 'proton', dir: '', deviceId: '', deviceName: '', interval: 10, cats: {}, computers: [] },
-  // v55: the cloud programs of this computer: start them when the browser opens if they are not running (exe '' = find it automatically)
-  cloudApps: { proton: { auto: true, exe: '' }, pcloud: { auto: true, exe: '' } },
+  // v52: sync between computers through a folder kept by pCloud (see sync.js; v58: pCloud is the only service)
+  sync: { enabled: false, provider: 'pcloud', dir: '', deviceId: '', deviceName: '', interval: 10, cats: {}, computers: [] },
+  // v55: the cloud program of this computer (pCloud): started when the browser opens if it is not running (exe '' = find it automatically)
+  cloudApps: { pcloud: { auto: true, exe: '' } },
   // v56: Hadi Drive. auto = start the engine together with the browser (otherwise it starts when the blue icon is opened);
-  // exe = HadiDrive.exe chosen by hand; proxy = 'auto' (the browser's SOCKS server) | 'off' | 'socks5://host:port'; pw = remembered drive password (encrypted by Windows, only on this computer)
-  drive: { auto: false, exe: '', proxy: 'auto', pw: '' },
+  // exe = HadiDrive.exe chosen by hand; proxy = 'auto' (the browser's SOCKS server) | 'off' | 'socks5://host:port'; (v58: the drive has no password of its own to remember: the password + Secret Key of this computer open it)
+  drive: { auto: false, exe: '', proxy: 'auto' },
   // v54: speed dials belong to the COMPUTER (not to a Space): the other computers' lists are only a copy kept here, own = when this computer's list last changed
   sdDevices: {},
   sdOwn: { hash: '', t: 0 },
@@ -392,22 +392,20 @@ function mergeCfg(saved) {
     newtabBg: { ...DEFAULTS.newtabBg, ...(saved.newtabBg || {}) },
     sync: { ...DEFAULTS.sync, ...(saved.sync && typeof saved.sync === 'object' ? saved.sync : {}), cats: { ...((saved.sync && saved.sync.cats) || {}) } },
     cloudApps: {
-      proton: { ...DEFAULTS.cloudApps.proton, ...((saved.cloudApps && saved.cloudApps.proton) || {}) },
       pcloud: { ...DEFAULTS.cloudApps.pcloud, ...((saved.cloudApps && saved.cloudApps.pcloud) || {}) }
     },
     drive: { ...DEFAULTS.drive, ...(saved.drive && typeof saved.drive === 'object' ? saved.drive : {}) }
   };
-  // v55: Proton Drive is the only sync service; a sync that used pCloud / Google Drive / OneDrive is switched off until its folder is chosen again
-  if (c.sync.provider !== 'proton') {
-    c.sync.provider = 'proton';
+  // v58: the sync folder is a pCloud folder; a sync that was set up with another service is switched off until the pCloud folder is chosen
+  if (c.sync.provider !== 'pcloud') {
+    c.sync.provider = 'pcloud';
     if (c.sync.enabled || c.sync.dir) c.sync.moved = true;
     c.sync.enabled = false;
     c.sync.dir = '';
   }
-  for (const k of ['proton', 'pcloud']) {
-    c.cloudApps[k].auto = c.cloudApps[k].auto !== false;
-    c.cloudApps[k].exe = typeof c.cloudApps[k].exe === 'string' ? c.cloudApps[k].exe.slice(0, 500) : '';
-  }
+  delete c.drive.pw; // v58: the drive password is no longer stored by itself
+  c.cloudApps.pcloud.auto = c.cloudApps.pcloud.auto !== false;
+  c.cloudApps.pcloud.exe = typeof c.cloudApps.pcloud.exe === 'string' ? c.cloudApps.pcloud.exe.slice(0, 500) : '';
   if (!Array.isArray(c.sync.computers)) c.sync.computers = [];
   if (!c.sync.deviceId) c.sync.deviceId = crypto.randomBytes(4).toString('hex');
   if (!c.sync.deviceName) c.sync.deviceName = String(os.hostname() || 'PC').slice(0, 40);
@@ -5572,16 +5570,35 @@ function syncCats() {
 }
 const stableKey = (x) => JSON.stringify(x);
 
-// v55: folders where Proton Drive keeps its files (found only if they exist on this computer)
+// v58: folders where pCloud keeps its files (found only if they exist on this computer)
 function syncCandidates() {
-  return cloudApps.protonFolders(app.getPath('home')).map((p) => ({ provider: 'proton', path: p }));
+  return cloudApps.pcloudFolders(app.getPath('home')).map((p) => ({ provider: 'pcloud', path: p }));
 }
 
-// v55: the cloud programs (Proton Drive / pCloud): state, settings, start now
+// ---- v58: ONE password + Secret Key per computer. Typed once in Settings -> Sync, kept here (encrypted by Windows, this user, this computer only)
+// and used for everything: the sync files and Hadi Drive. Nothing is asked again after it was accepted.
+const masterFile = () => path.join(app.getPath('userData'), 'master-cred.bin');
+function masterLoad() {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return null;
+    const j = JSON.parse(safeStorage.decryptString(fs.readFileSync(masterFile())));
+    return j && typeof j.pw === 'string' && j.pw ? { pw: j.pw, sk: typeof j.sk === 'string' ? j.sk : '' } : null;
+  } catch { return null; }
+}
+function masterSave(pw, sk) {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) { logger.log('warn', 'master credentials: Windows encryption is not available, not saved'); return false; }
+    fs.writeFileSync(masterFile(), safeStorage.encryptString(JSON.stringify({ pw: String(pw), sk: String(sk || '') })));
+    return true;
+  } catch (e) { logger.log('warn', 'master credentials not saved: ' + e.message); return false; }
+}
+function masterClear() { try { fs.rmSync(masterFile(), { force: true }); } catch { /* gone */ } }
+
+// v55: the cloud program (pCloud): state, settings, start now
 ipcMain.handle('ca:state', async (e) => {
   if (!fromSettings(e)) return null;
   const out = {};
-  for (const k of ['proton', 'pcloud']) out[k] = { ...(await cloudApps.status(k, cfg.cloudApps[k].exe)), auto: cfg.cloudApps[k].auto, chosen: cfg.cloudApps[k].exe };
+  for (const k of ['pcloud']) out[k] = { ...(await cloudApps.status(k, cfg.cloudApps[k].exe)), auto: cfg.cloudApps[k].auto, chosen: cfg.cloudApps[k].exe };
   return out;
 });
 ipcMain.handle('ca:save', (e, kind, d) => {
@@ -5622,9 +5639,7 @@ const driveMgr = new Proxy({}, {
         dataDir: app.getPath('userData'),
         log: (lvl, msg) => logger.log(lvl, msg),
         notify: (st) => { for (const wc of allWebContents.getAllWebContents()) { try { if (!wc.isDestroyed() && DRIVE_RE.test(wc.getURL())) wc.send('hdrive:engine', st); } catch { /* closing */ } } },
-        savedPassword: () => {
-          try { return cfg.drive.pw && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(cfg.drive.pw, 'base64')) : ''; } catch { return ''; }
-        }
+        credentials: () => masterLoad() // v58: { pw, sk } of this computer
       });
     }
     return driveReal[k];
@@ -5650,14 +5665,9 @@ ipcMain.handle('hdrive:pickExe', async (e) => {
   writeCfg();
   return r[0];
 });
-ipcMain.handle('hdrive:remember', (e, pw) => {
-  if (!fromDrive(e) || typeof pw !== 'string' || !pw || !safeStorage.isEncryptionAvailable()) return false;
-  cfg.drive.pw = safeStorage.encryptString(pw).toString('base64'); // encrypted by Windows for this user on this computer only
-  writeCfg();
-  return true;
-});
-ipcMain.handle('hdrive:forget', (e) => { if (!fromDrive(e)) return false; cfg.drive.pw = ''; writeCfg(); return true; });
-ipcMain.handle('hdrive:hasSaved', (e) => fromDrive(e) && !!cfg.drive.pw);
+// v58: the password + Secret Key of this computer. The drive page asks for them to make or re-key a drive; they go no further than the local engine.
+ipcMain.handle('hdrive:master', (e) => { if (!fromDrive(e)) return null; return masterLoad(); });
+ipcMain.handle('hdrive:hasSaved', (e) => fromDrive(e) && !!masterLoad());
 ipcMain.handle('hdrive:unlockSaved', async (e, code) => (fromDrive(e) ? driveMgr.unlockSaved(String(code || '')) : { error: 'not allowed' }));
 ipcMain.handle('hdrive:engine', async (e, action) => {
   if (!fromDrive(e)) return false;
@@ -5668,14 +5678,13 @@ ipcMain.handle('hdrive:engine', async (e, action) => {
 // settings page
 ipcMain.handle('dr:state', async (e) => {
   if (!fromSettings(e)) return null;
-  return { cfg: { auto: !!cfg.drive.auto, exe: cfg.drive.exe, proxy: cfg.drive.proxy, saved: !!cfg.drive.pw }, status: await driveMgr.status() };
+  return { cfg: { auto: !!cfg.drive.auto, exe: cfg.drive.exe, proxy: cfg.drive.proxy, master: !!masterLoad() }, status: await driveMgr.status() };
 });
 ipcMain.handle('dr:save', (e, d) => {
   if (!fromSettings(e) || !d || typeof d !== 'object') return false;
   if (d.auto !== undefined) cfg.drive.auto = !!d.auto;
   if (d.exe !== undefined) cfg.drive.exe = String(d.exe || '').trim().slice(0, 500);
   if (d.proxy !== undefined) cfg.drive.proxy = String(d.proxy || 'auto').trim().slice(0, 200) || 'auto';
-  if (d.forgetPw) cfg.drive.pw = '';
   writeCfg();
   return true;
 });
@@ -5693,20 +5702,21 @@ ipcMain.handle('dr:action', async (e, action) => {
   return { ok: false };
 });
 
-ipcMain.handle('sy:state', (e) => {
+ipcMain.handle('sy:state', async (e) => {
   if (!fromSettings(e)) return null;
-  return { cfg: cfg.sync, view: syncLib.view(), candidates: syncCandidates(), now: Date.now() };
+  try { await syncLib.autoUnlock(); } catch { /* shown as locked */ }
+  return { cfg: cfg.sync, view: syncLib.view(), candidates: syncCandidates(), master: !!masterLoad(), now: Date.now() };
 });
 ipcMain.handle('sy:pickDir', async (e) => {
   if (!fromSettings(e)) return null;
-  const r = await dialog.showOpenDialog(win, { title: T('پوشهٔ Proton Drive'), properties: ['openDirectory', 'createDirectory'] });
+  const r = await dialog.showOpenDialog(win, { title: T('پوشهٔ pCloud'), properties: ['openDirectory', 'createDirectory'] });
   return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
 });
 ipcMain.handle('sy:save', (e, d) => {
   if (!fromSettings(e) || !d || typeof d !== 'object') return { ok: false, error: 'نامعتبر' };
   const s = cfg.sync;
   if (d.dir !== undefined) { s.dir = String(d.dir || '').trim().slice(0, 500); if (s.dir) delete s.moved; }
-  s.provider = 'proton';
+  s.provider = 'pcloud';
   if (d.deviceName !== undefined) s.deviceName = String(d.deviceName || '').trim().slice(0, 40) || String(os.hostname() || 'PC').slice(0, 40);
   if (d.interval !== undefined) s.interval = Math.max(1, Math.min(240, parseInt(d.interval, 10) || 10));
   if (d.cats && typeof d.cats === 'object') {
@@ -5714,7 +5724,7 @@ ipcMain.handle('sy:save', (e, d) => {
   }
   if (d.enabled !== undefined) {
     const on = !!d.enabled;
-    if (on && (!s.dir || !fs.existsSync(s.dir))) return { ok: false, error: 'اول پوشهٔ Proton Drive را انتخاب کن (پوشه باید روی این کامپیوتر وجود داشته باشد)' };
+    if (on && (!s.dir || !fs.existsSync(s.dir))) return { ok: false, error: 'اول پوشهٔ pCloud را انتخاب کن (پوشه باید روی این کامپیوتر وجود داشته باشد)' };
     s.enabled = on;
     if (on) delete s.moved;
   }
@@ -5732,7 +5742,8 @@ ipcMain.handle('sy:run', async (e) => {
 ipcMain.handle('sy:protSet', async (e, d) => {
   if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
   try {
-    const r = await syncLib.setPassword(String(d.password || ''), d.useSecretKey !== false);
+    const r = await syncLib.setPassword(String(d.password || ''), true); // v58: a Secret Key is always made
+    masterSave(String(d.password || ''), r.secretKey || '');
     return { ok: true, secretKey: r.secretKey || '' };
   } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
@@ -5740,13 +5751,21 @@ ipcMain.handle('sy:protJoin', async (e, d) => {
   if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
   try {
     await syncLib.joinPassword(String(d.password || ''), String(d.secretKey || ''));
+    masterSave(String(d.password || ''), String(d.secretKey || '').trim());
     return { ok: true };
   } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
 ipcMain.handle('sy:protForget', (e) => {
   if (!fromSettings(e)) return false;
   syncLib.forgetKey();
+  masterClear();
   return true;
+});
+// v58: show the Secret Key kept on this computer (needed to connect another computer)
+ipcMain.handle('sy:masterShow', (e) => {
+  if (!fromSettings(e)) return null;
+  const m = masterLoad();
+  return m ? { secretKey: m.sk } : null;
 });
 ipcMain.handle('sy:clearLog', (e) => {
   if (!fromSettings(e)) return false;
@@ -6870,26 +6889,32 @@ app.whenReady().then(async () => {
     getCfg: () => cfg.sync,
     cats: syncCats(),
     onChange: () => {},
-    // v57: the key made from the sync password is kept here, encrypted by Windows for this user (the password itself is never stored)
+    // v57/v58: the key made from the sync password is kept here, encrypted by Windows for this user (the password itself is not in this file).
+    // (v57 used safeStorage.encryptBuffer, which does not exist in Electron: nothing was saved and the password was asked again after every restart.)
     loadKey: () => {
-      try { return safeStorage.isEncryptionAvailable() ? safeStorage.decryptBuffer(fs.readFileSync(path.join(app.getPath('userData'), 'sync-key.bin'))) : null; } catch { return null; }
+      try {
+        if (!safeStorage.isEncryptionAvailable()) return null;
+        const k = Buffer.from(safeStorage.decryptString(fs.readFileSync(path.join(app.getPath('userData'), 'sync-key.bin'))), 'base64');
+        return k.length === 32 ? k : null;
+      } catch { return null; }
     },
     storeKey: (k) => {
       const f = path.join(app.getPath('userData'), 'sync-key.bin');
       try {
         if (!k) fs.rmSync(f, { force: true });
-        else if (safeStorage.isEncryptionAvailable()) fs.writeFileSync(f, safeStorage.encryptBuffer(k));
-      } catch { /* kept in memory only */ }
+        else if (safeStorage.isEncryptionAvailable()) fs.writeFileSync(f, safeStorage.encryptString(Buffer.from(k).toString('base64')));
+      } catch (e) { logger.log('warn', 'sync key not saved: ' + e.message); }
     },
-    // v55: the sync folder is missing: start Proton Drive and wait for the folder (ms = how long to wait)
+    loadCreds: () => { const m = masterLoad(); return m ? { password: m.pw, secretKey: m.sk } : null; },
+    // v55: the sync folder is missing: start pCloud and wait for the folder (ms = how long to wait)
     ensureDir: async (dir, ms) => {
-      if (!cfg.cloudApps.proton.auto) return false;
-      await cloudApps.ensure('proton', cfg.cloudApps.proton.exe);
+      if (!cfg.cloudApps.pcloud.auto) return false;
+      await cloudApps.ensure('pcloud', cfg.cloudApps.pcloud.exe);
       return cloudApps.waitFor(dir, ms);
     }
   }); // v52
-  // v55: start the cloud programs that are installed but not running (Proton Drive for sync, pCloud for other jobs)
-  for (const k of ['proton', 'pcloud']) {
+  // v55: start the cloud program if it is installed but not running (pCloud)
+  for (const k of ['pcloud']) {
     if (cfg.cloudApps[k].auto) cloudApps.ensure(k, cfg.cloudApps[k].exe).then((r) => { if (r.launched) logger.log('info', 'cloud program started: ' + k); }).catch(() => {});
   }
   syncReady = true;
