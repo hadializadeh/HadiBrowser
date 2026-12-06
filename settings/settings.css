@@ -928,3 +928,18 @@ button.sm, .btns button { min-height: 30px; padding: 4px 14px; font-size: 12px; 
 details.adv { margin-top: 10px; }
 details.adv > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 4px 0; }
 .hint.warn { color: #c98500; }
+
+/* v66: storage / cache management */
+.st-total { font-size: 34px; font-weight: 700; margin: 6px 0 0; }
+.st-bar { display: flex; height: 10px; border-radius: 6px; overflow: hidden; background: var(--border); margin: 6px 0 14px; }
+.st-bar span { display: block; height: 100%; }
+.st-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 12px; }
+.st-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer; border-bottom: 1px solid var(--border); }
+.st-row:last-child { border-bottom: 0; }
+.st-row .st-nm { flex: 1; }
+.st-row .st-sz { color: var(--muted); font-size: 12.5px; direction: ltr; }
+.st-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.st-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; }
+.st-chips .chip { min-height: 30px; padding: 4px 14px; font-size: 12.5px; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 999px; }
+.st-chips .chip.on { background: var(--accent, #2e9d6a); border-color: transparent; color: #fff; }
+.st-dir { direction: ltr; text-align: left; word-break: break-all; margin-bottom: 8px; }

@@ -982,6 +982,323 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     ok('http: /api/pin, /api/unpin, cache info with pin, clear keeps pins unless asked, 503 offline');
   }
 
+  // ---- v66: storage management (breakdown by kind, clear by kind, keep-for-N-days, pins untouched)
+  {
+    const D = await makeDrive('stor');
+    const es = D.eng;
+    await putAll(es);
+    const rd = async (n) => { const r = es.index.file(fileOf(es, n).id); await collect(es.readPlain(r, 0, r.size - 1)); return r; };
+    const film = await rd('secret-holiday-film.mp4'); // video/mp4
+    await rd('tax-papers.pdf');                       // other file kind
+    const info = es.cacheInfo();
+    let b = es.cacheBreakdown();
+    assert.ok(b.cats.videos.bytes > 0 && b.cats.videos.segs === 3, 'film = 3 video pieces');
+    assert.ok(b.cats.files.bytes > 0, 'the pdf is in files');
+    assert.strictEqual(b.cats.photos.bytes + b.cats.music.bytes + b.cats.other.bytes, 0);
+    assert.strictEqual(b.cats.videos.bytes + b.cats.files.bytes, info.used, 'kinds add up to the cache size');
+    assert.strictEqual(b.dir, es.cacheDir);
+    // clear only the videos: the pdf stays
+    b = es.cacheClearCats(['videos']);
+    assert.strictEqual(b.cats.videos.bytes, 0); assert.ok(b.cats.files.bytes > 0);
+    assert.strictEqual(fileOf(es, 'secret-holiday-film.mp4').cached, 0);
+    assert.ok(fileOf(es, 'tax-papers.pdf').cached > 0);
+    // a leftover piece that belongs to no file is counted as "other" and can be cleared
+    fs.writeFileSync(path.join(es.cacheDir, 'ffff.seg'), rnd(500));
+    es.cacheIdx = null;
+    b = es.cacheBreakdown();
+    assert.strictEqual(b.cats.other.bytes, 500);
+    b = es.cacheClearCats(['other']);
+    assert.strictEqual(b.cats.other.bytes, 0); assert.ok(b.cats.files.bytes > 0, 'other cleared, files stay');
+    // pinned pieces are not in the kinds and survive a clear of every kind
+    await es.pin([{ kind: 'file', id: film.id }]); await idle(es);
+    b = es.cacheBreakdown();
+    assert.strictEqual(b.cats.videos.bytes, 0, 'pinned pieces are not counted as cache');
+    assert.ok(b.pin.bytes > 0);
+    b = es.cacheClearCats(['photos', 'videos', 'music', 'files', 'other']);
+    assert.ok(b.pin.bytes > 0 && fileOf(es, 'secret-holiday-film.mp4').cached === 1, 'pins survive');
+    assert.strictEqual(b.cats.files.bytes, 0);
+    // keep for N days: pieces not used for that long go, pinned ones stay
+    await rd('tax-papers.pdf');
+    assert.ok(es.cacheBreakdown().cats.files.bytes > 0);
+    await es.cacheKeepSet(3);
+    assert.strictEqual(es.cacheBreakdown().keepDays, 3);
+    assert.ok(es.cacheBreakdown().cats.files.bytes > 0, 'just used: kept');
+    for (const [n, e] of es.cacheScan()) { e.t = Date.now() - 4 * 86400000; } // pretend nothing was opened for 4 days
+    assert.ok(es.cacheSweep() >= 1);
+    assert.strictEqual(es.cacheBreakdown().cats.files.bytes, 0, 'older than 3 days: removed');
+    assert.strictEqual(fileOf(es, 'secret-holiday-film.mp4').cached, 1, 'pinned file never swept');
+    await assert.rejects(() => es.cacheKeepSet(-1)); await assert.rejects(() => es.cacheKeepSet('x'));
+    await es.cacheKeepSet(0);
+    assert.strictEqual(es.cacheBreakdown().keepDays, 0);
+    // the setting is in the encrypted vault and survives lock / unlock
+    await es.cacheKeepSet(7); await es.lock(); es.nextTry = 0; await es.unlock(D.pw);
+    assert.strictEqual(es.cacheBreakdown().keepDays, 7);
+    // "no limit" is accepted as a size
+    assert.strictEqual((await es.cacheSet(1e14)).max, 1e14);
+    await es.shutdown();
+    ok('storage: breakdown by kind adds up; clear by kind; leftovers = other; pins untouched; keep N days sweeps; settings kept in the vault');
+  }
+
+  // ---- v67: diary cards (text, tags, star, attached files, virtual cards for old files, trash, flip, folder flags)
+  {
+    const D = await makeDrive('cards');
+    const ed = D.eng;
+    await putAll(ed); // old files -> virtual cards
+    let l = ed.cardsList('root');
+    assert.ok(l.cards.length >= 5 && l.cards.every((c) => c.virtual && c.files.length === 1), 'old files show as virtual cards');
+    const topic = (await ed.mkdir('root', 'متن‌های دوست‌داشتنی')).id || ed.cardsList('root').folders.find((f) => f.name === 'متن‌های دوست‌داشتنی').id;
+    const sv = (await ed.cardSave({ folder: topic, text: '**سلام** دنیا\n- یک\n- دو', tags: ['#شعر', 'شعر', ' ایده ', ''], star: true })).card;
+    assert.deepStrictEqual(sv.tags, ['شعر', 'ایده']); assert.strictEqual(sv.star, true); assert.strictEqual(sv.virtual, undefined);
+    // attach a file to the card through an upload
+    const src = path.join(tmp, 'card-att.bin'); fs.writeFileSync(src, rnd(5000));
+    await ed.uploadPaths([src], topic, sv.id); await idle(ed); await ed.flush();
+    let cl = ed.cardsList(topic);
+    assert.strictEqual(cl.cards.length, 1, 'the attachment is part of the card, not a card of its own');
+    assert.strictEqual(cl.cards[0].files.length, 1); assert.strictEqual(cl.cards[0].files[0].name, 'card-att.bin');
+    assert.ok(!JSON.stringify(cl).includes('"key"') && !/"prefix"|"parts"/.test(JSON.stringify(cl)), 'no keys in the answer');
+    // folder counts
+    assert.strictEqual(ed.cardsList('root').folders.find((f) => f.id === topic).n, 1);
+    // edit text; turn a virtual card into a real one (description for an old file)
+    await ed.cardSave({ id: sv.id, text: 'عوض شد' });
+    assert.strictEqual(ed.cardsList(topic).cards[0].text, 'عوض شد');
+    const v = ed.cardsList('root').cards.find((c) => c.virtual && c.files[0].name === 'tax-papers.pdf');
+    const real = (await ed.cardSave({ id: v.id, text: 'مدارک مالیات', tags: ['شرکت'] })).card;
+    assert.ok(!real.virtual && real.files.length === 1 && real.files[0].name === 'tax-papers.pdf');
+    assert.ok(!ed.cardsList('root').cards.some((c) => c.virtual && c.files[0].name === 'tax-papers.pdf'), 'no second (virtual) copy');
+    // search by text, tag and file name; tags list
+    assert.strictEqual(ed.cardsSearch('عوض').cards.length, 1);
+    assert.strictEqual(ed.cardsSearch('#شرکت').cards.length, 1);
+    assert.strictEqual(ed.cardsSearch('card-att').cards.length, 1);
+    assert.deepStrictEqual(ed.cardTags().tags.map((x) => x.tag).sort(), ['ایده', 'شرکت', 'شعر'].sort());
+    // move the card: its files follow
+    const other = (await ed.mkdir('root', 'دیگر')); const oid = other.id || ed.cardsList('root').folders.find((f) => f.name === 'دیگر').id;
+    await ed.cardMove(sv.id, oid);
+    assert.strictEqual(ed.cardsList(oid).cards[0].files.length, 1); assert.strictEqual(ed.cardsList(topic).cards.length, 0);
+    // flip: stars count, trashed / left-out folders never come
+    await ed.folderSet(oid, { noFlip: true });
+    assert.strictEqual(ed.cardRandom([], '').card.id, real.id, 'only the card outside the left-out folder');
+    await ed.folderSet(oid, { noFlip: false, color: '#2fb3a6' });
+    assert.strictEqual(ed.cardsList('root').folders.find((f) => f.id === oid).color, '#2fb3a6');
+    const seen = new Set(); for (let i = 0; i < 60; i++) seen.add(ed.cardRandom([], '').card.id);
+    assert.ok(seen.has(sv.id) && seen.has(real.id));
+    assert.notStrictEqual(ed.cardRandom([], sv.id).card.id, sv.id, 'not the same card twice');
+    assert.strictEqual(ed.cardRandom([oid, real.folder], '').card, null);
+    // trash -> restore -> purge (the file is deleted from the storage too)
+    await ed.cardTrash([sv.id], true);
+    assert.strictEqual(ed.cardsList(oid).cards.length, 0); assert.strictEqual(ed.cardsTrash().cards.length, 1);
+    for (let i = 0; i < 30; i++) assert.notStrictEqual(ed.cardRandom([], '').card && ed.cardRandom([], '').card.id, sv.id);
+    await ed.cardTrash([sv.id], false);
+    assert.strictEqual(ed.cardsList(oid).cards.length, 1);
+    await ed.cardTrash([sv.id], true);
+    const before = Object.keys(ed.index.d.files).length;
+    assert.strictEqual((await ed.cardsPurgeTrash()).removed, 1);
+    assert.strictEqual(Object.keys(ed.index.d.files).length, before - 1); assert.strictEqual(ed.cardsTrash().cards.length, 0);
+    // deleting a folder deletes its cards; a hand-moved file leaves its card
+    const c2 = (await ed.cardSave({ folder: topic, text: 'x' })).card;
+    await ed.remove([{ kind: 'folder', id: topic }]);
+    assert.ok(!ed.index.d.cards[c2.id]);
+    // cards survive lock / unlock (they are inside the encrypted index)
+    await ed.lock(); ed.nextTry = 0; await ed.unlock(D.pw);
+    assert.strictEqual(ed.cardsList('root').cards.find((c) => c.id === real.id).text, 'مدارک مالیات');
+    // offline: reading works, writing is refused
+    await ed.lock(); ed.nextTry = 0; D.ctl.down = true; await ed.unlock(D.pw);
+    assert.strictEqual(ed.cardsList('root').cards.find((c) => c.id === real.id).text, 'مدارک مالیات');
+    await assert.rejects(() => ed.cardSave({ folder: 'root', text: 'no' }), (e) => e.code === 'offline');
+    await ed.shutdown();
+    ok('diary cards: save / tags / star, attachments, virtual cards for old files, search, move, flip rules, trash / restore / purge, folder delete, lock / unlock, offline read-only');
+  }
+
+  // ---- v68: locked topics (key file on a flash + lock password + lock Secret Key, recovery code, auto close)
+  {
+    const D = await makeDrive('locks');
+    const ed = D.eng;
+    const SECRET = 'راز-فوق-محرمانه-۱۲۳';
+    const flash = path.join(tmp, 'flash1'); const flash2 = path.join(tmp, 'flash2');
+    fs.mkdirSync(flash); fs.mkdirSync(flash2);
+    const top = (await ed.mkdir('root', 'خصوصی')).id;
+    const sub = (await ed.mkdir(top, 'زیرتاپیک-نهان')).id;
+    const attData = rnd(9000); const att = path.join(tmp, 'lock-att.bin'); fs.writeFileSync(att, attData);
+    const c1 = (await ed.cardSave({ folder: top, text: SECRET, tags: ['نهان'] })).card;
+    await ed.cardSave({ folder: sub, text: 'کارت داخل زیرتاپیک' });
+    await ed.uploadPaths([att], top, c1.id); await idle(ed); await ed.flush();
+    const pub = (await ed.mkdir('root', 'عمومی')).id; await ed.cardSave({ folder: pub, text: 'کارت عمومی' });
+    const reopen = async () => { await ed.lock(); ed.nextTry = 0; await ed.unlock(D.pw); };
+    const attFile = () => ed.cardsList(top).cards.find((c) => c.id === c1.id).files[0];
+
+    // 1. prepare / key file / commit: nothing is locked until the recovery code is typed again from the paper
+    await assert.rejects(() => ed.lockPrepare(top, 'short'), (x) => x.code === 'weak-password');
+    await assert.rejects(() => ed.lockPrepare('root', 'a long enough lock password'), (x) => x.code === 'not-found');
+    const pr = await ed.lockPrepare(top, 'lock password one');
+    assert.ok(/^([A-Z2-7]{4}-){7}[A-Z2-7]{4}$/.test(pr.recovery), 'recovery code: 160 bits in 8 groups');
+    assert.ok(/^([A-Z2-7]{4}-){6}[A-Z2-7]{2}$/.test(pr.secretKey));
+    assert.deepStrictEqual(C.recoveryBytes(pr.recovery).length, 20);
+    await assert.rejects(() => ed.lockCommit(pr.pending, pr.recovery), (x) => x.code === 'lock-nofile');
+    await assert.rejects(() => ed.lockKeyfileSave(pr.pending, 'relative/path'), (x) => x.code === 'lock-drive');
+    await assert.rejects(() => ed.lockKeyfileSave(pr.pending, path.join(tmp, 'no-such-drive')), (x) => x.code === 'lock-drive');
+    await ed.lockKeyfileSave(pr.pending, flash);
+    assert.strictEqual((await ed.lockKeyfileSave(pr.pending, flash2)).saved.length, 2, 'a second copy on another flash');
+    const kfile = path.join(flash, 'HadiDrive', pr.keyName);
+    const kraw = fs.readFileSync(kfile, 'utf8');
+    assert.ok(!kraw.includes('خصوصی') && !kraw.includes(SECRET) && !kraw.includes(pr.secretKey) && !kraw.includes(pr.recovery), 'the key file tells nothing');
+    await assert.rejects(() => ed.lockCommit(pr.pending, 'AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA'), (x) => x.code === 'lock-recovery');
+    await assert.rejects(() => ed.lockCommit(pr.pending, 'abc'), (x) => x.code === 'lock-recovery');
+    assert.strictEqual(ed.index.d.locks[top], undefined, 'still not locked');
+    await ed.lockCommit(pr.pending, pr.recovery.toLowerCase().replace(/-/g, ' '));
+    assert.deepStrictEqual([ed.cardsList(top).lock.open, ed.cardsList(top).lock.self, ed.cardsList(top).lock.via], [true, true, 'file']);
+    assert.ok(ed.status().locks.open.includes(top));
+    await assert.rejects(() => ed.lockPrepare(sub, 'lock password one'), (x) => x.code === 'lock-nested', 'no lock inside a lock');
+    ok('locked topic: key + Secret Key + recovery code made, key file written and read back (two flashes), nothing changes until the code is retyped');
+
+    // 2. closed: the content is not in the index at all
+    await assert.rejects(() => ed.pin([{ kind: 'file', id: attFile().id }]), (x) => x.code === 'lock-pin');
+    assert.ok(ed.cardsSearch('نهان').cards.length === 1 && ed.cardTags().tags.some((t) => t.tag === 'نهان'), 'open: found');
+    for (let i = 0; i < 40; i++) { const r = ed.cardRandom([], '').card; assert.ok(!r || (r.text || '') !== SECRET, 'flip never shows a locked topic'); }
+    await ed.flush();
+    assert.strictEqual((await ed.lockClose(top)).locks.open.length, 0);
+    const cl = ed.cardsList(top);
+    assert.deepStrictEqual([cl.cards.length, cl.folders.length, cl.lock.open], [0, 0, false]);
+    assert.ok(!JSON.stringify(ed.index.d).includes(SECRET) && !JSON.stringify(ed.index.sealedView()).includes('زیرتاپیک-نهان'), 'the content is gone from memory');
+    assert.strictEqual(ed.cardsSearch('نهان').cards.length, 0); assert.ok(!ed.cardTags().tags.some((t) => t.tag === 'نهان'));
+    assert.ok(!ed.tree().some((f) => f.id === sub)); assert.deepStrictEqual([ed.tree().find((f) => f.id === top).locked, ed.tree().find((f) => f.id === top).open], [true, false]);
+    assert.ok(ed.tree().find((f) => f.id === pub).n === 1, 'counts of normal topics');
+    await assert.rejects(() => ed.cardSave({ folder: top, text: 'x' }), (x) => x.code === 'lock-closed');
+    await assert.rejects(() => ed.mkdir(top, 'x'), (x) => x.code === 'lock-closed');
+    await assert.rejects(() => ed.mutate((ix) => ix.addFile({ name: 'a', parent: top, size: 0, parts: [] })), (x) => x.code === 'lock-closed');
+    await assert.rejects(() => ed.cardMove(c1.id, top), () => true);
+    await assert.rejects(() => ed.remove([{ kind: 'folder', id: top }]), (x) => x.code === 'lock-closed', 'a closed topic cannot be deleted');
+    const par = (await ed.mkdir('root', 'والد')).id;
+    await ed.move([{ kind: 'folder', id: top }], par);
+    await assert.rejects(() => ed.remove([{ kind: 'folder', id: par }]), (x) => x.code === 'lock-closed', 'nor a folder that has one inside');
+    await assert.rejects(() => ed.lockPrepare(par, 'lock password two'), (x) => x.code === 'lock-nested');
+    await ed.move([{ kind: 'folder', id: top }], 'root'); await ed.remove([{ kind: 'folder', id: par }]);
+    ok('closed topic: no content in the index, absent from search / tags / counts, nothing can be written, deleted or nested');
+
+    // 3. opening: every wrong thing is refused, with a delay after a wrong try
+    const good = { path: flash, password: 'lock password one', secretKey: pr.secretKey };
+    await assert.rejects(() => ed.lockOpen(top, { ...good, password: 'wrong password here' }), (x) => x.code === 'lock-wrong');
+    await assert.rejects(() => ed.lockOpen(top, good), (x) => x.code === 'too-fast');
+    ed.lockNext.clear();
+    await assert.rejects(() => ed.lockOpen(top, { ...good, secretKey: C.newSecretKey() }), (x) => x.code === 'lock-wrong'); ed.lockNext.clear();
+    await assert.rejects(() => ed.lockOpen(top, { ...good, secretKey: undefined }), (x) => x.code === 'lock-need-sk');
+    const emptyFlash = path.join(tmp, 'flash-empty'); fs.mkdirSync(emptyFlash);
+    await assert.rejects(() => ed.lockOpen(top, { ...good, path: emptyFlash }), (x) => x.code === 'lock-nokey');
+    await assert.rejects(() => ed.lockOpen(top, { ...good, path: path.join(tmp, 'gone') }), (x) => x.code === 'lock-drive');
+    await assert.rejects(() => ed.lockOpen(top, { ...good, path: undefined }), (x) => x.code === 'lock-nokey');
+    const bent = path.join(tmp, 'flash-bent', 'HadiDrive'); fs.mkdirSync(bent, { recursive: true });
+    const kj = JSON.parse(kraw); const ctb = Buffer.from(kj.ct, 'base64'); ctb[ctb.length - 1] ^= 1; kj.ct = ctb.toString('base64');
+    fs.writeFileSync(path.join(bent, pr.keyName), JSON.stringify(kj));
+    await assert.rejects(() => ed.lockOpen(top, { ...good, path: path.dirname(bent) }), (x) => x.code === 'lock-wrong', 'a damaged key file');
+    ed.lockNext.clear();
+    const okr = await ed.lockOpen(top, good);
+    assert.deepStrictEqual([okr.open, okr.via], [true, 'file']);
+    const op = ed.cardsList(top);
+    assert.strictEqual(op.cards.length, 1); assert.strictEqual(op.cards[0].text, SECRET); assert.deepStrictEqual(op.folders.map((f) => f.id), [sub]);
+    const rec = ed.index.file(attFile().id);
+    assert.ok((await collect(ed.readPlain(rec, 0, rec.size - 1))).equals(attData), 'the attachment of a locked card is readable when open');
+    ok('opening: wrong password / Secret Key / drive / damaged key file refused, delay after a wrong try; right ones bring everything back');
+
+    // 4. closing the drive closes every topic; the key file can be given as the file itself; the Secret Key can be remembered (inside the sealed vault)
+    await reopen();
+    assert.deepStrictEqual([ed.cardsList(top).lock.open, ed.cardsList(top).cards.length], [false, 0], 'a locked drive keeps no topic open');
+    await ed.lockOpen(top, { ...good, path: kfile, remember: true });
+    assert.strictEqual(ed.cardsList(top).cards.length, 1);
+    assert.ok(!fs.readFileSync(path.join(D.dataDir, 'vault.bin')).includes(Buffer.from(pr.secretKey)), 'the remembered Secret Key is inside the sealed vault');
+    await reopen();
+    await ed.lockOpen(top, { path: flash, password: 'lock password one' });
+    assert.strictEqual(ed.cardsList(top).cards.length, 1, 'remembered Secret Key');
+    await ed.lockClose(top);
+    await ed.lockOpen(top, { path: flash, password: 'lock password one', remember: false });
+    await ed.lockClose(top);
+    await assert.rejects(() => ed.lockOpen(top, { path: flash, password: 'lock password one' }), (x) => x.code === 'lock-need-sk', 'forgotten again');
+    ok('drive lock closes all topics; key file as a file or a drive; remembered Secret Key lives in the sealed vault and can be forgotten');
+
+    // 5. auto close: flash pulled out (2 checks), idle time, settings
+    await ed.lockOpen(top, good);
+    fs.renameSync(kfile, kfile + '.gone');
+    await ed.lockTick(); assert.ok(ed.index.isOpen(top), 'one miss is not enough');
+    await ed.lockTick(); assert.ok(!ed.index.isOpen(top)); assert.deepStrictEqual([ed.status().locks.note.id, ed.status().locks.note.reason], [top, 'flash']);
+    fs.renameSync(kfile + '.gone', kfile);
+    await ed.lockOpen(top, good);
+    await ed.lockCfgSet({ watch: false }); fs.renameSync(kfile, kfile + '.gone');
+    await ed.lockTick(); await ed.lockTick(); await ed.lockTick(); assert.ok(ed.index.isOpen(top), 'flash watching can be switched off');
+    fs.renameSync(kfile + '.gone', kfile); await ed.lockCfgSet({ watch: true });
+    ed.now = () => Date.now() + 11 * 60000; await ed.lockTick();
+    assert.ok(!ed.index.isOpen(top)); assert.strictEqual(ed.status().locks.note.reason, 'idle');
+    ed.now = () => Date.now();
+    await ed.lockOpen(top, good); await ed.lockCfgSet({ idleMin: 0 });
+    ed.now = () => Date.now() + 5 * 86400000; await ed.lockTick(); assert.ok(ed.index.isOpen(top), 'idle time "never"');
+    ed.now = () => Date.now(); await ed.lockCfgSet({ idleMin: 10 }); ed.lockTouch();
+    await assert.rejects(() => ed.lockCfgSet({ idleMin: -3 }), (x) => x.code === 'bad-value');
+    assert.deepStrictEqual(ed.lockCfg(), { idleMin: 10, watch: true });
+    // closing seals the latest changes first: nothing written while it was open is lost
+    const c3 = (await ed.cardSave({ folder: sub, text: 'نوشته شد وقتی باز بود' })).card;
+    await ed.lockClose(top); await ed.flush(); await reopen();
+    await ed.lockOpen(top, good);
+    assert.ok(ed.cardsList(sub).cards.some((c) => c.id === c3.id), 'a change made while open is in the sealed topic');
+    // another computer saved a new index: the topic that is open stays open
+    await ed.flush(); await ed.reload();
+    assert.ok(ed.index.isOpen(top) && ed.cardsList(sub).cards.some((c) => c.id === c3.id), 'reload keeps the open topic');
+    ok('auto close: flash pulled out, idle time, settings in the vault; changes made while open are sealed on close; reload keeps an open topic open');
+
+    // 6. recovery code, re-keying (the old key file and the old paper stop working)
+    await ed.lockClose(top);
+    await assert.rejects(() => ed.lockOpen(top, { recovery: 'AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA' }), (x) => x.code === 'lock-wrong'); ed.lockNext.clear();
+    assert.strictEqual((await ed.lockOpen(top, { recovery: pr.recovery })).via, 'recovery');
+    fs.renameSync(kfile, kfile + '.gone'); await ed.lockTick(); await ed.lockTick(); assert.ok(ed.index.isOpen(top), 'opened with the paper: no flash to watch');
+    fs.renameSync(kfile + '.gone', kfile);
+    const pr2 = await ed.lockPrepare(top, 'lock password two');
+    assert.strictEqual(pr2.rekey, true);
+    await ed.lockKeyfileSave(pr2.pending, flash); await ed.lockCommit(pr2.pending, pr2.recovery);
+    assert.strictEqual(ed.cardsList(top).cards.length, 1);
+    await ed.lockClose(top);
+    await assert.rejects(() => ed.lockOpen(top, { path: flash2, password: 'lock password one', secretKey: pr.secretKey }), (x) => x.code === 'lock-nokey', 'the old key file (second flash) is dead');
+    await assert.rejects(() => ed.lockOpen(top, { recovery: pr.recovery }), (x) => x.code === 'lock-wrong', 'the old paper is dead'); ed.lockNext.clear();
+    await ed.lockOpen(top, { path: flash, password: 'lock password two', secretKey: pr2.secretKey });
+    assert.strictEqual(ed.cardsList(top).cards.length, 1);
+    await ed.lockClose(top); await ed.lockOpen(top, { recovery: pr2.recovery });
+    ok('recovery code opens without a flash; re-keying kills the old key file, the old password and the old paper');
+
+    // 7. HTTP
+    const tok = crypto.randomBytes(24).toString('hex');
+    const srv = createServer({ engine: ed, token: tok, port: 0, onQuit() {} });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const prt = srv.address().port;
+    const call = (method, p, body) => new Promise((resolve, reject) => {
+      const data = body ? Buffer.from(JSON.stringify(body)) : null;
+      const rq = http.request({ host: '127.0.0.1', port: prt, method, path: p, headers: { host: `127.0.0.1:${prt}`, 'x-hd-token': tok, ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) } }, (res) => {
+        const parts = []; res.on('data', (c) => parts.push(c)); res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(parts).toString('utf8') || '{}') }));
+      });
+      rq.on('error', reject); if (data) rq.write(data); rq.end();
+    });
+    ed.extraDriveRoots = [flash];
+    const dr = (await call('GET', '/api/lock/drives')).json.drives;
+    assert.ok(dr.some((d) => d.path === flash && d.ready === true));
+    assert.strictEqual((await call('POST', '/api/lock/close', { folder: top })).json.locks.open.length, 0);
+    const bad = await call('POST', '/api/lock/open', { folder: top, path: flash, password: 'nope nope nope nope', secretKey: pr2.secretKey });
+    assert.deepStrictEqual([bad.status, bad.json.error], [403, 'lock-wrong']);
+    ed.lockNext.clear();
+    assert.strictEqual((await call('POST', '/api/lock/open', { folder: top, path: flash, password: 'lock password two', secretKey: pr2.secretKey })).json.via, 'file');
+    assert.ok(!/"(key|prefix|parts|pf|blob|rec)"/.test(JSON.stringify((await call('GET', '/api/cards?folder=' + top)).json)), 'no keys in the answer');
+    assert.strictEqual((await call('POST', '/api/lock/touch', {})).status, 200);
+    assert.strictEqual((await call('GET', '/api/state')).json.locks.open[0], top);
+    srv.close();
+    ok('http: drives list, open / close / touch, errors are 403 with a code, no keys in the answers');
+
+    // 8. taking the lock away, deleting an open locked topic, locked topic of a second kind (nested folders inside stay together)
+    await ed.lockRemove(top);
+    assert.strictEqual(ed.index.d.locks[top], undefined);
+    await reopen();
+    assert.strictEqual(ed.cardsList(top).cards.length, 1, 'no lock any more: it opens by itself');
+    const t2 = (await ed.mkdir('root', 'دوم')).id; await ed.cardSave({ folder: t2, text: 'دومی' });
+    const p2 = await ed.lockPrepare(t2, 'lock password three'); await ed.lockKeyfileSave(p2.pending, flash2); await ed.lockCommit(p2.pending, p2.recovery);
+    await ed.remove([{ kind: 'folder', id: t2 }]);
+    assert.ok(!ed.index.d.locks[t2] && !ed.index.lockKeys.has(t2) && !ed.index.d.folders[t2], 'an open locked topic can be deleted');
+    await reopen();
+    assert.ok(!Object.keys(ed.index.d.locks).length);
+    await ed.shutdown();
+    ok('lock removed for good; an open locked topic can be deleted; no lock records left behind');
+  }
+
   await e.shutdown(); await e2.shutdown(); server.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\nall ${passed} groups passed`);

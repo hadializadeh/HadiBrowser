@@ -243,6 +243,7 @@ if (location.protocol === 'hadidrive:' && window.top === window) {
     pickFiles: call('hdrive:pickFiles'),
     pickFolder: call('hdrive:pickFolder'),
     pickSaveDir: call('hdrive:pickSaveDir'),
+    pickKey: call('hdrive:pickKey'), // v68
     pickExe: call('hdrive:pickExe'),
     master: call('hdrive:master'), // v58: the password + Secret Key of this computer
     hasSaved: call('hdrive:hasSaved'),
@@ -295,6 +296,7 @@ if (location.protocol === 'file:') {
     drSave: call('dr:save'),
     drPickExe: call('dr:pickExe'),
     drAction: call('dr:action'),
+    drCache: call('dr:cache'),
     defStatus: call('def:status'),
     defRegister: call('def:register'),
     sdGet: call('sd:get'),

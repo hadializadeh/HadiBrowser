@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { execFile } = require('child_process');
 const C = require('./crypto');
 const totp = require('./totp');
 const { DriveIndex, ROOT } = require('./index');
@@ -66,6 +67,15 @@ class Engine {
     this.saveTimer = null;
     this.saveError = '';
     this.lock_ = Promise.resolve();
+    // v68 locked topics: how each open topic was opened, the pending (not yet confirmed) new locks, wrong-try delays, the idle clock
+    this.lockInfo = new Map();
+    this.pendingLocks = new Map();
+    this.lockNext = new Map();
+    this.lockFails = new Map();
+    this.lockNote = null;
+    this.lockTouchAt = 0;
+    this.lockTimer = null;
+    this.extraDriveRoots = []; // (tests / non-Windows) folders that count as drives
     this.jobs = new Map();
     this.queue = [];
     this.running = 0;
@@ -100,6 +110,7 @@ class Engine {
       out.pins = this.pins().length;
       out.dirty = this.dirty;
       out.offline = !!this.offline;
+      out.locks = { open: [...this.index.lockKeys.keys()], note: this.lockNote };
       if (this.offline) { out.offlineReason = this.offlineReason; out.reconnectError = this.reconnectError; out.reconnecting = !!this.reconnecting; }
     }
     if (this.login) out.login = this.login.status();
@@ -360,6 +371,11 @@ class Engine {
   }
 
   async lock() {
+    this.closeAllLockedTopics('lock'); // the topic keys go first (the changes are sealed into the index, which is saved next)
+    this.lockInfo.clear();
+    this.lockNote = null;
+    this.wipePending();
+    this.stopLockWatch();
     await this.flush();
     if (this.backend) await this.backend.close().catch(() => {});
     this.stopReconnect();
@@ -584,6 +600,7 @@ class Engine {
     this.writeLocalIndex(remote.salt, remote.blob);
     const oldIndex = this.index;
     this.index = index;
+    this.index.adopt(oldIndex); // v68
     this.indexRef = remote.ref;
     this.backend = backend;
     this.offline = false;
@@ -616,6 +633,7 @@ class Engine {
       if (r) {
         const oldIndex = this.index;
         this.index = DriveIndex.open(this.keys.index, r.blob);
+        this.index.adopt(oldIndex); // v68: a topic that is open stays open
         this.indexRef = r.ref;
         this.cacheRatios.clear();
         this.writeLocalIndex(r.salt, r.blob);
@@ -671,11 +689,16 @@ class Engine {
     this.need();
     const id = folder || ROOT;
     if (!this.index.folder(id)) throw this.err('not-found', 'پوشه پیدا نشد');
-    return { folder: id, path: this.index.pathOf(id), ...this.withCached(this.index.list(id)) };
+    return { folder: id, path: this.index.pathOf(id), lock: this.lockPub(id), ...this.withCached(this.index.list(id)) };
+  }
+  rootCount() {
+    this.need();
+    return this.index.cardCounts().get(ROOT) || 0;
   }
   tree() {
     this.need();
-    return this.index.tree();
+    const counts = this.index.cardCounts();
+    return this.index.tree().map((f) => ({ ...f, n: counts.get(f.id) || 0 }));
   }
   search(q) {
     this.need();
@@ -706,6 +729,357 @@ class Engine {
     await this.pinForget(gone.map((f) => f.id)); // v64: a deleted file is not pinned any more
     if (ids.length) this.backend.deleteParts(ids).catch((e) => this.log('warn', 'could not delete parts: ' + e.message));
     return { removed: gone.length };
+  }
+
+  // ---------------------------------------------------------------- diary cards (v67)
+  cardOut(c) {
+    return { ...c, files: this.withCached({ files: c.files || [] }).files };
+  }
+  cardsList(folder) {
+    this.need();
+    const id = folder || ROOT;
+    if (!this.index.folder(id)) throw this.err('not-found', 'پوشه پیدا نشد');
+    const folders = this.index.list(id).folders.map((f) => ({ ...f, n: this.index.cardsIn(f.id).length }));
+    return { folder: id, path: this.index.pathOf(id), lock: this.lockPub(id), folders, cards: this.index.cardsIn(id).map((c) => this.cardOut(c)) };
+  }
+  cardsSearch(q) {
+    this.need();
+    return { cards: this.index.searchCards(q).map((c) => this.cardOut(c)) };
+  }
+  cardsTrash() {
+    this.need();
+    return { cards: this.index.trashed().map((c) => this.cardOut(c)) };
+  }
+  cardTags() {
+    this.need();
+    return { tags: this.index.tagCounts() };
+  }
+  cardRandom(exclude, not) {
+    this.need();
+    const c = this.index.randomCard(exclude, not);
+    return { card: c ? this.cardOut(c) : null };
+  }
+  async cardSave(b) {
+    const p = { id: b.id, folder: b.folder, text: b.text, tags: b.tags, star: b.star };
+    if (String(b.id || '').startsWith('f:')) p.fromFile = String(b.id).slice(2);
+    const c = await this.mutate((ix) => ix.saveCard(p));
+    return { card: this.cardOut({ ...c, files: this.index.cardFiles(c.id).map((f) => this.index.pub(f)) }) };
+  }
+  async cardMove(id, to) {
+    await this.mutate((ix) => ix.moveCard(id, to || ROOT));
+    return { ok: true };
+  }
+  async cardTrash(ids, on) {
+    await this.mutate((ix) => { for (const id of ids) if (ix.d.cards[id]) ix.trashCard(id, on); });
+    return { ok: true };
+  }
+  // delete for good: the attached files go from the storage too (same cleanup as deleting a file)
+  async cardPurge(ids) {
+    this.need();
+    let n = 0;
+    for (const id of ids) {
+      if (String(id).startsWith('f:')) { await this.remove([{ kind: 'file', id: String(id).slice(2) }]); n++; continue; }
+      if (!this.index.d.cards[id]) continue;
+      const files = this.index.cardFiles(id);
+      if (files.length) await this.remove(files.map((f) => ({ kind: 'file', id: f.id })));
+      await this.mutate((ix) => { delete ix.d.cards[id]; });
+      n++;
+    }
+    return { removed: n };
+  }
+  async cardsPurgeTrash() {
+    this.need();
+    return this.cardPurge(this.index.trashed().map((c) => c.id));
+  }
+  async folderSet(id, p) {
+    const f = await this.mutate((ix) => ix.setFolderProps(id, p || {}));
+    return { folder: f };
+  }
+
+  // ---------------------------------------------------------------- locked topics (v68)
+  // A topic (a folder of the diary, with everything below it) can be locked with its own random 256-bit key. The content of a locked topic
+  // is sealed with that key and kept inside the encrypted index as one blob; it is NOT in the index while the topic is closed.
+  // The topic key is wrapped twice and never stored in the clear:
+  //   1. in a KEY FILE (*.hdlock) that you keep on a USB flash: AES-256-GCM, the wrapping key comes from scrypt(lock password) + the lock Secret Key
+  //   2. under a RECOVERY CODE (160 random bits, written on paper): kept in the index, so a lost / damaged key file is not the end
+  // To open a topic you need the drive to be unlocked, the key file (flash plugged in), the lock password and the lock Secret Key.
+  // The key lives only in memory and is wiped when the topic closes: flash pulled out, idle for a while, drive locked, engine closed.
+  lockPub(id) {
+    const l = this.index.lockOf(id);
+    if (!l) return null;
+    const info = this.lockInfo.get(l) || {};
+    return { id: l, self: l === id, open: this.index.isOpen(l), via: this.index.isOpen(l) ? info.via || null : null, sk: this.hasLockSecret(l) };
+  }
+  lockCfg() {
+    const c = (this.vault && this.vault.lockCfg) || {};
+    return { idleMin: Number.isFinite(c.idleMin) ? c.idleMin : 10, watch: c.watch !== false };
+  }
+  async lockCfgSet(p) {
+    this.need();
+    const cur = this.lockCfg();
+    const idleMin = p && p.idleMin !== undefined ? Number(p.idleMin) : cur.idleMin;
+    if (!Number.isFinite(idleMin) || idleMin < 0 || idleMin > 1440) throw this.err('bad-value', 'مدت بی‌کاری درست نیست');
+    this.vault.lockCfg = { idleMin: Math.round(idleMin), watch: p && p.watch !== undefined ? !!p.watch : cur.watch };
+    await this.writeVault(this.vault, this.keys, this.salt);
+    return this.lockCfg();
+  }
+  lockTouch() {
+    this.lockTouchAt = this.now();
+  }
+  hasLockSecret(id) {
+    return !!(this.vault && this.vault.lockSk && this.vault.lockSk[id]);
+  }
+  keyName(kid) {
+    return 'HadiDrive-' + kid + '.hdlock';
+  }
+  checkLockPassword(password) {
+    try { this.checkPassword(password); } catch (e) { throw this.err('weak-password', e.message.replace('پسورد', 'رمز قفل')); }
+  }
+  recWrap(code, lk, folder) {
+    return C.seal(C.recoveryKey(code), lk, 'lockrec:' + folder).toString('base64');
+  }
+  async makeKeyfile(kid, folder, lk, password, sk) {
+    const salt = C.makeSalt(this.logN, 1);
+    const wrap = C.sub(await C.deriveMaster(password, salt, sk), 'lockfile');
+    const ct = C.seal(wrap, lk, 'hdkey:' + kid + ':' + folder);
+    return Buffer.from(JSON.stringify({ hadidrive: 'lock', v: 1, kid, folder, salt: salt.toString('base64'), ct: ct.toString('base64') }, null, 1) + '\n', 'utf8');
+  }
+  wipePending() {
+    for (const p of this.pendingLocks.values()) p.lk.fill(0);
+    this.pendingLocks.clear();
+  }
+  pathThere(p) {
+    return Promise.race([fs.promises.access(p).then(() => true, () => false), sleep(1500).then(() => true)]); // a drive that hangs is not proof that it was pulled out
+  }
+  driveError(e) {
+    const code = (e && e.code) || '';
+    return this.err('lock-drive', 'این درایو یا پوشه در دسترس نیست. اگر فلش با BitLocker قفل است اول در ویندوز بازش کن (' + (code || (e && e.message) || '?') + ')');
+  }
+
+  // the drives that can hold a key file. On Windows the list comes from WMI (letter, label, kind); `ready` = it can be read right now
+  // (a flash locked by BitLocker is listed but not ready).
+  async lockDrives() {
+    const out = [];
+    const add = async (p, label, kind) => { out.push({ path: p, letter: /^[A-Za-z]:/.test(p) ? p.slice(0, 2).toUpperCase() : '', label: label || '', kind, ready: await this.pathThere(p) && fs.existsSync(p) }); };
+    for (const r of this.extraDriveRoots) await add(r, path.basename(r), 'removable');
+    if (process.platform === 'win32') {
+      let rows = [];
+      try {
+        const txt = await new Promise((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_LogicalDisk | Select-Object DeviceID,DriveType,VolumeName | ConvertTo-Json -Compress'], { timeout: 7000, windowsHide: true, maxBuffer: 1 << 20 }, (err, so) => (err ? reject(err) : resolve(String(so)))));
+        const j = JSON.parse(txt);
+        rows = Array.isArray(j) ? j : j ? [j] : [];
+      } catch { rows = []; }
+      if (!rows.length) for (let c = 67; c <= 90; c++) { const L = String.fromCharCode(c) + ':'; if (fs.existsSync(L + '\\')) rows.push({ DeviceID: L, DriveType: 0, VolumeName: '' }); }
+      const kinds = { 2: 'removable', 3: 'fixed', 4: 'network', 5: 'cd' };
+      for (const r of rows) if (r && /^[A-Za-z]:$/.test(String(r.DeviceID || ''))) await add(r.DeviceID + '\\', r.VolumeName, kinds[r.DriveType] || 'other');
+    }
+    const rank = { removable: 0, fixed: 1, network: 2, other: 3, cd: 4 };
+    return out.sort((a, b) => (rank[a.kind] - rank[b.kind]) || a.path.localeCompare(b.path));
+  }
+  // the key file of topic `kid` in a drive / folder (the drive root and its HadiDrive folder are searched) or the file itself
+  findKeyfile(target, kid) {
+    const t = String(target || '');
+    if (!t || !path.isAbsolute(t)) throw this.err('lock-nokey', 'محل فایل کلید را انتخاب کن');
+    let st;
+    try { st = fs.statSync(t); } catch (e) { throw this.driveError(e); }
+    const cands = [];
+    if (st.isFile()) cands.push(t);
+    else {
+      for (const dir of [t, path.join(t, 'HadiDrive')]) {
+        try { for (const n of fs.readdirSync(dir)) if (/\.hdlock$/i.test(n)) cands.push(path.join(dir, n)); } catch (e) { if (dir === t) throw this.driveError(e); }
+      }
+    }
+    for (const f of cands) {
+      try {
+        if (fs.statSync(f).size > 8192) continue;
+        const kf = JSON.parse(fs.readFileSync(f, 'utf8'));
+        if (kf && kf.hadidrive === 'lock' && kf.kid === kid && typeof kf.salt === 'string' && typeof kf.ct === 'string') return { file: f, kf };
+      } catch { /* not a key file */ }
+    }
+    throw this.err('lock-nokey', cands.length ? 'روی این درایو فایل کلید هست ولی مال این تاپیک نیست (یا نسخهٔ قدیمی است)' : 'روی این درایو فایل کلید پیدا نشد');
+  }
+
+  // step 1 of locking (or re-keying) a topic: makes the key, the Secret Key and the recovery code; nothing is changed in the drive yet
+  async lockPrepare(folder, password) {
+    this.need();
+    this.assertOnline();
+    const ix = this.index;
+    if (!folder || folder === ROOT || !ix.folder(folder)) throw this.err('not-found', 'تاپیک پیدا نشد');
+    const cur = ix.lockOf(folder);
+    if (cur && cur !== folder) throw this.err('lock-nested', 'این تاپیک داخل یک تاپیک قفل‌دار است؛ قفل داخل قفل ممکن نیست');
+    const inner = ix.lockIn(folder);
+    if (inner && inner !== folder) throw this.err('lock-nested', 'داخل این تاپیک یک تاپیک قفل‌دار هست؛ قفل داخل قفل ممکن نیست');
+    if (cur === folder && !ix.isOpen(folder)) throw this.err('lock-closed', 'برای کلید جدید اول تاپیک را باز کن');
+    this.checkLockPassword(password);
+    const lk = C.randomBytes(32);
+    const sk = C.newSecretKey();
+    const kid = C.randomBytes(8).toString('hex');
+    const recovery = C.newRecoveryCode();
+    const keyfile = await this.makeKeyfile(kid, folder, lk, String(password), sk);
+    for (const [id, p] of this.pendingLocks) if (this.now() - p.at > 3600000) { p.lk.fill(0); this.pendingLocks.delete(id); }
+    const pid = crypto.randomBytes(8).toString('hex');
+    this.pendingLocks.set(pid, { folder, lk, kid, rec: this.recWrap(recovery, lk, folder), recovery, keyfile, saved: [], at: this.now() });
+    return { pending: pid, secretKey: sk, recovery, keyName: this.keyName(kid), rekey: cur === folder };
+  }
+  // step 2: write the key file into <drive>/HadiDrive/ and read it back (the same bytes must come out). Can be done on several drives.
+  async lockKeyfileSave(pid, target) {
+    const p = this.pendingLocks.get(pid);
+    if (!p) throw this.err('lock-pending', 'این مرحله دیگر معتبر نیست؛ دوباره از اول شروع کن');
+    const t = String(target || '');
+    if (!t || !path.isAbsolute(t)) throw this.err('lock-drive', 'یک درایو یا پوشه انتخاب کن');
+    const dir = path.join(t, 'HadiDrive');
+    const file = path.join(dir, this.keyName(p.kid));
+    try {
+      if (!fs.statSync(t).isDirectory()) throw Object.assign(new Error('not a folder'), { code: 'ENOTDIR' });
+      fs.mkdirSync(dir, { recursive: true });
+      const fd = fs.openSync(file, 'w');
+      try { fs.writeSync(fd, p.keyfile); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      if (!fs.readFileSync(file).equals(p.keyfile)) throw Object.assign(new Error('read-back differs'), { code: 'EIO' });
+    } catch (e) {
+      throw this.err('lock-drive', 'فایل کلید روی این درایو نوشته نشد (' + (e.code || e.message) + '). اگر فلش با BitLocker قفل است اول بازش کن');
+    }
+    if (!p.saved.includes(file)) p.saved.push(file);
+    return { saved: [...p.saved] };
+  }
+  // step 3: the recovery code is typed again from the paper, then the lock is made (a pending lock changes nothing until here)
+  async lockCommit(pid, recoveryTyped) {
+    this.need();
+    this.assertOnline();
+    const p = this.pendingLocks.get(pid);
+    if (!p) throw this.err('lock-pending', 'این مرحله دیگر معتبر نیست؛ دوباره از اول شروع کن');
+    if (!p.saved.length) throw this.err('lock-nofile', 'اول فایل کلید را روی یک درایو (مثلاً فلش) ذخیره کن');
+    let typed;
+    try { typed = C.recoveryBytes(recoveryTyped); } catch { throw this.err('lock-recovery', 'کد بازیابی کامل و درست نوشته نشده'); }
+    if (!typed.equals(C.recoveryBytes(p.recovery))) throw this.err('lock-recovery', 'کد بازیابی با چیزی که نشان داده شد یکی نیست؛ دوباره از روی برگه بنویس');
+    const folder = p.folder;
+    const files = this.index.filesUnder(folder).map((x) => x.file).filter((f) => this.isPinned(f.id));
+    if (files.length) await this.dropPins(files, true); // pinned pieces of a locked topic would stay readable on this computer
+    await this.mutate((ix) => {
+      const cur = ix.lockOf(folder);
+      if (!ix.folder(folder) || (cur && cur !== folder) || (cur === folder && !ix.isOpen(folder))) throw this.err('lock-nested', 'در این فاصله وضع تاپیک عوض شد؛ دوباره امتحان کن');
+      ix.setLock(folder, { id: folder, v: 1, kid: p.kid, rec: p.rec, created: this.now() }, p.lk);
+    });
+    this.lockInfo.set(folder, { via: 'file', keyPath: p.saved[0], miss: 0 });
+    this.lockTouch();
+    this.ensureLockWatch();
+    if (this.vault.lockSk && this.vault.lockSk[folder]) { delete this.vault.lockSk[folder]; await this.writeVault(this.vault, this.keys, this.salt); } // a re-key makes the old remembered Secret Key useless
+    p.lk.fill(0);
+    this.pendingLocks.delete(pid);
+    return { ok: true, folder, saved: p.saved.length };
+  }
+  lockCancel(pid) {
+    const p = this.pendingLocks.get(pid);
+    if (p) { p.lk.fill(0); this.pendingLocks.delete(pid); }
+    return { ok: true };
+  }
+  // open a topic: with the key file (drive / folder / file) + lock password + lock Secret Key, or with the recovery code alone
+  async lockOpen(folder, o) {
+    this.need();
+    o = o || {};
+    const ix0 = this.index;
+    const L = ix0.d.locks[folder];
+    if (!L || !ix0.d.folders[folder]) throw this.err('not-locked', 'این تاپیک قفل ندارد');
+    if (ix0.isOpen(folder)) return { ok: true, open: true, via: (this.lockInfo.get(folder) || {}).via || null };
+    if (this.now() < (this.lockNext.get(folder) || 0)) throw this.err('too-fast', 'کمی صبر کن و دوباره امتحان کن');
+    const bad = (code, msg) => {
+      const n = (this.lockFails.get(folder) || 0) + 1;
+      this.lockFails.set(folder, n);
+      this.lockNext.set(folder, this.now() + Math.min(30000, 500 * 2 ** Math.min(n, 6)));
+      return this.err(code, msg);
+    };
+    let lk;
+    let via = 'file';
+    let keyPath = null;
+    let sk = '';
+    if (o.recovery) {
+      via = 'recovery';
+      try { lk = C.open(C.recoveryKey(o.recovery), Buffer.from(L.rec || '', 'base64'), 'lockrec:' + folder); } catch { throw bad('lock-wrong', 'کد بازیابی درست نیست'); }
+    } else {
+      const found = this.findKeyfile(o.path || o.drive, L.kid);
+      keyPath = found.file;
+      sk = String(o.secretKey || '').trim() || (this.vault.lockSk && this.vault.lockSk[folder]) || '';
+      if (!sk) throw this.err('lock-need-sk', 'Secret Key این قفل را وارد کن');
+      if (!o.password) throw this.err('lock-wrong', 'رمز قفل را وارد کن');
+      try {
+        const wrap = C.sub(await C.deriveMaster(String(o.password), Buffer.from(found.kf.salt, 'base64'), sk), 'lockfile');
+        lk = C.open(wrap, Buffer.from(found.kf.ct, 'base64'), 'hdkey:' + found.kf.kid + ':' + folder);
+      } catch { throw bad('lock-wrong', 'رمز یا Secret Key درست نیست'); }
+    }
+    const ix = this.index; // (it can have been reloaded while the password was being worked out)
+    if (!ix || !ix.d.locks[folder]) throw this.err('not-locked', 'این تاپیک دیگر قفل ندارد');
+    try { ix.openLock(folder, lk); } finally { lk.fill(0); }
+    this.lockFails.delete(folder);
+    this.lockNext.delete(folder);
+    this.lockInfo.set(folder, { via, keyPath, miss: 0 });
+    this.lockTouch();
+    this.ensureLockWatch();
+    if (via === 'file' && typeof o.remember === 'boolean') {
+      const m = { ...(this.vault.lockSk || {}) };
+      if (o.remember) m[folder] = sk; else delete m[folder];
+      this.vault.lockSk = m;
+      await this.writeVault(this.vault, this.keys, this.salt);
+    }
+    this.log('info', 'locked topic opened (' + via + ')');
+    return { ok: true, open: true, via };
+  }
+  closeLockNow(id, reason) {
+    if (!this.index) return false;
+    const was = this.index.closeLock(id);
+    this.lockInfo.delete(id);
+    if (was) {
+      this.lockNote = { id, reason, at: this.now() };
+      if (!this.offline) { // the sealed content is now in the index: it is saved soon (offline nothing could have changed)
+        this.dirty = true;
+        try { this.scheduleSave(500); } catch { /* the next save does it */ }
+      }
+    }
+    return was;
+  }
+  closeAllLockedTopics(reason) {
+    if (!this.index) return 0;
+    let n = 0;
+    for (const id of [...this.index.lockKeys.keys()]) if (this.closeLockNow(id, reason)) n++;
+    return n;
+  }
+  async lockClose(folder) {
+    this.need();
+    if (folder) this.closeLockNow(folder, 'manual');
+    else this.closeAllLockedTopics('manual');
+    return { ok: true, locks: { open: [...this.index.lockKeys.keys()], note: this.lockNote } };
+  }
+  // take the lock away for good (the topic is open): its content goes back into the normal index
+  async lockRemove(folder) {
+    this.need();
+    this.assertOnline();
+    if (!this.index.d.locks[folder]) throw this.err('not-locked', 'این تاپیک قفل ندارد');
+    if (!this.index.isOpen(folder)) throw this.err('lock-closed', 'اول تاپیک را باز کن');
+    await this.mutate((ix) => ix.removeLock(folder));
+    this.lockInfo.delete(folder);
+    if (this.vault.lockSk && this.vault.lockSk[folder]) { delete this.vault.lockSk[folder]; await this.writeVault(this.vault, this.keys, this.salt); }
+    return { ok: true };
+  }
+  ensureLockWatch() {
+    if (this.lockTimer) return;
+    this.lockTimer = setInterval(() => { this.lockTick().catch(() => {}); }, 2000);
+    if (this.lockTimer.unref) this.lockTimer.unref();
+  }
+  stopLockWatch() {
+    clearInterval(this.lockTimer);
+    this.lockTimer = null;
+  }
+  // every 2 seconds while a topic is open: idle for too long, or the flash (the key file) is gone -> close it
+  async lockTick() {
+    if (!this.index || !this.index.lockKeys.size) { this.stopLockWatch(); return; }
+    const cfg = this.lockCfg();
+    for (const id of [...this.index.lockKeys.keys()]) {
+      if (cfg.idleMin > 0 && this.now() - this.lockTouchAt > cfg.idleMin * 60000) { this.closeLockNow(id, 'idle'); continue; }
+      const info = this.lockInfo.get(id);
+      if (cfg.watch && info && info.via === 'file' && info.keyPath) {
+        info.miss = (await this.pathThere(info.keyPath)) ? 0 : (info.miss || 0) + 1;
+        if (info.miss >= 2) this.closeLockNow(id, 'flash');
+      }
+    }
+    if (!this.index || !this.index.lockKeys.size) this.stopLockWatch();
   }
 
   // ---------------------------------------------------------------- encrypted disk cache (v59)
@@ -756,6 +1130,74 @@ class Engine {
     for (const n of this.pinNames()) if (ix.has(n)) pinSegs++;
     // v64: `used` / `files` are the normal cache only; the pinned pieces are listed apart and never count against `max`
     return { on: this.cacheMax() > 0, max: this.cacheMax(), used: this.cacheUsed, files: ix.size - pinSegs, pin: { files: this.pinIdSet.size, bytes: this.pinUsed, segs: pinSegs } };
+  }
+  // v66 (Telegram-style storage management): the cache split by kind of file, clearing by kind, and "keep media" for N days.
+  // Only names (HMAC) + sizes + last-use times are looked at; no cache file is read or decrypted. Pinned pieces are never counted or removed here.
+  catOf(mime) {
+    const m = String(mime || '');
+    return m.startsWith('image/') ? 'photos' : m.startsWith('video/') ? 'videos' : m.startsWith('audio/') ? 'music' : 'files';
+  }
+  cacheNameCats() {
+    const map = new Map();
+    if (!this.index || !this.vault || !this.vault.cacheKey) return map;
+    const ck = Buffer.from(this.vault.cacheKey, 'base64');
+    for (const f of Object.values(this.index.d.files)) {
+      const c = this.catOf(f.mime);
+      for (const sg of this.segsOf(f, ck)) map.set(sg.name, c);
+    }
+    return map;
+  }
+  cacheKeepDays() {
+    const v = this.vault && this.vault.cacheKeep;
+    return typeof v === 'number' && v > 0 ? Math.floor(v) : 0; // 0 = keep for ever
+  }
+  cacheBreakdown() {
+    const ix = this.cacheScan();
+    const names = this.cacheNameCats();
+    const pn = this.pinNames();
+    const cats = { photos: { bytes: 0, segs: 0 }, videos: { bytes: 0, segs: 0 }, music: { bytes: 0, segs: 0 }, files: { bytes: 0, segs: 0 }, other: { bytes: 0, segs: 0 } };
+    for (const [n, e] of ix) {
+      if (pn.has(n)) continue;
+      const c = cats[names.get(n)] || cats.other; // a piece of no file in the index (deleted file, old leftovers) = "other"
+      c.bytes += e.size;
+      c.segs++;
+    }
+    return { ...this.cacheInfo(), cats, keepDays: this.cacheKeepDays(), dir: this.cacheDir };
+  }
+  // clear only the chosen kinds (photos / videos / music / files / other); pinned pieces stay
+  cacheClearCats(list) {
+    const want = new Set((Array.isArray(list) ? list : []).map(String));
+    const ix = this.cacheScan();
+    const names = this.cacheNameCats();
+    const pn = this.pinNames();
+    for (const n of [...ix.keys()]) {
+      if (pn.has(n)) continue;
+      if (want.has(names.get(n) || 'other')) this.cacheDel(n);
+    }
+    return this.cacheBreakdown();
+  }
+  // "keep media": pieces not used for N days are removed (pinned ones never)
+  cacheSweep() {
+    this.lastSweep = Date.now();
+    const days = this.cacheKeepDays();
+    if (!days) return 0;
+    const ix = this.cacheScan();
+    const pn = this.pinNames();
+    const limit = Date.now() - days * 86400000;
+    let n = 0;
+    for (const [name, e] of [...ix.entries()]) {
+      if (!pn.has(name) && e.t < limit) { this.cacheDel(name); n++; }
+    }
+    return n;
+  }
+  async cacheKeepSet(days) {
+    this.need();
+    const n = Number(days);
+    if (!isFinite(n) || n < 0 || n > 3650) throw this.err('bad-value', 'مدت نگه‌داری درست نیست');
+    this.vault.cacheKeep = Math.floor(n);
+    await this.writeVault(this.vault, this.keys, this.salt);
+    this.cacheSweep();
+    return this.cacheBreakdown();
   }
   async cacheSet(max) {
     this.need();
@@ -830,6 +1272,7 @@ class Engine {
       else this.cacheUsed += buf.length;
       this.cacheRatios.clear();
       if (!pinned) this.cacheTrim();
+      if (Date.now() - (this.lastSweep || 0) > 3600000) this.cacheSweep();
     } catch (e) { this.log('warn', 'cache write failed: ' + e.message); }
   }
   // v63: how much of a file is on this computer, 0..1 (pieces in the cache / all pieces). Only the HMAC names and the cacheIdx map are used:
@@ -964,6 +1407,7 @@ class Engine {
     this.assertOnline();
     const files = this.filesOfItems(items);
     if (!files.length) return { job: null, files: 0 };
+    if (files.some((f) => this.index.lockOf(f.parent))) throw this.err('lock-pin', 'فایل‌های تاپیک قفل‌دار روی این کامپیوتر نگه داشته (Pin) نمی‌شوند');
     await this.ensureCacheKey();
     const add = files.filter((f) => !this.isPinned(f.id));
     if (add.length) await this.savePins([...this.pins(), ...add.map((f) => f.id)]);
@@ -1158,7 +1602,7 @@ class Engine {
   }
 
   // upload local files / folders (paths come from the native file dialog or from drag & drop)
-  async uploadPaths(paths, folder) {
+  async uploadPaths(paths, folder, card) {
     this.need();
     this.assertOnline();
     const out = [];
@@ -1174,13 +1618,13 @@ class Engine {
         const f = await this.mutate((ix) => ix.mkdir(parent, path.basename(p)), true);
         for (const n of fs.readdirSync(p)) await walk(path.join(p, n), f.id);
       } else if (st.isFile()) {
-        out.push(this.queueUpload(p, parent, st));
+        out.push(this.queueUpload(p, parent, st, undefined, false, parent === target ? card : undefined));
       }
     };
     for (const p of paths) await walk(String(p), target);
     return out.map((j) => j.id);
   }
-  uploadStream(req, folder, name, size) {
+  uploadStream(req, folder, name, size, card) {
     this.need();
     this.assertOnline();
     const tmp = path.join(this.tmpDir, 'in-' + crypto.randomBytes(6).toString('hex'));
@@ -1189,18 +1633,18 @@ class Engine {
       req.pipe(w);
       w.on('finish', () => {
         const st = fs.statSync(tmp);
-        const j = this.queueUpload(tmp, folder || ROOT, st, name, true);
+        const j = this.queueUpload(tmp, folder || ROOT, st, name, true, card);
         resolve(j.id);
       });
       w.on('error', reject);
       req.on('error', reject);
     });
   }
-  queueUpload(p, parent, st, name, tmp) {
+  queueUpload(p, parent, st, name, tmp, card) {
     const fname = name || path.basename(p);
-    return this.addJob('upload', fname, st.size, (j) => this.runUpload(j, p, parent, fname, st, tmp));
+    return this.addJob('upload', fname, st.size, (j) => this.runUpload(j, p, parent, fname, st, tmp, card));
   }
-  async runUpload(j, p, parent, name, st, isTmp) {
+  async runUpload(j, p, parent, name, st, isTmp, card) {
     const size = st.size;
     const key = C.randomBytes(32);
     const prefix = C.randomBytes(4);
@@ -1265,7 +1709,7 @@ class Engine {
       await write(enc.end());
       if (cur && cur.written > 0) await sendPart();
       if (j.cancelled) throw new Error('cancelled');
-      await this.mutate((ix) => ix.addFile({ name, parent, size, mime: mimeOf(name), mtime: Math.round(st.mtimeMs), key: key.toString('base64'), prefix: prefix.toString('base64'), pf, parts }), true);
+      await this.mutate((ix) => ix.addFile({ name, parent, size, mime: mimeOf(name), mtime: Math.round(st.mtimeMs), key: key.toString('base64'), prefix: prefix.toString('base64'), pf, parts, ...(card && ix.d.cards[card] ? { card } : {}) }), true);
       if (isTmp) fs.rmSync(p, { force: true });
     } catch (e) {
       await cleanup();
@@ -1328,6 +1772,9 @@ class Engine {
   }
 
   async shutdown() {
+    this.closeAllLockedTopics('quit'); // v68: the topic keys are wiped, the content is sealed into the index that is saved below
+    this.stopLockWatch();
+    this.wipePending();
     clearTimeout(this.saveTimer);
     this.stopReconnect();
     for (const j of this.jobs.values()) if (j.state === 'running') j.cancelled = true;

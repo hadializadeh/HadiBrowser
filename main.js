@@ -5671,6 +5671,10 @@ const drivePick = async (e, title, props, filters) => {
 };
 ipcMain.handle('hdrive:pickFiles', (e) => drivePick(e, 'آپلود فایل', ['openFile', 'multiSelections']));
 ipcMain.handle('hdrive:pickFolder', (e) => drivePick(e, 'آپلود پوشه', ['openDirectory', 'multiSelections']));
+ipcMain.handle('hdrive:pickKey', async (e) => { // v68: the key file of a locked topic
+  const r = await drivePick(e, 'فایل کلید تاپیک قفل‌دار', ['openFile'], [{ name: 'Hadi Drive key', extensions: ['hdlock'] }, { name: 'All', extensions: ['*'] }]);
+  return r && r[0] ? r[0] : null;
+});
 ipcMain.handle('hdrive:pickSaveDir', async (e) => { const r = await drivePick(e, 'ذخیره در پوشهٔ…', ['openDirectory', 'createDirectory']); return r && r[0] ? r[0] : null; });
 ipcMain.handle('hdrive:pickExe', async (e) => {
   const r = await drivePick(e, 'برنامهٔ Hadi Drive', ['openFile'], [{ name: 'EXE', extensions: ['exe'] }]);
@@ -5706,6 +5710,25 @@ ipcMain.handle('dr:pickExe', async (e) => {
   if (!fromSettings(e)) return null;
   const r = await dialog.showOpenDialog(win, { title: T('برنامهٔ Hadi Drive'), properties: ['openFile'], filters: [{ name: 'EXE', extensions: ['exe'] }] });
   return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+ipcMain.handle('dr:cache', async (e, action, arg) => {
+  if (!fromSettings(e)) return { ok: false };
+  if (action === 'open') {
+    const d = path.join(driveMgr.dataDir(), 'cache');
+    try { fs.mkdirSync(d, { recursive: true }); } catch { /* shown by openPath */ }
+    const err = await shell.openPath(d);
+    return { ok: !err, error: err || '', dir: d };
+  }
+  const a = arg && typeof arg === 'object' ? arg : {};
+  let r;
+  if (action === 'info') r = await driveMgr.request('GET', '/api/cache/breakdown');
+  else if (action === 'clear') r = await driveMgr.request('POST', '/api/cache/clear', { cats: Array.isArray(a.cats) ? a.cats.map(String).slice(0, 8) : [] });
+  else if (action === 'limit') r = await driveMgr.request('POST', '/api/cache/limit', { max: Number(a.max) });
+  else if (action === 'keep') r = await driveMgr.request('POST', '/api/cache/keep', { days: Number(a.days) });
+  else return { ok: false };
+  const b = r.body || {};
+  if (!r.ok) return { ok: false, locked: b.error === 'locked' || r.status === 409 || r.status === 423, error: b.message || b.error || 'پاسخی نیامد' };
+  return { ok: true, info: b.cats ? b : (action === 'info' ? b : null) };
 });
 ipcMain.handle('dr:action', async (e, action) => {
   if (!fromSettings(e)) return { ok: false };

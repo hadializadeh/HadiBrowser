@@ -55,6 +55,33 @@ function secretKeyBytes(text) {
   return Buffer.from(out.slice(0, 16));
 }
 
+// v68: the recovery code of a locked topic: 160 random bits written on paper (32 letters/digits in 8 groups of 4).
+// It is random and long, so it needs no slow KDF: a plain HKDF makes the key that wraps the topic key.
+function b32(raw) {
+  let bits = 0, val = 0, out = '';
+  for (const b of raw) {
+    val = ((val << 8) | b) & 0xffff; bits += 8;
+    while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
+  return out;
+}
+function newRecoveryCode() {
+  return b32(randomBytes(20)).match(/.{1,4}/g).join('-');
+}
+function recoveryBytes(text) {
+  const clean = String(text || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  if (clean.length !== 32) throw new Error('bad-recovery');
+  let bits = 0, val = 0;
+  const out = [];
+  for (const ch of clean) {
+    val = ((val << 5) | B32.indexOf(ch)) & 0xffff; bits += 5;
+    if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(out.slice(0, 20));
+}
+const recoveryKey = (text) => Buffer.from(crypto.hkdfSync('sha256', recoveryBytes(text), Buffer.alloc(0), 'HadiDrive/lock-recovery', 32));
+
 function scryptAsync(pw, salt, logN) {
   return new Promise((resolve, reject) => {
     const N = 1 << logN;
@@ -183,4 +210,4 @@ function decryptRange(key, prefix, size, start, end, enc) {
   return all.subarray(skip, skip + (end - start + 1));
 }
 
-module.exports = { FRAME, TAG, FRAME_ENC, KDF, LOGN, makeSalt, parseSalt, newSecretKey, secretKeyBytes, randomBytes, deriveMaster, sub, seal, open, FrameEncryptor, frameCount, encryptedSize, planRange, decryptRange, decryptFrame };
+module.exports = { newRecoveryCode, recoveryBytes, recoveryKey, FRAME, TAG, FRAME_ENC, KDF, LOGN, makeSalt, parseSalt, newSecretKey, secretKeyBytes, randomBytes, deriveMaster, sub, seal, open, FrameEncryptor, frameCount, encryptedSize, planRange, decryptRange, decryptFrame };
