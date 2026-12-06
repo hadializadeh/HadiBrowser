@@ -116,10 +116,23 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
     'GET /api/state': () => engine.status(),
     'GET /api/cache': () => (engine.need(), engine.cacheInfo()),
     // clearing the cache keeps the pins; `{ pins: true }` clears them too (only when the person asks for exactly that)
-    'POST /api/cache/clear': (_q, b) => (engine.need(), b && b.pins ? engine.pinClearAll() : engine.cacheClear()),
+    'POST /api/cache/clear': (_q, b) => (engine.need(), b && b.pins ? engine.pinClearAll() : b && Array.isArray(b.cats) ? engine.cacheClearCats(b.cats) : engine.cacheClear()),
+    'GET /api/cache/breakdown': () => (engine.need(), engine.cacheBreakdown()),
+    'POST /api/cache/keep': (_q, b) => engine.cacheKeepSet(b.days),
     'POST /api/pin': (_q, b) => engine.pin(b.items || []),
     'POST /api/unpin': (_q, b) => engine.unpin(b.items || []),
     'POST /api/cache/limit': (_q, b) => engine.cacheSet(b.max),
+    'GET /api/cards': (q) => engine.cardsList(q.get('folder')),
+    'GET /api/cards/search': (q) => engine.cardsSearch(q.get('q')),
+    'GET /api/cards/trash': () => engine.cardsTrash(),
+    'GET /api/cards/tags': () => engine.cardTags(),
+    'GET /api/cards/random': (q) => engine.cardRandom(String(q.get('exclude') || '').split(',').filter(Boolean), q.get('not') || ''),
+    'POST /api/card/save': (_q, b) => engine.cardSave(b || {}),
+    'POST /api/card/move': (_q, b) => engine.cardMove(b.id, b.to),
+    'POST /api/card/trash': (_q, b) => engine.cardTrash(Array.isArray(b.ids) ? b.ids : [], b.on !== false),
+    'POST /api/card/purge': (_q, b) => engine.cardPurge(Array.isArray(b.ids) ? b.ids : []),
+    'POST /api/cards/purge-trash': () => engine.cardsPurgeTrash(),
+    'POST /api/folder/set': (_q, b) => engine.folderSet(b.id, b),
     'GET /api/jobs': () => ({ jobs: engine.jobList() }),
     'GET /api/list': (q) => engine.list(q.get('folder')),
     'GET /api/tree': () => ({ folders: engine.tree() }),
@@ -142,7 +155,7 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
     'POST /api/rename': (_q, b) => engine.rename(b.kind, b.id, b.name),
     'POST /api/move': (_q, b) => engine.move(b.items || [], b.to).then(() => ({ ok: true })),
     'POST /api/delete': (_q, b) => engine.remove(b.items || []),
-    'POST /api/upload-path': async (_q, b) => ({ jobs: await engine.uploadPaths(Array.isArray(b.paths) ? b.paths : [], b.folder) }),
+    'POST /api/upload-path': async (_q, b) => ({ jobs: await engine.uploadPaths(Array.isArray(b.paths) ? b.paths : [], b.folder, b.card || undefined) }),
     'POST /api/export': (_q, b) => ({ job: engine.exportTo(b.items || [], String(b.dir || '')) }),
     'POST /api/jobs/cancel': (_q, b) => ({ ok: engine.cancel(b.id) }),
     'POST /api/jobs/clear': () => (engine.clearJobs(), { ok: true }),
@@ -158,7 +171,7 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
       const host = String(req.headers.host || '');
       if (host !== `127.0.0.1:${server.address().port}` && host !== `localhost:${server.address().port}`) return json(res, 403, { error: 'bad-host' });
       if (req.method === 'OPTIONS') {
-        res.writeHead(204, { ...cors, 'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS', 'Access-Control-Allow-Headers': 'x-hd-token, content-type, x-hd-name, x-hd-folder', 'Access-Control-Allow-Private-Network': 'true', 'Access-Control-Max-Age': '600' });
+        res.writeHead(204, { ...cors, 'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS', 'Access-Control-Allow-Headers': 'x-hd-token, content-type, x-hd-name, x-hd-folder, x-hd-card', 'Access-Control-Allow-Private-Network': 'true', 'Access-Control-Max-Age': '600' });
         return res.end();
       }
       if (origin && !origins.has(origin)) return json(res, 403, { error: 'bad-origin' });
@@ -169,7 +182,7 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
       if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/api/file/')) return await serveFile(req, res, url, cors);
       if (req.method === 'PUT' && url.pathname === '/api/upload') {
         const name = decodeURIComponent(String(req.headers['x-hd-name'] || 'file'));
-        const id = await engine.uploadStream(req, req.headers['x-hd-folder'] || 'root', name);
+        const id = await engine.uploadStream(req, req.headers['x-hd-folder'] || 'root', name, undefined, req.headers['x-hd-card'] || undefined);
         return json(res, 200, { job: id }, cors);
       }
       const fn = routes[req.method + ' ' + url.pathname];

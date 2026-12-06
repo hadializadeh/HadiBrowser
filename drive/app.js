@@ -389,7 +389,23 @@
     return r * dir;
   };
 
+  // v67: the diary (folders + cards) is the start page; the old explorer (files and folders) is one button away and the choice is remembered
+  function diaryScreen(st) {
+    S.status = st;
+    ui = {};
+    clearInterval(watchT);
+    window.ondragenter = window.ondragleave = window.ondragover = window.ondrop = null;
+    window.HDDiary.mount({
+      root, h, api, fileUrl, toast, sure, host, sizeText,
+      status: () => S.status, setStatus: (x) => { S.status = x; },
+      port: () => API.port, token: () => API.token,
+      lock: showLock, lockNow, settings,
+      reconnect: async () => { try { const r = await api('POST', '/api/reconnect', {}); S.status = r; toast(r.offline ? 'هنوز وصل نشد' : 'دوباره آنلاین شدی'); } catch (e) { toast(e.message); } },
+      toFiles: () => { localStorage.setItem('hd.mode', 'files'); mainScreen(S.status); }
+    });
+  }
   function mainScreen(st) {
+    if (window.HDDiary && localStorage.getItem('hd.mode') !== 'files') return diaryScreen(st);
     S.status = st;
     ui = {};
     const search = h('input', { placeholder: 'جستجو در همهٔ درایو', oninput: () => { S.q = search.value.trim(); clearTimeout(search._t); search._t = setTimeout(load, 300); } });
@@ -408,6 +424,7 @@
     root.replaceChildren(
       h('header', {},
         h('div', { class: 'title' }, icon('cloud'), 'Hadi Drive'),
+        window.HDDiary ? btn('دفترچه', 'file', '', () => { localStorage.setItem('hd.mode', 'diary'); mainScreen(S.status); }, 'برگشت به دفترچه (فولدر و کارت)') : null,
         ui.up, ui.upf, ui.nf,
         h('span', { class: 'sp' }),
         h('div', { class: 'search' }, icon('search'), search),

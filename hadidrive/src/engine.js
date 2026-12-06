@@ -708,6 +708,71 @@ class Engine {
     return { removed: gone.length };
   }
 
+  // ---------------------------------------------------------------- diary cards (v67)
+  cardOut(c) {
+    return { ...c, files: this.withCached({ files: c.files || [] }).files };
+  }
+  cardsList(folder) {
+    this.need();
+    const id = folder || ROOT;
+    if (!this.index.folder(id)) throw this.err('not-found', 'پوشه پیدا نشد');
+    const folders = this.index.list(id).folders.map((f) => ({ ...f, n: this.index.cardsIn(f.id).length }));
+    return { folder: id, path: this.index.pathOf(id), folders, cards: this.index.cardsIn(id).map((c) => this.cardOut(c)) };
+  }
+  cardsSearch(q) {
+    this.need();
+    return { cards: this.index.searchCards(q).map((c) => this.cardOut(c)) };
+  }
+  cardsTrash() {
+    this.need();
+    return { cards: this.index.trashed().map((c) => this.cardOut(c)) };
+  }
+  cardTags() {
+    this.need();
+    return { tags: this.index.tagCounts() };
+  }
+  cardRandom(exclude, not) {
+    this.need();
+    const c = this.index.randomCard(exclude, not);
+    return { card: c ? this.cardOut(c) : null };
+  }
+  async cardSave(b) {
+    const p = { id: b.id, folder: b.folder, text: b.text, tags: b.tags, star: b.star };
+    if (String(b.id || '').startsWith('f:')) p.fromFile = String(b.id).slice(2);
+    const c = await this.mutate((ix) => ix.saveCard(p));
+    return { card: this.cardOut({ ...c, files: this.index.cardFiles(c.id).map((f) => this.index.pub(f)) }) };
+  }
+  async cardMove(id, to) {
+    await this.mutate((ix) => ix.moveCard(id, to || ROOT));
+    return { ok: true };
+  }
+  async cardTrash(ids, on) {
+    await this.mutate((ix) => { for (const id of ids) if (ix.d.cards[id]) ix.trashCard(id, on); });
+    return { ok: true };
+  }
+  // delete for good: the attached files go from the storage too (same cleanup as deleting a file)
+  async cardPurge(ids) {
+    this.need();
+    let n = 0;
+    for (const id of ids) {
+      if (String(id).startsWith('f:')) { await this.remove([{ kind: 'file', id: String(id).slice(2) }]); n++; continue; }
+      if (!this.index.d.cards[id]) continue;
+      const files = this.index.cardFiles(id);
+      if (files.length) await this.remove(files.map((f) => ({ kind: 'file', id: f.id })));
+      await this.mutate((ix) => { delete ix.d.cards[id]; });
+      n++;
+    }
+    return { removed: n };
+  }
+  async cardsPurgeTrash() {
+    this.need();
+    return this.cardPurge(this.index.trashed().map((c) => c.id));
+  }
+  async folderSet(id, p) {
+    const f = await this.mutate((ix) => ix.setFolderProps(id, p || {}));
+    return { folder: f };
+  }
+
   // ---------------------------------------------------------------- encrypted disk cache (v59)
   // What is cached is EXACTLY what Telegram stores: AES-256-GCM frames, still encrypted with the file's own random key.
   // That key only exists inside the encrypted index (opened by password + Secret Key), so the cache folder alone is
@@ -756,6 +821,74 @@ class Engine {
     for (const n of this.pinNames()) if (ix.has(n)) pinSegs++;
     // v64: `used` / `files` are the normal cache only; the pinned pieces are listed apart and never count against `max`
     return { on: this.cacheMax() > 0, max: this.cacheMax(), used: this.cacheUsed, files: ix.size - pinSegs, pin: { files: this.pinIdSet.size, bytes: this.pinUsed, segs: pinSegs } };
+  }
+  // v66 (Telegram-style storage management): the cache split by kind of file, clearing by kind, and "keep media" for N days.
+  // Only names (HMAC) + sizes + last-use times are looked at; no cache file is read or decrypted. Pinned pieces are never counted or removed here.
+  catOf(mime) {
+    const m = String(mime || '');
+    return m.startsWith('image/') ? 'photos' : m.startsWith('video/') ? 'videos' : m.startsWith('audio/') ? 'music' : 'files';
+  }
+  cacheNameCats() {
+    const map = new Map();
+    if (!this.index || !this.vault || !this.vault.cacheKey) return map;
+    const ck = Buffer.from(this.vault.cacheKey, 'base64');
+    for (const f of Object.values(this.index.d.files)) {
+      const c = this.catOf(f.mime);
+      for (const sg of this.segsOf(f, ck)) map.set(sg.name, c);
+    }
+    return map;
+  }
+  cacheKeepDays() {
+    const v = this.vault && this.vault.cacheKeep;
+    return typeof v === 'number' && v > 0 ? Math.floor(v) : 0; // 0 = keep for ever
+  }
+  cacheBreakdown() {
+    const ix = this.cacheScan();
+    const names = this.cacheNameCats();
+    const pn = this.pinNames();
+    const cats = { photos: { bytes: 0, segs: 0 }, videos: { bytes: 0, segs: 0 }, music: { bytes: 0, segs: 0 }, files: { bytes: 0, segs: 0 }, other: { bytes: 0, segs: 0 } };
+    for (const [n, e] of ix) {
+      if (pn.has(n)) continue;
+      const c = cats[names.get(n)] || cats.other; // a piece of no file in the index (deleted file, old leftovers) = "other"
+      c.bytes += e.size;
+      c.segs++;
+    }
+    return { ...this.cacheInfo(), cats, keepDays: this.cacheKeepDays(), dir: this.cacheDir };
+  }
+  // clear only the chosen kinds (photos / videos / music / files / other); pinned pieces stay
+  cacheClearCats(list) {
+    const want = new Set((Array.isArray(list) ? list : []).map(String));
+    const ix = this.cacheScan();
+    const names = this.cacheNameCats();
+    const pn = this.pinNames();
+    for (const n of [...ix.keys()]) {
+      if (pn.has(n)) continue;
+      if (want.has(names.get(n) || 'other')) this.cacheDel(n);
+    }
+    return this.cacheBreakdown();
+  }
+  // "keep media": pieces not used for N days are removed (pinned ones never)
+  cacheSweep() {
+    this.lastSweep = Date.now();
+    const days = this.cacheKeepDays();
+    if (!days) return 0;
+    const ix = this.cacheScan();
+    const pn = this.pinNames();
+    const limit = Date.now() - days * 86400000;
+    let n = 0;
+    for (const [name, e] of [...ix.entries()]) {
+      if (!pn.has(name) && e.t < limit) { this.cacheDel(name); n++; }
+    }
+    return n;
+  }
+  async cacheKeepSet(days) {
+    this.need();
+    const n = Number(days);
+    if (!isFinite(n) || n < 0 || n > 3650) throw this.err('bad-value', 'مدت نگه‌داری درست نیست');
+    this.vault.cacheKeep = Math.floor(n);
+    await this.writeVault(this.vault, this.keys, this.salt);
+    this.cacheSweep();
+    return this.cacheBreakdown();
   }
   async cacheSet(max) {
     this.need();
@@ -830,6 +963,7 @@ class Engine {
       else this.cacheUsed += buf.length;
       this.cacheRatios.clear();
       if (!pinned) this.cacheTrim();
+      if (Date.now() - (this.lastSweep || 0) > 3600000) this.cacheSweep();
     } catch (e) { this.log('warn', 'cache write failed: ' + e.message); }
   }
   // v63: how much of a file is on this computer, 0..1 (pieces in the cache / all pieces). Only the HMAC names and the cacheIdx map are used:
@@ -1158,7 +1292,7 @@ class Engine {
   }
 
   // upload local files / folders (paths come from the native file dialog or from drag & drop)
-  async uploadPaths(paths, folder) {
+  async uploadPaths(paths, folder, card) {
     this.need();
     this.assertOnline();
     const out = [];
@@ -1174,13 +1308,13 @@ class Engine {
         const f = await this.mutate((ix) => ix.mkdir(parent, path.basename(p)), true);
         for (const n of fs.readdirSync(p)) await walk(path.join(p, n), f.id);
       } else if (st.isFile()) {
-        out.push(this.queueUpload(p, parent, st));
+        out.push(this.queueUpload(p, parent, st, undefined, false, parent === target ? card : undefined));
       }
     };
     for (const p of paths) await walk(String(p), target);
     return out.map((j) => j.id);
   }
-  uploadStream(req, folder, name, size) {
+  uploadStream(req, folder, name, size, card) {
     this.need();
     this.assertOnline();
     const tmp = path.join(this.tmpDir, 'in-' + crypto.randomBytes(6).toString('hex'));
@@ -1189,18 +1323,18 @@ class Engine {
       req.pipe(w);
       w.on('finish', () => {
         const st = fs.statSync(tmp);
-        const j = this.queueUpload(tmp, folder || ROOT, st, name, true);
+        const j = this.queueUpload(tmp, folder || ROOT, st, name, true, card);
         resolve(j.id);
       });
       w.on('error', reject);
       req.on('error', reject);
     });
   }
-  queueUpload(p, parent, st, name, tmp) {
+  queueUpload(p, parent, st, name, tmp, card) {
     const fname = name || path.basename(p);
-    return this.addJob('upload', fname, st.size, (j) => this.runUpload(j, p, parent, fname, st, tmp));
+    return this.addJob('upload', fname, st.size, (j) => this.runUpload(j, p, parent, fname, st, tmp, card));
   }
-  async runUpload(j, p, parent, name, st, isTmp) {
+  async runUpload(j, p, parent, name, st, isTmp, card) {
     const size = st.size;
     const key = C.randomBytes(32);
     const prefix = C.randomBytes(4);
@@ -1265,7 +1399,7 @@ class Engine {
       await write(enc.end());
       if (cur && cur.written > 0) await sendPart();
       if (j.cancelled) throw new Error('cancelled');
-      await this.mutate((ix) => ix.addFile({ name, parent, size, mime: mimeOf(name), mtime: Math.round(st.mtimeMs), key: key.toString('base64'), prefix: prefix.toString('base64'), pf, parts }), true);
+      await this.mutate((ix) => ix.addFile({ name, parent, size, mime: mimeOf(name), mtime: Math.round(st.mtimeMs), key: key.toString('base64'), prefix: prefix.toString('base64'), pf, parts, ...(card && ix.d.cards[card] ? { card } : {}) }), true);
       if (isTmp) fs.rmSync(p, { force: true });
     } catch (e) {
       await cleanup();

@@ -295,6 +295,7 @@ if (location.protocol === 'file:') {
     drSave: call('dr:save'),
     drPickExe: call('dr:pickExe'),
     drAction: call('dr:action'),
+    drCache: call('dr:cache'),
     defStatus: call('def:status'),
     defRegister: call('def:register'),
     sdGet: call('sd:get'),

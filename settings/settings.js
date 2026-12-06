@@ -2,7 +2,7 @@ const $ = (s) => document.querySelector(s);
 const radio = (name) => document.querySelector(`input[name="${name}"]:checked`);
 const lines = (el) => el.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
 // v35: real icons everywhere (no text glyphs)
-const ICON_PATHS = {"appearance": "<path d=\"M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.8-.5-1.2-.3-.4-.5-.8-.5-1.3 0-.9.8-1.6 1.7-1.6H17a4 4 0 0 0 4-4c0-4.4-4-8.2-9-8.2Z\"/><circle cx=\"7.5\" cy=\"11\" r=\"1\"/><circle cx=\"10.5\" cy=\"7\" r=\"1\"/><circle cx=\"15.5\" cy=\"7.5\" r=\"1\"/>", "general": "<path d=\"M4 7h9M17 7h3M4 17h3M11 17h9\"/><circle cx=\"15\" cy=\"7\" r=\"2\"/><circle cx=\"9\" cy=\"17\" r=\"2\"/>", "apps": "<rect x=\"4\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"4\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/>", "profiles": "<path d=\"M12 3 3 8l9 5 9-5-9-5Z\"/><path d=\"m3 12.5 9 5 9-5M3 16.5l9 5 9-5\"/>", "bookmarks": "<path d=\"M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1Z\"/>", "permissions": "<path d=\"M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z\"/><path d=\"m9 12 2.2 2.2L15 10.5\"/>", "blocker": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m6 6 12 12\"/>", "servers": "<rect x=\"3.5\" y=\"4\" width=\"17\" height=\"6.5\" rx=\"2\"/><rect x=\"3.5\" y=\"13.5\" width=\"17\" height=\"6.5\" rx=\"2\"/><path d=\"M7 7.2h.01M7 16.7h.01\"/>", "data": "<ellipse cx=\"12\" cy=\"6\" rx=\"7.5\" ry=\"3\"/><path d=\"M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6\"/>", "about": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "passwords": "<circle cx=\"15.5\" cy=\"8.5\" r=\"4.2\"/><path d=\"m12.5 11.5-8 8V22h2.5v-2h2v-2h2l1.2-1.2\"/>", "downloads": "<path d=\"M14.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5Z\"/><path d=\"M14.5 3v4.5H19M12 10.8v5.4m-2.2-2.2 2.2 2.2 2.2-2.2\"/>", "sync": "<path d=\"M20 11a8 8 0 0 0-14.5-3.5M4 5v4h4M4 13a8 8 0 0 0 14.5 3.5M20 19v-4h-4\"/>", "info": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "globe": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z\"/>", "folder": "<path d=\"M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5Z\"/>", "music": "<path d=\"M9 18V6l10-2v12\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/>", "chat": "<path d=\"M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5v-8Z\"/>"};
+const ICON_PATHS = {"appearance": "<path d=\"M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.8-.5-1.2-.3-.4-.5-.8-.5-1.3 0-.9.8-1.6 1.7-1.6H17a4 4 0 0 0 4-4c0-4.4-4-8.2-9-8.2Z\"/><circle cx=\"7.5\" cy=\"11\" r=\"1\"/><circle cx=\"10.5\" cy=\"7\" r=\"1\"/><circle cx=\"15.5\" cy=\"7.5\" r=\"1\"/>", "general": "<path d=\"M4 7h9M17 7h3M4 17h3M11 17h9\"/><circle cx=\"15\" cy=\"7\" r=\"2\"/><circle cx=\"9\" cy=\"17\" r=\"2\"/>", "apps": "<rect x=\"4\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"4\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/>", "profiles": "<path d=\"M12 3 3 8l9 5 9-5-9-5Z\"/><path d=\"m3 12.5 9 5 9-5M3 16.5l9 5 9-5\"/>", "bookmarks": "<path d=\"M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1Z\"/>", "permissions": "<path d=\"M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z\"/><path d=\"m9 12 2.2 2.2L15 10.5\"/>", "blocker": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m6 6 12 12\"/>", "servers": "<rect x=\"3.5\" y=\"4\" width=\"17\" height=\"6.5\" rx=\"2\"/><rect x=\"3.5\" y=\"13.5\" width=\"17\" height=\"6.5\" rx=\"2\"/><path d=\"M7 7.2h.01M7 16.7h.01\"/>", "storage": "<rect x=\"3.5\" y=\"4\" width=\"17\" height=\"16\" rx=\"2.4\"/><path d=\"M3.5 9.5h17M7 14.5h4\"/>", "data": "<ellipse cx=\"12\" cy=\"6\" rx=\"7.5\" ry=\"3\"/><path d=\"M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6\"/>", "about": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "passwords": "<circle cx=\"15.5\" cy=\"8.5\" r=\"4.2\"/><path d=\"m12.5 11.5-8 8V22h2.5v-2h2v-2h2l1.2-1.2\"/>", "downloads": "<path d=\"M14.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5Z\"/><path d=\"M14.5 3v4.5H19M12 10.8v5.4m-2.2-2.2 2.2 2.2 2.2-2.2\"/>", "sync": "<path d=\"M20 11a8 8 0 0 0-14.5-3.5M4 5v4h4M4 13a8 8 0 0 0 14.5 3.5M20 19v-4h-4\"/>", "info": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "globe": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z\"/>", "folder": "<path d=\"M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5Z\"/>", "music": "<path d=\"M9 18V6l10-2v12\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/>", "chat": "<path d=\"M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5v-8Z\"/>"};
 const svgIcon = (name, size) => '<svg viewBox="0 0 24 24" width="' + (size || 16) + '" height="' + (size || 16) + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[name] || ICON_PATHS.globe) + '</svg>';
 // the sidebar tabs
 document.querySelectorAll('#nav button[data-tab]').forEach((b) => {
@@ -154,6 +154,7 @@ function openTab(name) {
   if (name === 'servers') loadServers();
   if (name === 'work') loadWork();
   if (name === 'data') loadDataTab();
+  if (name === 'storage') loadStorage();
   if (name === 'general') loadDefaultBrowser();
   if (name === 'bookmarks' && window.loadSpeedDials) window.loadSpeedDials();
   if (name === 'sync') loadSync();
@@ -1046,6 +1047,130 @@ $('#syRun').addEventListener('click', async () => {
   $('#syRun').disabled = false;
 });
 $('#syClear').addEventListener('click', async () => { await bapi.syClearLog(); await syRefresh(); });
+
+
+// ------------------------------------------------------------ v66: storage / cache management (like Telegram's "Storage usage")
+const ST_CATS = [['photos', 'عکس‌ها', '#4f8cff'], ['videos', 'ویدئوها', '#e0558a'], ['music', 'موسیقی', '#f2a33a'], ['files', 'فایل‌ها', '#3ecf8e'], ['other', 'سایر (تکه‌های بی‌صاحب)', '#9aa4b8']];
+const ST_LIMITS = [[1, '۱ گیگابایت'], [5, '۵ گیگابایت'], [10, '۱۰ گیگابایت'], [20, '۲۰ گیگابایت'], [50, '۵۰ گیگابایت'], [0, 'بدون محدودیت']];
+const ST_KEEP = [[3, '۳ روز'], [7, '۱ هفته'], [30, '۱ ماه'], [0, 'همیشه']];
+const ST_UNLIMITED = 1e14;
+const stFa = new Intl.NumberFormat('fa-IR');
+const stSize = (n) => {
+  n = Number(n) || 0;
+  if (n < 1024) return stFa.format(n) + ' B';
+  if (n < 1048576) return stFa.format(+(n / 1024).toFixed(1)) + ' KB';
+  if (n < 1073741824) return stFa.format(+(n / 1048576).toFixed(1)) + ' MB';
+  return stFa.format(+(n / 1073741824).toFixed(2)) + ' GB';
+};
+let stBusy = false;
+let stSel = new Set(['photos', 'videos', 'music', 'files', 'other']);
+async function loadStorage() {
+  const box = $('#stBody');
+  if (!box || stBusy) return;
+  const r = await bapi.drCache('info');
+  box.textContent = '';
+  if (!r || !r.ok || !r.info) {
+    const why = r && r.locked ? 'درایو قفل است. اول «رمز و Secret Key» را در همگام‌سازی بزن یا Hadi Drive را باز کن.' : ((r && r.error) || 'موتور Hadi Drive اجرا نیست.') + ' از همگام‌سازی ← Hadi Drive «اجرا» را بزن.';
+    box.append(mk('p', 'hint warn', why));
+    const b = mk('button', 'sm', 'دوباره بخوان'); b.type = 'button'; b.addEventListener('click', loadStorage);
+    box.append(b);
+    return;
+  }
+  stRender(box, r.info);
+}
+function stRender(box, c) {
+  const total = ST_CATS.reduce((a, [k]) => a + (c.cats[k] ? c.cats[k].bytes : 0), 0);
+  // the big number + the coloured bar
+  box.append(mk('div', 'st-total', stSize(total)), mk('p', 'hint', total ? 'کش موقت روی این کامپیوتر (رمزشده)' : 'کش خالی است.'));
+  const bar = mk('div', 'st-bar');
+  for (const [k, , col] of ST_CATS) {
+    const v = c.cats[k] ? c.cats[k].bytes : 0;
+    if (!v || !total) continue;
+    const seg = mk('span'); seg.style.width = (v / total * 100) + '%'; seg.style.background = col; bar.append(seg);
+  }
+  box.append(bar);
+  // the kinds, each with a checkbox
+  const list = mk('div', 'st-list');
+  for (const [k, name, col] of ST_CATS) {
+    const v = c.cats[k] ? c.cats[k].bytes : 0;
+    const row = mk('label', 'st-row');
+    const cb = mk('input'); cb.type = 'checkbox'; cb.checked = stSel.has(k) && v > 0; cb.disabled = !v;
+    cb.addEventListener('change', () => { if (cb.checked) stSel.add(k); else stSel.delete(k); upd(); });
+    const dot = mk('i', 'st-dot'); dot.style.background = col;
+    row.append(cb, dot, mk('span', 'st-nm', name), mk('span', 'st-sz', stSize(v)));
+    list.append(row);
+  }
+  box.append(list);
+  const clr = mk('button', 'danger', 'پاک کردن کش انتخاب‌شده'); clr.type = 'button';
+  const chosen = () => ST_CATS.map(([k]) => k).filter((k) => stSel.has(k) && c.cats[k] && c.cats[k].bytes > 0);
+  const upd = () => {
+    const sum = chosen().reduce((a, k) => a + c.cats[k].bytes, 0);
+    clr.disabled = !sum;
+    clr.textContent = sum ? 'پاک کردن کش (' + stSize(sum) + ')' : 'پاک کردن کش';
+  };
+  upd();
+  clr.addEventListener('click', async () => {
+    const cats = chosen();
+    if (!cats.length || !confirm('کش انتخاب‌شده از این کامپیوتر پاک شود؟ فایل‌های درایو (در تلگرام) می‌مانند و دفعهٔ بعد دوباره گرفته می‌شوند. Pinها پاک نمی‌شوند.')) return;
+    stBusy = true; clr.disabled = true;
+    const r = await bapi.drCache('clear', { cats });
+    stBusy = false;
+    if (r && r.ok) toast(true, 'کش پاک شد'); else toast(false, (r && r.error) || 'انجام نشد');
+    loadStorage();
+  });
+  box.append(mk('div', 'actions', ''));
+  box.lastChild.append(clr);
+  if (c.pin && c.pin.files) box.append(mk('p', 'hint', 'Pin‌شده‌ها: ' + stSize(c.pin.bytes) + ' (' + stFa.format(c.pin.files) + ' فایل) — جدا از کش‌اند و با این بخش پاک نمی‌شوند.'));
+
+  // max size (like Telegram's "Maximum cache size")
+  const h1 = mk('h3', 'spaced3', 'حداکثر حجم کش'); box.append(h1);
+  box.append(mk('p', 'hint', 'وقتی کش پر شود، قدیمی‌ترین استفاده‌شده‌ها پاک می‌شوند. ' + (c.on ? 'اکنون: ' + (c.max >= ST_UNLIMITED ? 'بدون محدودیت' : stSize(c.max)) + '.' : 'کش خاموش است.')));
+  const lim = mk('div', 'st-chips');
+  const curGB = !c.on ? -1 : c.max >= ST_UNLIMITED ? 0 : Math.round(c.max / 1073741824);
+  for (const [gb, label] of ST_LIMITS) {
+    const b = mk('button', 'chip' + (curGB === gb ? ' on' : ''), label); b.type = 'button';
+    b.addEventListener('click', async () => {
+      stBusy = true;
+      const r = await bapi.drCache('limit', { max: gb === 0 ? ST_UNLIMITED : gb * 1073741824 });
+      stBusy = false;
+      if (r && r.ok) toast(true, 'سقف کش عوض شد'); else toast(false, (r && r.error) || 'انجام نشد');
+      loadStorage();
+    });
+    lim.append(b);
+  }
+  const off = mk('button', 'chip' + (!c.on ? ' on' : ''), 'خاموش'); off.type = 'button';
+  off.addEventListener('click', async () => {
+    if (!confirm('کش خاموش شود؟ کش فعلی پاک می‌شود و هر بار فایل دوباره از تلگرام گرفته می‌شود (Pinها می‌مانند).')) return;
+    stBusy = true; const r = await bapi.drCache('limit', { max: 0 }); stBusy = false;
+    if (r && r.ok) toast(true, 'کش خاموش شد'); else toast(false, (r && r.error) || 'انجام نشد');
+    loadStorage();
+  });
+  lim.append(off);
+  box.append(lim);
+
+  // keep media (like Telegram's "Keep media")
+  box.append(mk('h3', 'spaced3', 'مدت نگه‌داری'));
+  box.append(mk('p', 'hint', 'تکه‌ای که این مدت اصلاً باز نشده، خودکار از کش پاک می‌شود (فایل در درایو می‌ماند).'));
+  const keep = mk('div', 'st-chips');
+  for (const [d, label] of ST_KEEP) {
+    const b = mk('button', 'chip' + ((c.keepDays || 0) === d ? ' on' : ''), label); b.type = 'button';
+    b.addEventListener('click', async () => {
+      stBusy = true; const r = await bapi.drCache('keep', { days: d }); stBusy = false;
+      if (r && r.ok) toast(true, 'مدت نگه‌داری ذخیره شد'); else toast(false, (r && r.error) || 'انجام نشد');
+      loadStorage();
+    });
+    keep.append(b);
+  }
+  box.append(keep);
+
+  // the cache folder
+  box.append(mk('h3', 'spaced3', 'پوشهٔ کش'));
+  const dir = mk('p', 'hint st-dir', c.dir || ''); dir.dir = 'ltr';
+  const open = mk('button', 'sm', 'باز کردن پوشه'); open.type = 'button';
+  open.addEventListener('click', async () => { const r = await bapi.drCache('open'); if (!r || !r.ok) toast(false, (r && r.error) || 'باز نشد'); });
+  box.append(dir, open);
+  box.append(mk('p', 'hint', 'نام و محتوای فایل‌های این پوشه بی‌معنی و رمزشده است (همان قاب‌های AES-256-GCM تلگرام)؛ بدون پسورد و Secret Key خوانده نمی‌شود، پس دستی چیزی را آنجا پاک یا جابه‌جا نکن.'));
+}
 
 // ------------------------------------------------------------ permissions
 const PERM_ROWS = [

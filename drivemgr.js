@@ -246,6 +246,9 @@ function create({ app, getCfg, dataDir, log, notify, credentials }) {
       return { state, error, hint, exe: exe ? exe.file : '', exeKind: exe ? exe.kind : '', source, pid: conn ? conn.pid : 0, busy: engine ? engine.busy : 0, engineState: engine ? engine.state : '', proxy: proxyUrl() };
     },
     logFile: () => logFile,
+    dataDir: () => dir,
+    // v66: one call to the running engine (used by the settings page for cache management)
+    request: async (method, p, body) => (conn && state === 'running' ? call(conn, method, p, body, 30000) : { ok: false, status: 0, body: { message: 'موتور درایو اجرا نیست' } }),
     detach: () => clearInterval(monitor) // browser quits: the engine finishes its transfers and exits by itself
   };
 }

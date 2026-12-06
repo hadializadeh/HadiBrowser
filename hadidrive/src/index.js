@@ -11,6 +11,7 @@ const newId = () => crypto.randomBytes(8).toString('hex');
 class DriveIndex {
   constructor(data) {
     this.d = data || { v: 1, created: Date.now(), rev: 0, folders: {}, files: {} };
+    if (!this.d.cards || typeof this.d.cards !== 'object') this.d.cards = {}; // v67: diary cards (old drives get an empty list)
   }
   static empty() {
     return new DriveIndex();
@@ -127,6 +128,7 @@ class DriveIndex {
         const f = this.d.files[id];
         if (!f) continue;
         f.parent = to;
+        delete f.card; // v67: moved by hand = no longer attached to a card (it shows as a card of its own in the new folder)
         f.name = this.uniqueName(to, f.name, id);
       }
     }
@@ -136,6 +138,7 @@ class DriveIndex {
     const gone = [];
     const dropFolder = (id) => {
       for (const f of Object.values(this.d.files)) if (f.parent === id) { gone.push(f); delete this.d.files[f.id]; }
+      for (const c of Object.values(this.d.cards)) if (c.folder === id) delete this.d.cards[c.id];
       for (const sub of Object.values(this.d.folders)) if (sub.parent === id) dropFolder(sub.id);
       delete this.d.folders[id];
     };
@@ -144,6 +147,111 @@ class DriveIndex {
       else if (this.d.files[id]) { gone.push(this.d.files[id]); delete this.d.files[id]; }
     }
     return gone;
+  }
+  // ---- diary cards (v67). A card = text (Telegram-like markers, plain text) + tags + star + attached files (files whose `card` is the card id).
+  // Files of the drive that belong to no card show as "virtual" cards (id "f:<file id>") so nothing old disappears.
+  cardFiles(id) {
+    return Object.values(this.d.files).filter((f) => f.card === id);
+  }
+  cardsIn(folder) {
+    const out = Object.values(this.d.cards).filter((c) => c.folder === folder && !c.trash).map((c) => ({ ...c, files: this.cardFiles(c.id).map((f) => this.pub(f)) }));
+    for (const f of Object.values(this.d.files)) {
+      if (f.parent === folder && !(f.card && this.d.cards[f.card])) out.push({ id: 'f:' + f.id, folder, text: '', tags: [], star: false, created: f.mtime || f.created || 0, updated: f.created || 0, virtual: true, files: [this.pub(f)] });
+    }
+    return out;
+  }
+  cleanTags(t) {
+    const seen = new Set();
+    const out = [];
+    for (const x of Array.isArray(t) ? t : String(t || '').split(/[,،\s]+/)) {
+      const v = String(x).replace(/^#+/, '').replace(/[\x00-\x1f]/g, '').trim().slice(0, 40);
+      if (v && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); out.push(v); }
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+  // create or update a card; `fromFile` turns a virtual card (a plain file) into a real one
+  saveCard(p) {
+    const now = Date.now();
+    let c = p.id && !String(p.id).startsWith('f:') ? this.d.cards[p.id] : null;
+    if (p.id && !String(p.id).startsWith('f:') && !c) throw new Error('not-found');
+    if (!c) {
+      const file = p.fromFile ? this.d.files[p.fromFile] : null;
+      const folder = file ? file.parent : p.folder || ROOT;
+      if (!this.folder(folder)) throw new Error('no-folder');
+      c = { id: newId(), folder, text: '', tags: [], star: false, created: file ? file.mtime || file.created || now : now };
+      this.d.cards[c.id] = c;
+      if (file) file.card = c.id;
+    }
+    if (p.text !== undefined) c.text = String(p.text).replace(/\r\n/g, '\n').slice(0, 30000);
+    if (p.tags !== undefined) c.tags = this.cleanTags(p.tags);
+    if (p.star !== undefined) c.star = !!p.star;
+    if (p.folder && p.folder !== c.folder) this.moveCard(c.id, p.folder);
+    c.updated = now;
+    return c;
+  }
+  moveCard(id, to) {
+    const c = this.d.cards[id];
+    if (!c) throw new Error('not-found');
+    if (!this.folder(to)) throw new Error('no-folder');
+    c.folder = to;
+    for (const f of this.cardFiles(id)) { f.parent = to; f.name = this.uniqueName(to, f.name, f.id); }
+    return c;
+  }
+  trashCard(id, on) {
+    const c = this.d.cards[id];
+    if (!c) throw new Error('not-found');
+    if (on) c.trash = Date.now(); else delete c.trash;
+    return c;
+  }
+  trashed() {
+    return Object.values(this.d.cards).filter((c) => c.trash).map((c) => ({ ...c, files: this.cardFiles(c.id).map((f) => this.pub(f)) }));
+  }
+  setFolderProps(id, p) {
+    const f = this.d.folders[id];
+    if (!f) throw new Error('not-found');
+    if (p.noFlip !== undefined) f.noFlip = !!p.noFlip;
+    if (p.color !== undefined) { if (/^#[0-9a-f]{6}$/i.test(String(p.color))) f.color = String(p.color); else delete f.color; }
+    return f;
+  }
+  inNoFlip(folderId) {
+    let cur = this.folder(folderId);
+    let guard = 0;
+    while (cur && cur.id !== ROOT && guard++ < 200) {
+      if (cur.noFlip) return true;
+      cur = this.folder(cur.parent);
+    }
+    return false;
+  }
+  searchCards(q, limit = 200) {
+    const s = String(q || '').trim().toLowerCase().replace(/^#/, '');
+    if (!s) return [];
+    const out = [];
+    for (const c of Object.values(this.d.cards)) {
+      if (c.trash) continue;
+      const files = this.cardFiles(c.id);
+      if ((c.text || '').toLowerCase().includes(s) || (c.tags || []).some((t) => t.toLowerCase().includes(s)) || files.some((f) => f.name.toLowerCase().includes(s))) out.push({ ...c, files: files.map((f) => this.pub(f)) });
+    }
+    for (const f of Object.values(this.d.files)) {
+      if (!(f.card && this.d.cards[f.card]) && f.name.toLowerCase().includes(s)) out.push({ id: 'f:' + f.id, folder: f.parent, text: '', tags: [], star: false, created: f.mtime || f.created || 0, virtual: true, files: [this.pub(f)] });
+    }
+    return out.slice(0, limit);
+  }
+  tagCounts() {
+    const m = new Map();
+    for (const c of Object.values(this.d.cards)) if (!c.trash) for (const t of c.tags || []) m.set(t, (m.get(t) || 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([tag, n]) => ({ tag, n }));
+  }
+  // one card for "flip the page": real cards only, not trashed, not in a folder (or under one) that is left out; a star counts three times
+  randomCard(exclude, not) {
+    const ex = new Set(exclude || []);
+    const pool = Object.values(this.d.cards).filter((c) => !c.trash && c.id !== not && !ex.has(c.folder) && !this.inNoFlip(c.folder) && ((c.text || '').trim() || this.cardFiles(c.id).length));
+    if (!pool.length) return null;
+    const total = pool.reduce((a, c) => a + (c.star ? 3 : 1), 0);
+    let r = Math.random() * total;
+    for (const c of pool) { r -= c.star ? 3 : 1; if (r < 0) return { ...c, files: this.cardFiles(c.id).map((f) => this.pub(f)) }; }
+    const c = pool[pool.length - 1];
+    return { ...c, files: this.cardFiles(c.id).map((f) => this.pub(f)) };
   }
   filesUnder(id) {
     const out = [];

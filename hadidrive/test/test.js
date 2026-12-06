@@ -982,6 +982,132 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     ok('http: /api/pin, /api/unpin, cache info with pin, clear keeps pins unless asked, 503 offline');
   }
 
+  // ---- v66: storage management (breakdown by kind, clear by kind, keep-for-N-days, pins untouched)
+  {
+    const D = await makeDrive('stor');
+    const es = D.eng;
+    await putAll(es);
+    const rd = async (n) => { const r = es.index.file(fileOf(es, n).id); await collect(es.readPlain(r, 0, r.size - 1)); return r; };
+    const film = await rd('secret-holiday-film.mp4'); // video/mp4
+    await rd('tax-papers.pdf');                       // other file kind
+    const info = es.cacheInfo();
+    let b = es.cacheBreakdown();
+    assert.ok(b.cats.videos.bytes > 0 && b.cats.videos.segs === 3, 'film = 3 video pieces');
+    assert.ok(b.cats.files.bytes > 0, 'the pdf is in files');
+    assert.strictEqual(b.cats.photos.bytes + b.cats.music.bytes + b.cats.other.bytes, 0);
+    assert.strictEqual(b.cats.videos.bytes + b.cats.files.bytes, info.used, 'kinds add up to the cache size');
+    assert.strictEqual(b.dir, es.cacheDir);
+    // clear only the videos: the pdf stays
+    b = es.cacheClearCats(['videos']);
+    assert.strictEqual(b.cats.videos.bytes, 0); assert.ok(b.cats.files.bytes > 0);
+    assert.strictEqual(fileOf(es, 'secret-holiday-film.mp4').cached, 0);
+    assert.ok(fileOf(es, 'tax-papers.pdf').cached > 0);
+    // a leftover piece that belongs to no file is counted as "other" and can be cleared
+    fs.writeFileSync(path.join(es.cacheDir, 'ffff.seg'), rnd(500));
+    es.cacheIdx = null;
+    b = es.cacheBreakdown();
+    assert.strictEqual(b.cats.other.bytes, 500);
+    b = es.cacheClearCats(['other']);
+    assert.strictEqual(b.cats.other.bytes, 0); assert.ok(b.cats.files.bytes > 0, 'other cleared, files stay');
+    // pinned pieces are not in the kinds and survive a clear of every kind
+    await es.pin([{ kind: 'file', id: film.id }]); await idle(es);
+    b = es.cacheBreakdown();
+    assert.strictEqual(b.cats.videos.bytes, 0, 'pinned pieces are not counted as cache');
+    assert.ok(b.pin.bytes > 0);
+    b = es.cacheClearCats(['photos', 'videos', 'music', 'files', 'other']);
+    assert.ok(b.pin.bytes > 0 && fileOf(es, 'secret-holiday-film.mp4').cached === 1, 'pins survive');
+    assert.strictEqual(b.cats.files.bytes, 0);
+    // keep for N days: pieces not used for that long go, pinned ones stay
+    await rd('tax-papers.pdf');
+    assert.ok(es.cacheBreakdown().cats.files.bytes > 0);
+    await es.cacheKeepSet(3);
+    assert.strictEqual(es.cacheBreakdown().keepDays, 3);
+    assert.ok(es.cacheBreakdown().cats.files.bytes > 0, 'just used: kept');
+    for (const [n, e] of es.cacheScan()) { e.t = Date.now() - 4 * 86400000; } // pretend nothing was opened for 4 days
+    assert.ok(es.cacheSweep() >= 1);
+    assert.strictEqual(es.cacheBreakdown().cats.files.bytes, 0, 'older than 3 days: removed');
+    assert.strictEqual(fileOf(es, 'secret-holiday-film.mp4').cached, 1, 'pinned file never swept');
+    await assert.rejects(() => es.cacheKeepSet(-1)); await assert.rejects(() => es.cacheKeepSet('x'));
+    await es.cacheKeepSet(0);
+    assert.strictEqual(es.cacheBreakdown().keepDays, 0);
+    // the setting is in the encrypted vault and survives lock / unlock
+    await es.cacheKeepSet(7); await es.lock(); es.nextTry = 0; await es.unlock(D.pw);
+    assert.strictEqual(es.cacheBreakdown().keepDays, 7);
+    // "no limit" is accepted as a size
+    assert.strictEqual((await es.cacheSet(1e14)).max, 1e14);
+    await es.shutdown();
+    ok('storage: breakdown by kind adds up; clear by kind; leftovers = other; pins untouched; keep N days sweeps; settings kept in the vault');
+  }
+
+  // ---- v67: diary cards (text, tags, star, attached files, virtual cards for old files, trash, flip, folder flags)
+  {
+    const D = await makeDrive('cards');
+    const ed = D.eng;
+    await putAll(ed); // old files -> virtual cards
+    let l = ed.cardsList('root');
+    assert.ok(l.cards.length >= 5 && l.cards.every((c) => c.virtual && c.files.length === 1), 'old files show as virtual cards');
+    const topic = (await ed.mkdir('root', 'متن‌های دوست‌داشتنی')).id || ed.cardsList('root').folders.find((f) => f.name === 'متن‌های دوست‌داشتنی').id;
+    const sv = (await ed.cardSave({ folder: topic, text: '**سلام** دنیا\n- یک\n- دو', tags: ['#شعر', 'شعر', ' ایده ', ''], star: true })).card;
+    assert.deepStrictEqual(sv.tags, ['شعر', 'ایده']); assert.strictEqual(sv.star, true); assert.strictEqual(sv.virtual, undefined);
+    // attach a file to the card through an upload
+    const src = path.join(tmp, 'card-att.bin'); fs.writeFileSync(src, rnd(5000));
+    await ed.uploadPaths([src], topic, sv.id); await idle(ed); await ed.flush();
+    let cl = ed.cardsList(topic);
+    assert.strictEqual(cl.cards.length, 1, 'the attachment is part of the card, not a card of its own');
+    assert.strictEqual(cl.cards[0].files.length, 1); assert.strictEqual(cl.cards[0].files[0].name, 'card-att.bin');
+    assert.ok(!JSON.stringify(cl).includes('"key"') && !/"prefix"|"parts"/.test(JSON.stringify(cl)), 'no keys in the answer');
+    // folder counts
+    assert.strictEqual(ed.cardsList('root').folders.find((f) => f.id === topic).n, 1);
+    // edit text; turn a virtual card into a real one (description for an old file)
+    await ed.cardSave({ id: sv.id, text: 'عوض شد' });
+    assert.strictEqual(ed.cardsList(topic).cards[0].text, 'عوض شد');
+    const v = ed.cardsList('root').cards.find((c) => c.virtual && c.files[0].name === 'tax-papers.pdf');
+    const real = (await ed.cardSave({ id: v.id, text: 'مدارک مالیات', tags: ['شرکت'] })).card;
+    assert.ok(!real.virtual && real.files.length === 1 && real.files[0].name === 'tax-papers.pdf');
+    assert.ok(!ed.cardsList('root').cards.some((c) => c.virtual && c.files[0].name === 'tax-papers.pdf'), 'no second (virtual) copy');
+    // search by text, tag and file name; tags list
+    assert.strictEqual(ed.cardsSearch('عوض').cards.length, 1);
+    assert.strictEqual(ed.cardsSearch('#شرکت').cards.length, 1);
+    assert.strictEqual(ed.cardsSearch('card-att').cards.length, 1);
+    assert.deepStrictEqual(ed.cardTags().tags.map((x) => x.tag).sort(), ['ایده', 'شرکت', 'شعر'].sort());
+    // move the card: its files follow
+    const other = (await ed.mkdir('root', 'دیگر')); const oid = other.id || ed.cardsList('root').folders.find((f) => f.name === 'دیگر').id;
+    await ed.cardMove(sv.id, oid);
+    assert.strictEqual(ed.cardsList(oid).cards[0].files.length, 1); assert.strictEqual(ed.cardsList(topic).cards.length, 0);
+    // flip: stars count, trashed / left-out folders never come
+    await ed.folderSet(oid, { noFlip: true });
+    assert.strictEqual(ed.cardRandom([], '').card.id, real.id, 'only the card outside the left-out folder');
+    await ed.folderSet(oid, { noFlip: false, color: '#2fb3a6' });
+    assert.strictEqual(ed.cardsList('root').folders.find((f) => f.id === oid).color, '#2fb3a6');
+    const seen = new Set(); for (let i = 0; i < 60; i++) seen.add(ed.cardRandom([], '').card.id);
+    assert.ok(seen.has(sv.id) && seen.has(real.id));
+    assert.notStrictEqual(ed.cardRandom([], sv.id).card.id, sv.id, 'not the same card twice');
+    assert.strictEqual(ed.cardRandom([oid, real.folder], '').card, null);
+    // trash -> restore -> purge (the file is deleted from the storage too)
+    await ed.cardTrash([sv.id], true);
+    assert.strictEqual(ed.cardsList(oid).cards.length, 0); assert.strictEqual(ed.cardsTrash().cards.length, 1);
+    for (let i = 0; i < 30; i++) assert.notStrictEqual(ed.cardRandom([], '').card && ed.cardRandom([], '').card.id, sv.id);
+    await ed.cardTrash([sv.id], false);
+    assert.strictEqual(ed.cardsList(oid).cards.length, 1);
+    await ed.cardTrash([sv.id], true);
+    const before = Object.keys(ed.index.d.files).length;
+    assert.strictEqual((await ed.cardsPurgeTrash()).removed, 1);
+    assert.strictEqual(Object.keys(ed.index.d.files).length, before - 1); assert.strictEqual(ed.cardsTrash().cards.length, 0);
+    // deleting a folder deletes its cards; a hand-moved file leaves its card
+    const c2 = (await ed.cardSave({ folder: topic, text: 'x' })).card;
+    await ed.remove([{ kind: 'folder', id: topic }]);
+    assert.ok(!ed.index.d.cards[c2.id]);
+    // cards survive lock / unlock (they are inside the encrypted index)
+    await ed.lock(); ed.nextTry = 0; await ed.unlock(D.pw);
+    assert.strictEqual(ed.cardsList('root').cards.find((c) => c.id === real.id).text, 'مدارک مالیات');
+    // offline: reading works, writing is refused
+    await ed.lock(); ed.nextTry = 0; D.ctl.down = true; await ed.unlock(D.pw);
+    assert.strictEqual(ed.cardsList('root').cards.find((c) => c.id === real.id).text, 'مدارک مالیات');
+    await assert.rejects(() => ed.cardSave({ folder: 'root', text: 'no' }), (e) => e.code === 'offline');
+    await ed.shutdown();
+    ok('diary cards: save / tags / star, attachments, virtual cards for old files, search, move, flip rules, trash / restore / purge, folder delete, lock / unlock, offline read-only');
+  }
+
   await e.shutdown(); await e2.shutdown(); server.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\nall ${passed} groups passed`);
