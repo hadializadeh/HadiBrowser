@@ -706,7 +706,7 @@
     if (!blank && s.length) {
       const notHere = s.some((x) => x.kind === 'file' && x.o.size > 0 && !(x.o.cached >= 1)); // saving needs the whole file on this computer
       if (s.length === 1) add('باز کردن', 'play', () => open(s[0]), '', s[0].kind === 'file' && unavailable(s[0].o));
-      // v70: open the file with the program Windows uses for it (the film player, the photo viewer...), like a normal file
+      // v71: open the file with the program Windows uses for it (the film player, the photo viewer...), like a normal file
       if (s.length === 1 && s[0].kind === 'file' && host && host.tempDir && host.openFile) add('باز کردن با برنامهٔ ویندوز', 'play', () => openWithWindows(s[0]), '', unavailable(s[0].o));
       add('ذخیره روی کامپیوتر…', 'down', saveToPc, '', notHere);
       // v64: keep by hand on this computer (a background job) / take it off again (local, works offline too)
@@ -762,7 +762,7 @@
       btn('انتقال', '', '', () => { m.remove(); run(() => api('POST', '/api/move', { items: s.map((x) => ({ kind: x.kind, id: x.id })), to: sel.value })); }), btn('انصراف', '', 'ghost', () => m.remove()))));
     document.body.append(m);
   }
-  // v70: the file is copied (decrypted) to a private temporary folder, opened with the default program of Windows, and that folder is wiped
+  // v71: the file is copied (decrypted) to a private temporary folder, opened with the default program of Windows, and that folder is wiped
   // when the browser starts / quits. A big film is copied first: the transfer panel shows the progress and the player starts when it is complete.
   async function openWithWindows(it) {
     if (!(host && host.tempDir && host.openFile)) return;

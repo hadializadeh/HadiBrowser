@@ -1222,7 +1222,7 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     await ed.lockCfgSet({ watch: false }); fs.renameSync(kfile, kfile + '.gone');
     await ed.lockTick(); await ed.lockTick(); await ed.lockTick(); assert.ok(ed.index.isOpen(top), 'flash watching can be switched off');
     fs.renameSync(kfile + '.gone', kfile); await ed.lockCfgSet({ watch: true });
-    ed.now = () => Date.now() + 31 * 60000; await ed.lockTick(); // default idle time is 30 minutes (v70)
+    ed.now = () => Date.now() + 31 * 60000; await ed.lockTick(); // default idle time is 30 minutes (v71)
     assert.ok(!ed.index.isOpen(top)); assert.strictEqual(ed.status().locks.note.reason, 'idle');
     ed.now = () => Date.now();
     await ed.lockOpen(top, good); await ed.lockCfgSet({ idleMin: 0 });

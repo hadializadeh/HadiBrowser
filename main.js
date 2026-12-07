@@ -5685,7 +5685,7 @@ ipcMain.handle('hdrive:pickKey', async (e) => { // v68: the key file of a locked
   const r = await drivePick(e, 'فایل کلید تاپیک قفل‌دار', ['openFile'], [{ name: 'Hadi Drive key', extensions: ['hdlock'] }, { name: 'All', extensions: ['*'] }]);
   return r && r[0] ? r[0] : null;
 });
-// v70: "open with the Windows program": the file is saved in a private temporary folder under the user data folder and opened with shell.openPath
+// v71: "open with the Windows program": the file is saved in a private temporary folder under the user data folder and opened with shell.openPath
 const hdOpenRoot = () => path.join(app.getPath('userData'), 'hd-open');
 function hdOpenWipe() { try { fs.rmSync(hdOpenRoot(), { recursive: true, force: true }); } catch { /* a player still holds a file: it is wiped at the next start */ } }
 ipcMain.handle('hdrive:tempDir', (e) => {
