@@ -3256,6 +3256,7 @@ function registerMediaKeys() {
   }
 }
 app.on('will-quit', () => {
+  hdOpenWipe();
   try {
     globalShortcut.unregisterAll();
   } catch {
@@ -5684,6 +5685,22 @@ ipcMain.handle('hdrive:pickKey', async (e) => { // v68: the key file of a locked
   const r = await drivePick(e, 'فایل کلید تاپیک قفل‌دار', ['openFile'], [{ name: 'Hadi Drive key', extensions: ['hdlock'] }, { name: 'All', extensions: ['*'] }]);
   return r && r[0] ? r[0] : null;
 });
+// v70: "open with the Windows program": the file is saved in a private temporary folder under the user data folder and opened with shell.openPath
+const hdOpenRoot = () => path.join(app.getPath('userData'), 'hd-open');
+function hdOpenWipe() { try { fs.rmSync(hdOpenRoot(), { recursive: true, force: true }); } catch { /* a player still holds a file: it is wiped at the next start */ } }
+ipcMain.handle('hdrive:tempDir', (e) => {
+  if (!fromDrive(e)) return null;
+  fs.mkdirSync(hdOpenRoot(), { recursive: true });
+  return fs.mkdtempSync(path.join(hdOpenRoot(), 'f-'));
+});
+ipcMain.handle('hdrive:openFile', async (e, dir, name) => {
+  if (!fromDrive(e)) return 'not allowed';
+  const root = path.resolve(hdOpenRoot()) + path.sep;
+  const d = path.resolve(String(dir || ''));
+  const p = path.join(d, path.basename(String(name || '')));
+  if (!d.startsWith(root) || !fs.existsSync(p)) return 'فایل پیدا نشد';
+  return (await shell.openPath(p)) || ''; // '' = opened
+});
 ipcMain.handle('hdrive:pickSaveDir', async (e) => { const r = await drivePick(e, 'ذخیره در پوشهٔ…', ['openDirectory', 'createDirectory']); return r && r[0] ? r[0] : null; });
 ipcMain.handle('hdrive:pickExe', async (e) => {
   const r = await drivePick(e, 'برنامهٔ Hadi Drive', ['openFile'], [{ name: 'EXE', extensions: ['exe'] }]);
@@ -6921,6 +6938,7 @@ app.on('second-instance', (_e, argv) => {
 });
 
 app.whenReady().then(async () => {
+  hdOpenWipe(); // v70: files opened with the Windows programs in an earlier session
   if (!gotLock) return;
   const profileName = (id) => (profileById(id) ? profileById(id).name : '');
   logger.init();

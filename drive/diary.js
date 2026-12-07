@@ -580,7 +580,7 @@
     async function lockSettings() {
       const cfg = await guard(() => api('GET', '/api/lock/settings'));
       if (!cfg) return;
-      const opts = [[0, 'هرگز'], [2, '۲ دقیقه'], [5, '۵ دقیقه'], [10, '۱۰ دقیقه'], [30, '۳۰ دقیقه'], [60, '۱ ساعت']];
+      const opts = [[0, 'هرگز'], [5, '۵ دقیقه'], [10, '۱۰ دقیقه'], [30, '۳۰ دقیقه'], [60, '۱ ساعت'], [120, '۲ ساعت'], [240, '۴ ساعت']];
       if (!opts.some((o) => o[0] === cfg.idleMin)) opts.push([cfg.idleMin, fa.format(cfg.idleMin) + ' دقیقه']);
       const idle = h('select', {}, opts.map(([v, t]) => h('option', { value: String(v), text: t })));
       idle.value = String(cfg.idleMin);
@@ -795,7 +795,7 @@
       D.lastTouch = n;
       api('POST', '/api/lock/touch', {}).catch(() => {});
     };
-    for (const ev of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(ev, touch, { passive: true });
+    for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'play', 'timeupdate']) document.addEventListener(ev, touch, { passive: true, capture: true }); // play / timeupdate: a film is being watched
     document.onkeydown = (e) => {
       if (D.view !== 'flip' || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '') || document.querySelector('.modal,#viewer')) return;
       if (e.key === ' ' || e.key === 'ArrowLeft') { e.preventDefault(); flipNext(); } else if (e.key === 'ArrowRight') { e.preventDefault(); flipBack(); } else if (e.key === 'Escape') goFolder(D.folder);

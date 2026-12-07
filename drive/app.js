@@ -706,6 +706,8 @@
     if (!blank && s.length) {
       const notHere = s.some((x) => x.kind === 'file' && x.o.size > 0 && !(x.o.cached >= 1)); // saving needs the whole file on this computer
       if (s.length === 1) add('باز کردن', 'play', () => open(s[0]), '', s[0].kind === 'file' && unavailable(s[0].o));
+      // v70: open the file with the program Windows uses for it (the film player, the photo viewer...), like a normal file
+      if (s.length === 1 && s[0].kind === 'file' && host && host.tempDir && host.openFile) add('باز کردن با برنامهٔ ویندوز', 'play', () => openWithWindows(s[0]), '', unavailable(s[0].o));
       add('ذخیره روی کامپیوتر…', 'down', saveToPc, '', notHere);
       // v64: keep by hand on this computer (a background job) / take it off again (local, works offline too)
       const needPin = s.some((x) => (x.kind === 'file' ? !x.o.pinned || (x.o.size > 0 && !(x.o.cached >= 1)) : !x.o.pinned));
@@ -759,6 +761,26 @@
     const m = h('div', { class: 'modal' }, h('div', { class: 'card' }, h('h1', { text: 'انتقال به پوشهٔ…' }), sel, h('div', { class: 'row' },
       btn('انتقال', '', '', () => { m.remove(); run(() => api('POST', '/api/move', { items: s.map((x) => ({ kind: x.kind, id: x.id })), to: sel.value })); }), btn('انصراف', '', 'ghost', () => m.remove()))));
     document.body.append(m);
+  }
+  // v70: the file is copied (decrypted) to a private temporary folder, opened with the default program of Windows, and that folder is wiped
+  // when the browser starts / quits. A big film is copied first: the transfer panel shows the progress and the player starts when it is complete.
+  async function openWithWindows(it) {
+    if (!(host && host.tempDir && host.openFile)) return;
+    if (unavailable(it.o)) return toast(OFFMSG);
+    try {
+      const dir = await host.tempDir();
+      if (!dir) return;
+      const r = await api('POST', '/api/export', { items: [{ kind: 'file', id: it.id }], dir });
+      const id = r.job && r.job.id;
+      toast('فایل برای پلیر آماده می‌شود…'); S.showTr = true; pollJobs();
+      for (let n = 0; n < 60 * 60 * 6; n++) { // up to ~6 hours for a huge file
+        await sleep(700);
+        const j = ((await api('GET', '/api/jobs')).jobs || []).find((x) => x.id === id);
+        if (!j) throw new Error('انتقال پیدا نشد');
+        if (j.state === 'done') { const e = await host.openFile(dir, it.o.name); if (e) throw new Error(e); return; }
+        if (j.state === 'error' || j.state === 'cancelled') throw new Error(j.error || 'لغو شد');
+      }
+    } catch (e) { toast(e.message || String(e)); }
   }
   async function saveToPc() {
     const s = selected(); if (!s.length) return;

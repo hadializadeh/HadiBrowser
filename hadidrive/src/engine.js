@@ -812,7 +812,7 @@ class Engine {
   }
   lockCfg() {
     const c = (this.vault && this.vault.lockCfg) || {};
-    return { idleMin: Number.isFinite(c.idleMin) ? c.idleMin : 10, watch: c.watch !== false };
+    return { idleMin: Number.isFinite(c.idleMin) ? c.idleMin : 30, watch: c.watch !== false };
   }
   async lockCfgSet(p) {
     this.need();
@@ -1076,7 +1076,7 @@ class Engine {
       const info = this.lockInfo.get(id);
       if (cfg.watch && info && info.via === 'file' && info.keyPath) {
         info.miss = (await this.pathThere(info.keyPath)) ? 0 : (info.miss || 0) + 1;
-        if (info.miss >= 2) this.closeLockNow(id, 'flash');
+        if (info.miss >= 4) this.closeLockNow(id, 'flash'); // 4 misses in a row = 8 s: a USB hiccup does not close the topic
       }
     }
     if (!this.index || !this.index.lockKeys.size) this.stopLockWatch();
@@ -1756,6 +1756,7 @@ class Engine {
               if (job.cancelled) throw new Error('cancelled');
               job.read += b.length;
               job.sent += b.length;
+              this.lockTouchAt = this.now(); // a file being copied is use too
               if (!w.write(b)) await new Promise((r) => w.once('drain', r));
             }
           }

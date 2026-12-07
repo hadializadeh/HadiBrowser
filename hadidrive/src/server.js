@@ -80,6 +80,7 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
     }
     // the first piece is read before the headers go out: when this file is not on this computer and the drive is offline the
     // answer is a clean 503 with a message (v63) instead of a stream that breaks
+    engine.lockTouch(); // watching a film is use: the idle clock of the locked topics must not run meanwhile
     const it = engine.readPlain(f, start, end)[Symbol.asyncIterator]();
     let first;
     let firstErr = null;
@@ -100,6 +101,7 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
       let cur = first;
       while (!cur.done) {
         if (closed) break;
+        engine.lockTouch();
         if (!res.write(cur.value)) await new Promise((r) => res.once('drain', r).once('close', r));
         cur = await it.next();
       }

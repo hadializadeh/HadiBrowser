@@ -1212,17 +1212,17 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     await assert.rejects(() => ed.lockOpen(top, { path: flash, password: 'lock password one' }), (x) => x.code === 'lock-need-sk', 'forgotten again');
     ok('drive lock closes all topics; key file as a file or a drive; remembered Secret Key lives in the sealed vault and can be forgotten');
 
-    // 5. auto close: flash pulled out (2 checks), idle time, settings
+    // 5. auto close: flash pulled out (4 checks), idle time, settings
     await ed.lockOpen(top, good);
     fs.renameSync(kfile, kfile + '.gone');
-    await ed.lockTick(); assert.ok(ed.index.isOpen(top), 'one miss is not enough');
+    for (let i = 0; i < 3; i++) { await ed.lockTick(); assert.ok(ed.index.isOpen(top), 'a few misses are not enough (a USB hiccup)'); }
     await ed.lockTick(); assert.ok(!ed.index.isOpen(top)); assert.deepStrictEqual([ed.status().locks.note.id, ed.status().locks.note.reason], [top, 'flash']);
     fs.renameSync(kfile + '.gone', kfile);
     await ed.lockOpen(top, good);
     await ed.lockCfgSet({ watch: false }); fs.renameSync(kfile, kfile + '.gone');
     await ed.lockTick(); await ed.lockTick(); await ed.lockTick(); assert.ok(ed.index.isOpen(top), 'flash watching can be switched off');
     fs.renameSync(kfile + '.gone', kfile); await ed.lockCfgSet({ watch: true });
-    ed.now = () => Date.now() + 11 * 60000; await ed.lockTick();
+    ed.now = () => Date.now() + 31 * 60000; await ed.lockTick(); // default idle time is 30 minutes (v70)
     assert.ok(!ed.index.isOpen(top)); assert.strictEqual(ed.status().locks.note.reason, 'idle');
     ed.now = () => Date.now();
     await ed.lockOpen(top, good); await ed.lockCfgSet({ idleMin: 0 });
