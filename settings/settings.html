@@ -395,6 +395,29 @@
       </div>
 
       <div class="box">
+        <h3>همگام‌سازی از چه راهی؟</h3>
+        <div class="kvrow">
+          <select id="syProv"><option value="pcloud">pCloud (اینترنت آزاد)</option><option value="server">سرور خودم (وقتی اینترنت بین‌الملل قطع است)</option></select>
+        </div>
+        <p class="hint">هر دو حالت فایل‌های یکسان و رمزشده می‌سازند؛ سرور فقط جای نگهداری فایل است و هیچ‌وقت چیزی نمی‌بیند که بتواند بخواند.</p>
+        <p class="hint">اگر فایل‌های سرور را از یک بکاپ قدیمی برگرداندی و پیام «قدیمی‌تر از نسخه‌ای است که قبلاً دیده شده» می‌بینی: <button id="syResetSeen" type="button" class="sm">پذیرفتن نسخهٔ فعلی سرور</button></p>
+      </div>
+
+      <div class="box" id="syServerBox" hidden>
+        <h3>سرور همگام‌سازی</h3>
+        <p class="hint">برنامهٔ <span dir="ltr">HadiSyncServer</span> (ASP.NET Core 8، پوشهٔ <span dir="ltr">server</span>) را روی سرور اجرا کن و آدرس و توکنی را که در <span dir="ltr">appsettings.json</span> گذاشتی اینجا بزن.</p>
+        <div class="kvrow">
+          <label class="lbl">آدرس</label><input id="syUrl" type="text" dir="ltr" spellcheck="false" placeholder="https://sync.example.ir">
+        </div>
+        <div class="kvrow">
+          <label class="lbl">توکن</label><input id="syTok" type="password" dir="ltr" spellcheck="false" autocomplete="off" placeholder="">
+          <button id="sySrvSave" type="button" class="sm">ذخیره</button>
+          <button id="sySrvTest" type="button" class="sm">آزمایش اتصال</button>
+        </div>
+        <div class="hint" id="sySrvMsg"></div>
+      </div>
+
+      <div class="box" id="syPcBox">
         <h3>پوشهٔ pCloud</h3>
         <p class="hint" id="syMoved" hidden>پوشهٔ همگام‌سازی قبلی دیگر معتبر نیست و همگام‌سازی خاموش شد؛ پوشهٔ pCloud را انتخاب کن و دوباره روشن کن.</p>
         <p class="hint">برنامهٔ pCloud را روی این کامپیوتر نصب و وارد حساب کن، بعد پوشه‌ای از آن را انتخاب کن (مثلاً درایو <span dir="ltr">P:\</span>). اگر پیدا شد، دکمهٔ آن پایین می‌آید. داخل آن پوشهٔ <span dir="ltr">HadiBrowser-Sync</span> ساخته می‌شود.</p>

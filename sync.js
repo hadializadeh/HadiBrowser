@@ -6,7 +6,7 @@
 // Every part (settings, passwords, bookmarks, cookies ...) is its own file: gzip(JSON) -> AES-256-GCM.
 // v57: the key now comes from a password that YOU choose (+ an optional Secret Key): scrypt 128 MB -> AES-256-GCM. The key is NOT in the
 // program any more (the program is public on GitHub, so an in-program key protects nothing). Without the password the files are unreadable.
-// Until the password is set the old built-in key is still used ("legacy"), and the settings page says it is not protected.
+// v70: until the password is set NOTHING is sent or read (the old built-in key is public, so it protected nothing).
 // A file <folder>/HadiBrowser-Sync/key.json holds the salt and a check value; a computer that sees it will never go back to the old key.
 //
 // How a part is synced (three-way, per part):
@@ -42,6 +42,8 @@ let loadKey = () => null; // () => Buffer|null   (main.js keeps it encrypted by 
 let storeKey = () => {}; // (Buffer|null) => void
 let prot = { mode: 'legacy' }; // legacy | protected | locked, decided at the start of every run
 let ensureDir = async () => false; // v55: starts pCloud and waits for the folder
+let pullHook = async () => {}; // server mode: download the files into the local mirror folder before a run
+let pushHook = async () => []; // server mode: upload changed files after a run; returns the names that could not be uploaded (changed on the server meanwhile)
 let loadCreds = () => null; // v58: () => { password, secretKey } | null  (main.js keeps them encrypted by Windows, on this computer only)
 
 const stateFile = () => path.join(userData, 'sync-state.json');
@@ -78,23 +80,34 @@ const hashOf = (id, data) => {
 };
 
 // ---- the encrypted container
-function seal(obj, id) {
+// enc 3 (v70): the payload is { __hs:3, c: counter, t: time, h: hash, d: data } and all of it is inside the AES-GCM seal, so the counter, the time
+// and the hash can not be changed or rolled back by whoever holds the cloud folder / the server. Every computer remembers the highest counter
+// it has seen for a part and refuses a file with a lower one (an old copy put back = rollback). enc 2 (v57/v58) is still read, never written.
+function seal(obj, id, meta) {
   const iv = crypto.randomBytes(12);
   const v2 = prot.mode === 'protected' && keyV2;
   const c = crypto.createCipheriv('aes-256-gcm', v2 ? keyV2 : legacyKey(), iv);
-  if (v2) c.setAAD(Buffer.from('HadiSync2|' + id)); // the file belongs to this part: it cannot be swapped for another part
-  const enc = Buffer.concat([c.update(zlib.gzipSync(Buffer.from(JSON.stringify(obj), 'utf8'))), c.final()]);
-  return { ...(v2 ? { enc: 2 } : {}), iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: enc.toString('base64') };
+  if (v2) c.setAAD(Buffer.from('HadiSync3|' + id)); // the file belongs to this part: it cannot be swapped for another part
+  const payload = v2 ? { __hs: 3, c: (meta && meta.c) || 0, t: (meta && meta.t) || Date.now(), h: (meta && meta.h) || '', d: obj } : obj;
+  const enc = Buffer.concat([c.update(zlib.gzipSync(Buffer.from(JSON.stringify(payload), 'utf8'))), c.final()]);
+  return { ...(v2 ? { enc: 3 } : {}), iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: enc.toString('base64') };
 }
+// -> { data, c, t, h }   (c = 0 for files of older versions)
 function open(f, id) {
-  const v2 = f.enc === 2;
-  if (v2 && !keyV2) throw new Error('رمز همگام‌سازی روی این کامپیوتر وارد نشده');
-  if (!v2 && prot.mode === 'protected') throw new Error('این فایل با رمز قدیمی (بدون پسورد) ساخته شده؛ نادیده گرفته شد');
-  const d = crypto.createDecipheriv('aes-256-gcm', v2 ? keyV2 : legacyKey(), Buffer.from(f.iv, 'base64'));
-  if (v2) d.setAAD(Buffer.from('HadiSync2|' + id));
+  const ver = f.enc === 3 ? 3 : f.enc === 2 ? 2 : 1;
+  if (ver > 1 && !keyV2) throw new Error('رمز همگام‌سازی روی این کامپیوتر وارد نشده');
+  if (ver === 1 && prot.mode === 'protected') throw new Error('این فایل با رمز قدیمی (بدون پسورد) ساخته شده؛ نادیده گرفته شد');
+  const d = crypto.createDecipheriv('aes-256-gcm', ver > 1 ? keyV2 : legacyKey(), Buffer.from(f.iv, 'base64'));
+  if (ver === 2) d.setAAD(Buffer.from('HadiSync2|' + id));
+  if (ver === 3) d.setAAD(Buffer.from('HadiSync3|' + id));
   d.setAuthTag(Buffer.from(f.tag, 'base64'));
   const raw = Buffer.concat([d.update(Buffer.from(f.data, 'base64')), d.final()]);
-  return JSON.parse(zlib.gunzipSync(raw).toString('utf8'));
+  const j = JSON.parse(zlib.gunzipSync(raw).toString('utf8'));
+  if (ver === 3) {
+    if (!j || j.__hs !== 3) throw new Error('bad payload');
+    return { data: j.d, c: Number(j.c) || 0, t: Number(j.t) || 0, h: String(j.h || '') };
+  }
+  return { data: j, c: 0, t: 0, h: '' };
 }
 
 const remoteDir = () => path.join(String(getCfg().dir || ''), SUBDIR);
@@ -114,7 +127,16 @@ function readRemote(id) {
 }
 function writeRemote(id, data, hash) {
   const c = getCfg();
-  const body = JSON.stringify({ format: FORMAT, v: 1, cat: id, hash, updated: Date.now(), device: { id: c.deviceId, name: c.deviceName }, ...seal(data, id) });
+  const st = state.cats[id] || (state.cats[id] = { local: '', remote: '', changedAt: 0 });
+  // the new counter is higher than the file that is there now (it may be newer than what this computer has seen, e.g. a late-synced folder)
+  let seen = st.maxC || 0;
+  try {
+    const old = JSON.parse(fs.readFileSync(remoteFile(id), 'utf8'));
+    if (old && old.enc === 3 && keyV2) seen = Math.max(seen, open(old, id).c);
+  } catch { /* no file / not readable: the counter of this computer is used */ }
+  const cnt = seen + 1;
+  const now = Date.now();
+  const body = JSON.stringify({ format: FORMAT, v: 1, cat: id, hash, updated: Date.now(), device: { id: c.deviceId, name: c.deviceName }, ...seal(data, id, { c: cnt, t: now, h: hash }) });
   fs.mkdirSync(remoteDir(), { recursive: true });
   const f = remoteFile(id);
   try {
@@ -128,6 +150,8 @@ function writeRemote(id, data, hash) {
       /* ignore */
     }
   }
+  st.prevC = st.maxC || 0; // (server mode: given back when the server does not take this file)
+  st.maxC = cnt; // remembered only after the file is on disk
 }
 
 
@@ -198,6 +222,7 @@ async function setPassword(password, useSecretKey) {
   const cfg = getCfg();
   if (!cfg.dir || !fs.existsSync(cfg.dir)) throw new Error('پوشهٔ همگام‌سازی پیدا نشد');
   if (running) throw new Error('همگام‌سازی در حال اجراست؛ چند لحظه بعد دوباره امتحان کن');
+  try { await pullHook(); } catch (e) { throw new Error('سرور در دسترس نیست: ' + String((e && e.message) || e)); }
   const cur = protection();
   if (cur.mode === 'locked') throw new Error('اول پسورد فعلی را وارد کن (یا کلید را فراموش کن)');
   const sk = useSecretKey === false ? null : strong.newSecretKey();
@@ -217,6 +242,7 @@ async function setPassword(password, useSecretKey) {
 async function joinPassword(password, secretKey) {
   const cfg = getCfg();
   if (!cfg.dir || !fs.existsSync(cfg.dir)) throw new Error('پوشهٔ همگام‌سازی پیدا نشد');
+  try { await pullHook(); } catch (e) { throw new Error('سرور در دسترس نیست: ' + String((e && e.message) || e)); }
   const ki = readKeyInfo();
   if (!ki) throw new Error('در این پوشه هنوز رمزی تنظیم نشده؛ اول در کامپیوتر اول «تنظیم رمز» را بزن');
   let k;
@@ -320,9 +346,22 @@ async function syncCat(id, phase) {
 
   // something from the other computer has to be taken
   let rdata;
+  let rt = remote.updated; // the time of the other computer's change; v70 files carry it inside the seal
   try {
-    rdata = open(remote.raw, id);
-  } catch {
+    const o = open(remote.raw, id);
+    rdata = o.data;
+    if (remote.raw.enc === 3) {
+      if (o.c < (st.maxC || 0)) throw Object.assign(new Error('rollback'), { rollback: true });
+      if (o.h && o.h !== remote.hash) throw Object.assign(new Error('header'), { header: true });
+      if (o.c > (st.maxC || 0)) st.maxC = o.c;
+      rt = o.t || rt;
+    } else if ((st.maxC || 0) > 0) {
+      throw Object.assign(new Error('oldapp'), { oldapp: true }); // a file of the old kind after a newer one was seen
+    }
+  } catch (e) {
+    if (e && e.rollback) throw new Error('فایل «' + c.label + '» قدیمی‌تر از نسخه‌ای است که قبلاً دیده شده؛ نادیده گرفته شد (برگرداندن فایل به نسخهٔ قدیم)');
+    if (e && e.oldapp) throw new Error('فایل «' + c.label + '» را نسخهٔ قدیمی‌تر برنامه نوشته؛ برنامه را روی آن کامپیوتر به‌روز کن');
+    if (e && e.header) throw new Error('فایل «' + c.label + '» دستکاری شده؛ نادیده گرفته شد');
     throw new Error('فایل «' + c.label + '» خراب است یا با نسخهٔ دیگری ساخته شده');
   }
   if (c.valid && !c.valid(rdata)) throw new Error('محتوای «' + c.label + '» معتبر نیست؛ دست نخورد');
@@ -341,7 +380,7 @@ async function syncCat(id, phase) {
   if (c.merge) {
     result = c.merge(local, rdata);
     how = 'ادغام شد';
-  } else if (remote.updated > (st.changedAt || 0)) {
+  } else if (rt > (st.changedAt || 0)) {
     result = rdata;
     how = 'نسخهٔ جدیدتر (کامپیوتر دیگر) ماند';
   } else {
@@ -388,6 +427,22 @@ async function run(reason, opts) {
     again = true;
     return { ok: false, busy: true };
   }
+  running = true; // v70: from here on (the download from the server comes first) only one run at a time
+  onChange();
+  try {
+    return await runLocked(reason, opts, cfg);
+  } finally {
+    running = false;
+    saveState();
+    onChange();
+    if (again) {
+      again = false;
+      schedule(5000);
+    }
+  }
+}
+
+async function runLocked(reason, opts, cfg) {
   // v55: the folder is missing (pCloud is not running): start it and wait a little. Not when the browser is closing.
   if (cfg.dir && !fs.existsSync(cfg.dir) && reason !== 'quit') {
     const wait = reason === 'start' ? 6000 : 45000;
@@ -401,6 +456,16 @@ async function run(reason, opts) {
     onChange();
     return { ok: false, error: state.lastError };
   }
+  try {
+    await pullHook();
+  } catch (e) {
+    state.lastRun = Date.now();
+    state.lastError = 'سرور همگام‌سازی در دسترس نیست: ' + String((e && e.message) || e);
+    log('', 'error', state.lastError);
+    saveState();
+    onChange();
+    return { ok: false, error: state.lastError, offline: true };
+  }
   await autoUnlock();
   try {
     prot = protection();
@@ -412,6 +477,15 @@ async function run(reason, opts) {
     onChange();
     return { ok: false, error: state.lastError };
   }
+  if (prot.mode === 'legacy') {
+    // v70: without a password the only key is the one inside the (public) program: nothing is sent, nothing is read
+    state.lastRun = Date.now();
+    state.lastError = 'اول رمز همگام‌سازی را تنظیم کن (یا اگر قبلاً تنظیم شده، «اتصال با پسورد» بزن)؛ تا آن موقع چیزی ارسال یا دریافت نمی‌شود';
+    log('', 'error', state.lastError);
+    saveState();
+    onChange();
+    return { ok: false, error: state.lastError, locked: true };
+  }
   if (prot.mode === 'locked') {
     state.lastRun = Date.now();
     state.lastError = LOCK_TEXT[prot.reason] || 'همگام‌سازی قفل است';
@@ -420,8 +494,6 @@ async function run(reason, opts) {
     onChange();
     return { ok: false, error: state.lastError, locked: true };
   }
-  running = true;
-  onChange();
   const phase = opts.phase || reason;
   let errors = 0;
   const done = { send: 0, receive: 0, merge: 0 };
@@ -437,6 +509,20 @@ async function run(reason, opts) {
         log(id, 'error', String((e && e.message) || e));
       }
     }
+    try {
+      for (const name of (await pushHook()) || []) {
+        // changed on the server meanwhile: this computer's version was not stored. Mark the part as changed on both sides, so the next run merges.
+        const id = String(name).replace(/\.hsync$/, '');
+        if (state.cats[id]) { const k = state.cats[id]; k.local = '!'; k.remote = '!'; k.maxC = k.prevC || 0; }
+        errors++;
+        log(id, 'error', 'در سرور ذخیره نشد (هم‌زمان در کامپیوتر دیگر عوض شده یا اتصال قطع شد)؛ دفعهٔ بعد دوباره امتحان می‌شود');
+        again = true;
+      }
+    } catch (e) {
+      errors++;
+      log('', 'error', 'ارسال به سرور نشد: ' + String((e && e.message) || e));
+      for (const k of Object.values(state.cats)) { k.local = '!'; k.remote = '!'; k.maxC = k.prevC || 0; } // unknown which files were stored: everything is checked again
+    }
     state.lastRun = Date.now();
     if (!errors) {
       state.lastOk = state.lastRun;
@@ -445,15 +531,15 @@ async function run(reason, opts) {
       state.lastError = 'بعضی بخش‌ها همگام نشدند (تاریخچهٔ همگام‌سازی را ببین)';
     }
   } finally {
-    running = false;
     saveState();
-    onChange();
-  }
-  if (again) {
-    again = false;
-    schedule(5000);
   }
   return { ok: !errors, ...done, errors };
+}
+
+// after a server was restored from an old backup every computer would refuse its files as "older than seen": this forgets what was seen
+function resetSeen() {
+  for (const k of Object.values(state.cats)) { k.maxC = 0; k.prevC = 0; }
+  saveState();
 }
 
 // a change was made: sync a little later (several changes in a row become one sync)
@@ -481,6 +567,8 @@ function init(o) {
   ensureDir = o.ensureDir || (async () => false);
   loadKey = o.loadKey || (() => null);
   loadCreds = o.loadCreds || (() => null);
+  pullHook = o.pull || (async () => {});
+  pushHook = o.push || (async () => []);
   storeKey = o.storeKey || (() => {});
   loadState();
   restartTimer();
@@ -504,4 +592,4 @@ function clearLog() {
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r({ ok: false, timeout: true }), ms))]);
 
-module.exports = { init, run, autoUnlock, schedule, restartTimer, view, clearLog, withTimeout, SUBDIR, setPassword, joinPassword, forgetKey };
+module.exports = { resetSeen, init, run, autoUnlock, schedule, restartTimer, view, clearLog, withTimeout, SUBDIR, setPassword, joinPassword, forgetKey };

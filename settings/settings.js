@@ -756,6 +756,12 @@ function syRender(st) {
   syRenderComputers(c);
   $('#syOn').checked = !!c.enabled;
   $('#syMoved').hidden = !c.moved;
+  const srv = c.provider === 'server';
+  $('#syProv').value = srv ? 'server' : 'pcloud';
+  $('#syServerBox').hidden = !srv;
+  $('#syPcBox').hidden = srv;
+  if (document.activeElement !== $('#syUrl')) $('#syUrl').value = (c.server && c.server.url) || '';
+  $('#syTok').placeholder = c.server && c.server.hasToken ? '•••••••• (ذخیره شده؛ برای تغییر، توکن جدید را بزن)' : '';
   if (document.activeElement !== $('#syDir')) $('#syDir').value = c.dir || '';
   if (document.activeElement !== $('#syDev')) $('#syDev').value = c.deviceName || '';
   $('#syInt').value = String(c.interval || 10);
@@ -1030,6 +1036,17 @@ $('#syOn').addEventListener('change', async () => {
 });
 $('#syDir').addEventListener('change', () => syPersist({ dir: $('#syDir').value }));
 $('#syDev').addEventListener('change', () => syPersist({ deviceName: $('#syDev').value }));
+$('#syResetSeen').addEventListener('click', async () => { await bapi.syResetSeen(); toast(true, 'انجام شد'); });
+$('#syProv').addEventListener('change', () => syPersist({ provider: $('#syProv').value }));
+$('#sySrvSave').addEventListener('click', async () => {
+  const r = await syPersist({ server: { url: $('#syUrl').value, token: $('#syTok').value } });
+  if (r && r.ok) { $('#syTok').value = ''; toast(true, 'ذخیره شد'); }
+});
+$('#sySrvTest').addEventListener('click', async () => {
+  const m = $('#sySrvMsg'); m.textContent = 'در حال آزمایش…';
+  const r = await bapi.syServerTest({ url: $('#syUrl').value, token: $('#syTok').value });
+  m.textContent = r && r.ok ? 'اتصال برقرار است.' : 'اتصال نشد: ' + ((r && r.error) || '');
+});
 $('#syInt').addEventListener('change', () => syPersist({ interval: $('#syInt').value }));
 $('#syPick').addEventListener('click', async () => {
   const p = await bapi.syPickDir();

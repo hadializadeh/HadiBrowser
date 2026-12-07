@@ -282,6 +282,8 @@ if (location.protocol === 'file:') {
     syState: call('sy:state'),
     sySave: call('sy:save'),
     syPickDir: call('sy:pickDir'),
+    syServerTest: call('sy:serverTest'),
+    syResetSeen: call('sy:resetSeen'),
     syRun: call('sy:run'),
     syClearLog: call('sy:clearLog'),
     syProtSet: call('sy:protSet'),

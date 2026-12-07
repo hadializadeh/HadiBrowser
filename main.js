@@ -2,6 +2,7 @@ const { app, protocol, Notification, Tray, nativeImage, BrowserWindow, WebConten
 const crypto = require('crypto');
 const os = require('os');
 const syncLib = require('./sync'); // v52: sync between computers through a cloud folder
+const serverSync = require('./serversync'); // v70: sync through your own server (when pCloud / the international internet is not reachable)
 const cloudApps = require('./cloudapps'); // v55: starts the pCloud program when it is not running
 const net = require('net');
 const proxyLib = require('./proxy');
@@ -164,7 +165,7 @@ const DEFAULTS = {
   permissions: [], // remembered answers: { profile, origin, kind, decision }
   downloads: { dir: '', ask: false },
   // v52: sync between computers through a folder kept by pCloud (see sync.js; v58: pCloud is the only service)
-  sync: { enabled: false, provider: 'pcloud', dir: '', deviceId: '', deviceName: '', interval: 10, cats: {}, computers: [] },
+  sync: { enabled: false, provider: 'pcloud', dir: '', deviceId: '', deviceName: '', interval: 10, cats: {}, computers: [], server: { url: '', tokenEnc: '' } },
   // v55: the cloud program of this computer (pCloud): started when the browser opens if it is not running (exe '' = find it automatically)
   cloudApps: { pcloud: { auto: true, exe: '' } },
   // v56: Hadi Drive. auto = start the engine together with the browser (otherwise it starts when the blue icon is opened);
@@ -397,7 +398,9 @@ function mergeCfg(saved) {
     drive: { ...DEFAULTS.drive, ...(saved.drive && typeof saved.drive === 'object' ? saved.drive : {}) }
   };
   // v58: the sync folder is a pCloud folder; a sync that was set up with another service is switched off until the pCloud folder is chosen
-  if (c.sync.provider !== 'pcloud') {
+  if (!c.sync.server || typeof c.sync.server !== 'object') c.sync.server = { url: '', tokenEnc: '' };
+  c.sync.server = { url: String(c.sync.server.url || '').slice(0, 300), tokenEnc: String(c.sync.server.tokenEnc || '').slice(0, 2000) };
+  if (c.sync.provider !== 'pcloud' && c.sync.provider !== 'server') {
     c.sync.provider = 'pcloud';
     if (c.sync.enabled || c.sync.dir) c.sync.moved = true;
     c.sync.enabled = false;
@@ -5606,6 +5609,12 @@ function masterSave(pw, sk) {
     return true;
   } catch (e) { logger.log('warn', 'master credentials not saved: ' + e.message); return false; }
 }
+const syncMirrorDir = () => path.join(app.getPath('userData'), 'server-mirror');
+function serverToken() {
+  try { return cfg.sync.server.tokenEnc && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(cfg.sync.server.tokenEnc, 'base64')) : ''; } catch { return ''; }
+}
+let serverObj = null;
+const theServer = () => serverObj || (serverObj = serverSync.create({ mirrorDir: syncMirrorDir(), getServer: () => ({ url: cfg.sync.server.url, token: serverToken() }) }));
 function masterClear() { try { fs.rmSync(masterFile(), { force: true }); } catch { /* gone */ } }
 
 // v55: the cloud program (pCloud): state, settings, start now
@@ -5742,7 +5751,7 @@ ipcMain.handle('dr:action', async (e, action) => {
 ipcMain.handle('sy:state', async (e) => {
   if (!fromSettings(e)) return null;
   try { await syncLib.autoUnlock(); } catch { /* shown as locked */ }
-  return { cfg: cfg.sync, view: syncLib.view(), candidates: syncCandidates(), master: !!masterLoad(), now: Date.now() };
+  return { cfg: { ...cfg.sync, server: { url: cfg.sync.server.url, hasToken: !!cfg.sync.server.tokenEnc } }, view: syncLib.view(), candidates: syncCandidates(), master: !!masterLoad(), now: Date.now() };
 });
 ipcMain.handle('sy:pickDir', async (e) => {
   if (!fromSettings(e)) return null;
@@ -5753,7 +5762,14 @@ ipcMain.handle('sy:save', (e, d) => {
   if (!fromSettings(e) || !d || typeof d !== 'object') return { ok: false, error: 'نامعتبر' };
   const s = cfg.sync;
   if (d.dir !== undefined) { s.dir = String(d.dir || '').trim().slice(0, 500); if (s.dir) delete s.moved; }
-  s.provider = 'pcloud';
+  if (d.provider === 'pcloud' || d.provider === 'server') { s.provider = d.provider; if (s.enabled && d.enabled === undefined) s.enabled = false; }
+  if (d.server && typeof d.server === 'object') {
+    if (d.server.url !== undefined) s.server.url = String(d.server.url || '').trim().slice(0, 300);
+    if (d.server.token) {
+      if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'ذخیرهٔ امن توکن روی این سیستم ممکن نیست' };
+      s.server.tokenEnc = safeStorage.encryptString(String(d.server.token).trim().slice(0, 300)).toString('base64');
+    }
+  }
   if (d.deviceName !== undefined) s.deviceName = String(d.deviceName || '').trim().slice(0, 40) || String(os.hostname() || 'PC').slice(0, 40);
   if (d.interval !== undefined) s.interval = Math.max(1, Math.min(240, parseInt(d.interval, 10) || 10));
   if (d.cats && typeof d.cats === 'object') {
@@ -5761,7 +5777,8 @@ ipcMain.handle('sy:save', (e, d) => {
   }
   if (d.enabled !== undefined) {
     const on = !!d.enabled;
-    if (on && (!s.dir || !fs.existsSync(s.dir))) return { ok: false, error: 'اول پوشهٔ pCloud را انتخاب کن (پوشه باید روی این کامپیوتر وجود داشته باشد)' };
+    if (on && s.provider === 'server' && (!s.server.url || !s.server.tokenEnc)) return { ok: false, error: 'اول آدرس و توکن سرور را وارد کن' };
+    if (on && s.provider !== 'server' && (!s.dir || !fs.existsSync(s.dir))) return { ok: false, error: 'اول پوشهٔ pCloud را انتخاب کن (پوشه باید روی این کامپیوتر وجود داشته باشد)' };
     s.enabled = on;
     if (on) delete s.moved;
   }
@@ -5769,6 +5786,23 @@ ipcMain.handle('sy:save', (e, d) => {
   syncLib.restartTimer();
   if (s.enabled) syncLib.schedule(d.enabled !== undefined ? 1500 : 8000);
   return { ok: true };
+});
+// v70: try the server (address + token) without saving anything
+ipcMain.handle('sy:serverTest', async (e, d) => {
+  if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
+  try {
+    const url = String(d.url || cfg.sync.server.url || '').trim();
+    const token = d.token ? String(d.token).trim() : serverToken();
+    const t = serverSync.create({ mirrorDir: syncMirrorDir(), getServer: () => ({ url, token }), timeoutMs: 8000 });
+    await t.ping();
+    return { ok: true };
+  } catch (err) { return { ok: false, error: err.message || String(err) }; }
+});
+ipcMain.handle('sy:resetSeen', (e) => {
+  if (!fromSettings(e)) return false;
+  syncLib.resetSeen();
+  syncLib.schedule(500);
+  return true;
 });
 ipcMain.handle('sy:run', async (e) => {
   if (!fromSettings(e)) return null;
@@ -6912,9 +6946,13 @@ app.whenReady().then(async () => {
   registerPlayerProtocol(session.defaultSession); // the Player runs in the general space
   history.init(app.getPath('userData'));
   pwlib.init(app.getPath('userData'), safeStorage); // v27: no master password; the key is protected by Windows
+  fs.mkdirSync(syncMirrorDir(), { recursive: true });
   syncLib.init({
     userData: app.getPath('userData'),
-    getCfg: () => cfg.sync,
+    // v70: with a server the "folder" is the local mirror that serversync.js keeps in step with the server
+    getCfg: () => (cfg.sync.provider === 'server' ? { ...cfg.sync, dir: syncMirrorDir() } : cfg.sync),
+    pull: () => (cfg.sync.provider === 'server' ? theServer().pull() : undefined),
+    push: () => (cfg.sync.provider === 'server' ? theServer().push() : []),
     cats: syncCats(),
     onChange: () => {},
     // v57/v58: the key made from the sync password is kept here, encrypted by Windows for this user (the password itself is not in this file).
@@ -6943,7 +6981,7 @@ app.whenReady().then(async () => {
   }); // v52
   // v55: start the cloud program if it is installed but not running (pCloud)
   for (const k of ['pcloud']) {
-    if (cfg.cloudApps[k].auto) cloudApps.ensure(k, cfg.cloudApps[k].exe).then((r) => { if (r.launched) logger.log('info', 'cloud program started: ' + k); }).catch(() => {});
+    if (cfg.cloudApps[k].auto && cfg.sync.provider !== 'server') cloudApps.ensure(k, cfg.cloudApps[k].exe).then((r) => { if (r.launched) logger.log('info', 'cloud program started: ' + k); }).catch(() => {});
   }
   syncReady = true;
   uiLang = cfg.language === 'en' ? 'en' : 'fa';

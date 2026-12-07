@@ -39,6 +39,7 @@ const scryptAsync = (pw, salt, logN) => new Promise((resolve, reject) => {
 });
 async function derive(password, saltBuf, secretKey) {
   const si = parseSalt(saltBuf);
+  if (si.logN < 14 || si.logN > 20) throw Object.assign(new Error('تنظیم کلید معتبر نیست'), { code: 'bad-cost' }); // the cost is read from a file somebody else may have changed
   const k = await scryptAsync(Buffer.from(String(password).normalize('NFKC'), 'utf8'), si.salt, si.logN);
   if (!(si.flags & 1)) return k;
   if (!secretKey) throw Object.assign(new Error('این همگام‌سازی Secret Key دارد؛ آن را هم وارد کن'), { code: 'need-secret-key' });
