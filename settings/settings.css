@@ -943,3 +943,5 @@ details.adv > summary { cursor: pointer; color: var(--muted); font-size: 12.5px;
 .st-chips .chip { min-height: 30px; padding: 4px 14px; font-size: 12.5px; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 999px; }
 .st-chips .chip.on { background: var(--accent, #2e9d6a); border-color: transparent; color: #fff; }
 .st-dir { direction: ltr; text-align: left; word-break: break-all; margin-bottom: 8px; }
+
+.st-now { font-weight: 600; margin: 0 0 8px; }

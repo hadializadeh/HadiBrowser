@@ -41,6 +41,91 @@
   };
   const COLORS = ['#2fb3a6', '#4f8cff', '#e0558a', '#f2a33a', '#9b6bff', '#3ecf8e', '#e5604d', '#8a96ad'];
 
+  // v69: the drive chooser + the lock screen are shared by the diary and the old files view (both need to open a locked topic)
+  function lockTools(env) {
+    const { ctx, h, ic, api, askText } = env;
+    // a drive / folder / key-file chooser (the drive list comes from the engine; "other…" opens a native dialog)
+    function drivePicker(o) {
+      const sel = h('select', { class: 'ltr' });
+      const info = h('div', { class: 'hint' });
+      const KIND = { removable: 'فلش', fixed: 'دیسک ثابت', network: 'شبکه', cd: 'نوری', other: 'درایو' };
+      let list = [];
+      let custom = '';
+      let last = o.key ? localStorage.getItem(o.key) || '' : '';
+      const draw = () => {
+        const keep = sel.value && sel.value !== '__other' ? sel.value : last;
+        sel.replaceChildren(
+          ...list.map((x) => h('option', { value: x.path, text: `${x.letter || x.path}  ${x.label || ''}  (${KIND[x.kind] || 'درایو'}${x.ready ? '' : '، آماده نیست'})` })),
+          custom ? h('option', { value: custom, text: custom }) : null,
+          h('option', { value: '__other', text: o.file ? 'فایل کلید را خودم انتخاب می‌کنم…' : 'پوشهٔ دیگر…' }));
+        const opts = [...sel.options].map((x) => x.value);
+        if (keep && opts.includes(keep)) sel.value = keep;
+        else { const best = list.find((x) => x.kind === 'removable' && x.ready) || list.find((x) => x.ready); sel.value = best ? best.path : opts[0]; }
+      };
+      sel.addEventListener('change', async () => {
+        if (sel.value === '__other') {
+          let p = null;
+          if (ctx.host && ctx.host.pickSaveDir) {
+            if (o.file) { const r = ctx.host.pickKey ? await ctx.host.pickKey() : (await ctx.host.pickFiles()) || []; p = Array.isArray(r) ? r[0] : r; } else p = await ctx.host.pickSaveDir();
+          } else p = await askText(o.file ? 'مسیر کامل فایل کلید' : 'مسیر پوشه', '', 'E:\\HadiDrive');
+          if (p) { custom = p; last = p; }
+          draw();
+          if (p) sel.value = p;
+        } else last = sel.value;
+        if (o.key && sel.value && sel.value !== '__other') localStorage.setItem(o.key, sel.value);
+      });
+      async function refreshList() {
+        info.textContent = 'در حال خواندن درایوها…';
+        try { list = (await api('GET', '/api/lock/drives')).drives || []; info.textContent = list.length ? '' : 'درایوی پیدا نشد؛ فلش را وصل کن و تازه‌سازی را بزن'; } catch (e) { list = []; info.textContent = e.message; }
+        draw();
+      }
+      draw();
+      refreshList();
+      return { el: h('div', { class: 'dpick' }, h('div', { class: 'row1' }, sel, h('button', { class: 'ghost ib', title: 'تازه‌سازی فهرست درایوها', onclick: refreshList }, ic('refresh'))), info), value: () => (sel.value === '__other' ? '' : sel.value), refresh: refreshList };
+    }
+    function lockScreen(f, lk, onOpened) {
+      const err = h('div', { class: 'err' });
+      const pick = drivePicker({ key: 'hd.lkdrive', file: true });
+      const pw = h('input', { type: 'password', placeholder: 'رمز قفل', autocomplete: 'off' });
+      const sk = h('input', { class: 'ltr', placeholder: lk.sk ? 'Secret Key روی این کامپیوتر یادداشت شده (خالی بگذار)' : 'Secret Key این قفل (XXXX-XXXX-…)', autocomplete: 'off', spellcheck: 'false' });
+      const rem = h('input', { type: 'checkbox' });
+      rem.checked = !!lk.sk;
+      const rec = h('input', { class: 'ltr', placeholder: 'کد بازیابی (۸ گروه چهارتایی)', autocomplete: 'off', spellcheck: 'false' });
+      const recBox = h('div', { hidden: true }, h('label', { text: 'کد بازیابی روی برگه' }), rec, h('p', { class: 'hint', text: 'با این کد بدون فلش و رمز باز می‌شود؛ بعد از باز شدن بهتر است «کلید جدید» بسازی.' }));
+      const mainBox = h('div', {}, h('label', { text: 'فلش / درایوی که فایل کلید رویش است' }), pick.el,
+        h('label', { text: 'رمز قفل' }), pw, h('label', { text: 'Secret Key قفل' }), sk,
+        h('label', { class: 'check' }, rem, h('span', { text: 'Secret Key را روی این کامپیوتر نگه دار (داخل خزانهٔ رمزشدهٔ درایو)' })));
+      let busy = false;
+      const openBtn = h('button', { onclick: () => doOpen() }, ic('lockopen'), 'باز کن');
+      async function doOpen() {
+        if (busy) return;
+        busy = true; openBtn.disabled = true; err.textContent = '';
+        try {
+          const body = !recBox.hidden ? { folder: lk.id, recovery: rec.value } : { folder: lk.id, path: pick.value(), password: pw.value, secretKey: sk.value.trim(), remember: rem.checked };
+          await api('POST', '/api/lock/open', body);
+          pw.value = ''; sk.value = ''; rec.value = '';
+          await onOpened();
+        } catch (e) {
+          if (e.code === 'locked') { ctx.lock(); return; }
+          err.textContent = e.message;
+          if (e.code === 'lock-nokey' || e.code === 'lock-drive') pick.refresh();
+          if (e.code === 'lock-need-sk') sk.focus();
+        } finally { busy = false; openBtn.disabled = false; }
+      }
+      for (const i of [pw, sk, rec]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') doOpen(); });
+      setTimeout(() => pw.focus(), 50);
+      const swap = h('button', { class: 'ghost', onclick: () => { const on = recBox.hidden; recBox.hidden = !on; mainBox.hidden = on; swap.textContent = on ? 'با فلش و رمز' : 'کد بازیابی دارم'; (on ? rec : pw).focus(); } }, 'کد بازیابی دارم');
+      return h('div', { class: 'lockscreen' }, h('div', { class: 'lcard' },
+        h('div', { class: 'lbig' }, ic('lock')),
+        h('h2', { text: f.name || 'تاپیک قفل‌دار', dir: 'auto' }),
+        h('p', { class: 'hint', text: 'این تاپیک قفل است. فلش را وصل کن (اگر BitLocker دارد اول بازش کن)، درایو را انتخاب کن و رمز و Secret Key این قفل را بده.' }),
+        h('div', { class: 'lform' }, mainBox, recBox, err, h('div', { class: 'row' }, openBtn, swap))));
+    }
+    return { drivePicker, lockScreen };
+  }
+
+  const mkIc = (n) => { const x = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); x.setAttribute('viewBox', '0 0 24 24'); x.innerHTML = P[n] || P.file; return x; };
+
   function mount(ctx) {
     const { root, h, api, fileUrl, toast, sure } = ctx;
     const NS = 'http://www.w3.org/2000/svg';
@@ -51,6 +136,9 @@
     const off = () => !!(ctx.status() && ctx.status().offline);
     const D = { view: 'folder', folder: localStorage.getItem('hd.lastTopic') || 'root', data: null, tree: [], rootN: 0, exp: null, pane: 'list', locks: (ctx.status() && ctx.status().locks) || { open: [], note: null }, seenNote: ((ctx.status() && ctx.status().locks && ctx.status().locks.note) || {}).at || 0, lastTouch: 0, flip: { hist: [], at: -1 }, q: '', tag: '', composer: null, timer: null, upBusy: 0 };
     const alive = () => document.body.contains(D.el);
+    const LT = lockTools({ ctx, h, ic, api, askText });
+    const drivePicker = LT.drivePicker;
+    const lockScreen = (f, lk) => LT.lockScreen(f, lk, async () => { await loadTree(); await loadFolder(); });
 
     // ------------------------------------------------------------ text: Telegram-like markers, drawn safely (everything is escaped, only our own tags are made)
     const URL_OK = /^https?:\/\//i;
@@ -418,84 +506,6 @@
     }
 
     // ------------------------------------------------------------ locked topics
-    // a drive / folder / key-file chooser (the drive list comes from the engine; "other…" opens a native dialog)
-    function drivePicker(o) {
-      const sel = h('select', { class: 'ltr' });
-      const info = h('div', { class: 'hint' });
-      const KIND = { removable: 'فلش', fixed: 'دیسک ثابت', network: 'شبکه', cd: 'نوری', other: 'درایو' };
-      let list = [];
-      let custom = '';
-      let last = o.key ? localStorage.getItem(o.key) || '' : '';
-      const draw = () => {
-        const keep = sel.value && sel.value !== '__other' ? sel.value : last;
-        sel.replaceChildren(
-          ...list.map((x) => h('option', { value: x.path, text: `${x.letter || x.path}  ${x.label || ''}  (${KIND[x.kind] || 'درایو'}${x.ready ? '' : '، آماده نیست'})` })),
-          custom ? h('option', { value: custom, text: custom }) : null,
-          h('option', { value: '__other', text: o.file ? 'فایل کلید را خودم انتخاب می‌کنم…' : 'پوشهٔ دیگر…' }));
-        const opts = [...sel.options].map((x) => x.value);
-        if (keep && opts.includes(keep)) sel.value = keep;
-        else { const best = list.find((x) => x.kind === 'removable' && x.ready) || list.find((x) => x.ready); sel.value = best ? best.path : opts[0]; }
-      };
-      sel.addEventListener('change', async () => {
-        if (sel.value === '__other') {
-          let p = null;
-          if (ctx.host && ctx.host.pickSaveDir) {
-            if (o.file) { const r = ctx.host.pickKey ? await ctx.host.pickKey() : (await ctx.host.pickFiles()) || []; p = Array.isArray(r) ? r[0] : r; } else p = await ctx.host.pickSaveDir();
-          } else p = await askText(o.file ? 'مسیر کامل فایل کلید' : 'مسیر پوشه', '', 'E:\\HadiDrive');
-          if (p) { custom = p; last = p; }
-          draw();
-          if (p) sel.value = p;
-        } else last = sel.value;
-        if (o.key && sel.value && sel.value !== '__other') localStorage.setItem(o.key, sel.value);
-      });
-      async function refreshList() {
-        info.textContent = 'در حال خواندن درایوها…';
-        try { list = (await api('GET', '/api/lock/drives')).drives || []; info.textContent = list.length ? '' : 'درایوی پیدا نشد؛ فلش را وصل کن و تازه‌سازی را بزن'; } catch (e) { list = []; info.textContent = e.message; }
-        draw();
-      }
-      draw();
-      refreshList();
-      return { el: h('div', { class: 'dpick' }, h('div', { class: 'row1' }, sel, h('button', { class: 'ghost ib', title: 'تازه‌سازی فهرست درایوها', onclick: refreshList }, ic('refresh'))), info), value: () => (sel.value === '__other' ? '' : sel.value), refresh: refreshList };
-    }
-    function lockScreen(f, lk) {
-      const err = h('div', { class: 'err' });
-      const pick = drivePicker({ key: 'hd.lkdrive', file: true });
-      const pw = h('input', { type: 'password', placeholder: 'رمز قفل', autocomplete: 'off' });
-      const sk = h('input', { class: 'ltr', placeholder: lk.sk ? 'Secret Key روی این کامپیوتر یادداشت شده (خالی بگذار)' : 'Secret Key این قفل (XXXX-XXXX-…)', autocomplete: 'off', spellcheck: 'false' });
-      const rem = h('input', { type: 'checkbox' });
-      rem.checked = !!lk.sk;
-      const rec = h('input', { class: 'ltr', placeholder: 'کد بازیابی (۸ گروه چهارتایی)', autocomplete: 'off', spellcheck: 'false' });
-      const recBox = h('div', { hidden: true }, h('label', { text: 'کد بازیابی روی برگه' }), rec, h('p', { class: 'hint', text: 'با این کد بدون فلش و رمز باز می‌شود؛ بعد از باز شدن بهتر است «کلید جدید» بسازی.' }));
-      const mainBox = h('div', {}, h('label', { text: 'فلش / درایوی که فایل کلید رویش است' }), pick.el,
-        h('label', { text: 'رمز قفل' }), pw, h('label', { text: 'Secret Key قفل' }), sk,
-        h('label', { class: 'check' }, rem, h('span', { text: 'Secret Key را روی این کامپیوتر نگه دار (داخل خزانهٔ رمزشدهٔ درایو)' })));
-      let busy = false;
-      const openBtn = h('button', { onclick: () => doOpen() }, ic('lockopen'), 'باز کن');
-      async function doOpen() {
-        if (busy) return;
-        busy = true; openBtn.disabled = true; err.textContent = '';
-        try {
-          const body = !recBox.hidden ? { folder: lk.id, recovery: rec.value } : { folder: lk.id, path: pick.value(), password: pw.value, secretKey: sk.value.trim(), remember: rem.checked };
-          await api('POST', '/api/lock/open', body);
-          pw.value = ''; sk.value = ''; rec.value = '';
-          await loadTree();
-          await loadFolder();
-        } catch (e) {
-          if (e.code === 'locked') { ctx.lock(); return; }
-          err.textContent = e.message;
-          if (e.code === 'lock-nokey' || e.code === 'lock-drive') pick.refresh();
-          if (e.code === 'lock-need-sk') sk.focus();
-        } finally { busy = false; openBtn.disabled = false; }
-      }
-      for (const i of [pw, sk, rec]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') doOpen(); });
-      setTimeout(() => pw.focus(), 50);
-      const swap = h('button', { class: 'ghost', onclick: () => { const on = recBox.hidden; recBox.hidden = !on; mainBox.hidden = on; swap.textContent = on ? 'با فلش و رمز' : 'کد بازیابی دارم'; (on ? rec : pw).focus(); } }, 'کد بازیابی دارم');
-      return h('div', { class: 'lockscreen' }, h('div', { class: 'lcard' },
-        h('div', { class: 'lbig' }, ic('lock')),
-        h('h2', { text: f.name || 'تاپیک قفل‌دار', dir: 'auto' }),
-        h('p', { class: 'hint', text: 'این تاپیک قفل است. فلش را وصل کن (اگر BitLocker دارد اول بازش کن)، درایو را انتخاب کن و رمز و Secret Key این قفل را بده.' }),
-        h('div', { class: 'lform' }, mainBox, recBox, err, h('div', { class: 'row' }, openBtn, swap))));
-    }
     function lockWizard(f, rekey) {
       if (offBlock()) return;
       let pending = null;
@@ -600,7 +610,7 @@
       const att = h('div', { class: 'datt' });
       const drawAtt = () => {
         att.replaceChildren(...(edit ? (edit.files || []).map((f) => h('span', { class: 'achip' }, ic('file'), h('span', { class: 'nm', text: f.name }), h('button', { class: 'ib ghost sm', title: 'حذف این فایل از کارت', onclick: async () => { if (offBlock()) return; if (await sure('حذف فایل', `«${f.name}» برای همیشه حذف می‌شود.`, 'حذف')) { await guard(() => api('POST', '/api/delete', { items: [{ kind: 'file', id: f.id }] })); edit.files = edit.files.filter((x) => x.id !== f.id); drawAtt(); } } }, ic('x')))) : []),
-          ...C.pending.map((p, i) => h('span', { class: 'achip new' }, ic('clip'), h('span', { class: 'nm', text: p.name }), h('button', { class: 'ib ghost sm', onclick: () => { C.pending.splice(i, 1); drawAtt(); } }, ic('x')))));
+          ...C.pending.map((p, i) => h('span', { class: 'achip new' }, p.prev ? h('img', { class: 'apv', src: p.prev, alt: '' }) : ic('clip'), h('span', { class: 'nm', text: p.name }), h('button', { class: 'ib ghost sm', onclick: () => { if (p.prev) URL.revokeObjectURL(p.prev); C.pending.splice(i, 1); drawAtt(); } }, ic('x')))));
       };
       const wrap = (a, b) => { const s = ta.selectionStart, e = ta.selectionEnd; const v = ta.value; ta.value = v.slice(0, s) + a + v.slice(s, e) + (b === undefined ? a : b) + v.slice(e); ta.focus(); ta.setSelectionRange(s + a.length, e + a.length); };
       const bullet = () => { const s = ta.selectionStart, e = ta.selectionEnd; const v = ta.value; const from = v.lastIndexOf('\n', s - 1) + 1; const mid = v.slice(from, e).split('\n').map((l) => (/^\s*[-•]\s/.test(l) ? l : '- ' + l)).join('\n'); ta.value = v.slice(0, from) + mid + v.slice(e); ta.focus(); ta.setSelectionRange(from, from + mid.length); };
@@ -624,6 +634,32 @@
       }
       C.dirty = () => (edit ? ta.value !== (edit.text || '') : !!ta.value.trim() || C.pending.length > 0);
       C.drop = (files) => { files.forEach((f) => { const p = ctx.host && ctx.host.pathsOf ? ctx.host.pathsOf(f) : null; C.pending.push(p ? { path: p, name: f.name } : { file: f, name: f.name }); }); drawAtt(); };
+      // v69: Ctrl+V pastes a picture (Print Screen / Win+Shift+S / a copied image or file) as an attachment of the card; text paste is left alone
+      let shotN = 0;
+      const shotName = (type) => { const d = new Date(); const z = (n) => String(n).padStart(2, '0'); const ext = ((String(type || '').split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '')) || 'png'; return `Screenshot_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}${shotN++ ? '_' + shotN : ''}.${ext}`; };
+      const onPaste = (e) => {
+        if (D.composer !== C || !alive()) { document.removeEventListener('paste', onPaste, true); return; }
+        if (document.querySelector('.modal')) return;
+        const cd = e.clipboardData;
+        if (!cd) return;
+        const got = [...(cd.files || [])];
+        if (!got.length) for (const it of cd.items || []) if (it.kind === 'file') { const f = it.getAsFile(); if (f) got.push(f); }
+        if (!got.length || (cd.getData('text/plain') || '').trim()) return; // nothing to attach, or it is text
+        e.preventDefault();
+        let n = 0;
+        for (const f of got) {
+          const real = ctx.host && ctx.host.pathsOf ? ctx.host.pathsOf(f) : '';
+          if (real) { C.pending.push({ path: real, name: f.name }); n++; continue; }
+          const isImg = /^image\//.test(f.type || '');
+          const nm = !f.name || /^image\.\w+$/i.test(f.name) ? shotName(f.type) : f.name;
+          const file = new File([f], nm, { type: f.type });
+          C.pending.push({ file, name: nm, prev: isImg ? URL.createObjectURL(file) : '' });
+          n++;
+        }
+        drawAtt();
+        toast(n > 1 ? `${fa.format(n)} مورد به کارت اضافه شد` : 'عکس به کارت اضافه شد');
+      };
+      document.addEventListener('paste', onPaste, true);
       let saving = false;
       async function save() {
         if (saving || offBlock()) return;
@@ -648,9 +684,9 @@
       }
       const saveBtn = h('button', { onclick: save }, ic('check'), edit ? 'ذخیرهٔ تغییرها' : 'ذخیره');
       D.main.replaceChildren(h('div', { class: 'compose' },
-        h('div', { class: 'crumbs dcr' }, h('button', { onclick: () => goFolder(D.folder) }, ic('back'), 'برگشت'), h('b', { text: edit ? 'ویرایش کارت' : 'کارت جدید' }), edit ? null : h('span', { class: 'hint', text: 'اینجا چیزی از کارت‌های قبلی دیده نمی‌شود' })),
+        h('div', { class: 'crumbs dcr' }, h('button', { onclick: () => { if (ctx.compose && ctx.compose.fromFiles && !edit) { if (C.dirty()) { sure('رها کردن نوشته', 'چیزی که نوشته‌ای هنوز ذخیره نشده؛ اگر بیرون بروی از بین می‌رود.', 'بیرون برو').then((ok) => { if (ok) { ctx.compose = null; ctx.toFiles(); } }); } else { ctx.compose = null; ctx.toFiles(); } } else goFolder(D.folder); } }, ic('back'), 'برگشت'), h('b', { text: edit ? 'ویرایش کارت' : 'کارت جدید' }), edit ? null : h('span', { class: 'hint', text: 'اینجا چیزی از کارت‌های قبلی دیده نمی‌شود' })),
         h('div', { class: 'cbox' }, h('label', { text: 'تاپیک' }), folder, tb, ta, att, h('label', { text: 'برچسب' }), tags, h('div', { class: 'row' }, saveBtn, starBtn,
-          h('span', { class: 'hint', text: 'Ctrl+Enter = ذخیره' })))));
+          h('span', { class: 'hint', text: 'Ctrl+Enter = ذخیره • Ctrl+V = چسباندن عکس (Print Screen)' })))));
       drawAtt();
       ta.focus();
     }
@@ -779,10 +815,10 @@
 
     shell();
     D.main.append(h('div', { class: 'spin' }));
-    loadTree().then(() => { D.lockSig = D.locks.open.slice().sort().join(','); loadFolder(); });
+    loadTree().then(() => { D.lockSig = D.locks.open.slice().sort().join(','); if (ctx.compose) openComposer({ folder: ctx.compose.folder }); else loadFolder(); });
     pollUp();
     return { refresh };
   }
 
-  window.HDDiary = { mount };
+  window.HDDiary = { mount, lockPanel: (ctx, f, lk, onOpened) => lockTools({ ctx, h: ctx.h, ic: mkIc, api: ctx.api, askText: ctx.askText }).lockScreen(f, lk, onOpened) };
 })();

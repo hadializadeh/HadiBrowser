@@ -1150,9 +1150,13 @@ function stRender(box, c) {
 
   // keep media (like Telegram's "Keep media")
   box.append(mk('h3', 'spaced3', 'مدت نگه‌داری'));
+  const keepNow = Number(c.keepDays) || 0;
+  const keepLabel = (ST_KEEP.find(([d]) => d === keepNow) || [0, keepNow ? stFa.format(keepNow) + ' روز' : 'همیشه'])[1];
   box.append(mk('p', 'hint', 'تکه‌ای که این مدت اصلاً باز نشده، خودکار از کش پاک می‌شود (فایل در درایو می‌ماند).'));
+  box.append(mk('p', 'st-now', 'اکنون: ' + (keepNow ? keepLabel + ' نگه داشته می‌شود' : 'همیشه نگه داشته می‌شود (پاک شدن خودکار خاموش است)') + '.'));
   const keep = mk('div', 'st-chips');
-  for (const [d, label] of ST_KEEP) {
+  const keepList = ST_KEEP.some(([d]) => d === keepNow) ? ST_KEEP : [...ST_KEEP, [keepNow, keepLabel]];
+  for (const [d, label] of keepList) {
     const b = mk('button', 'chip' + ((c.keepDays || 0) === d ? ' on' : ''), label); b.type = 'button';
     b.addEventListener('click', async () => {
       stBusy = true; const r = await bapi.drCache('keep', { days: d }); stBusy = false;

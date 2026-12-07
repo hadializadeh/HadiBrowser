@@ -19,6 +19,8 @@
     upfolder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 16v-5M9.5 13.5L12 11l2.5 2.5"/>',
     newfolder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9 13h6"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
+    sort: '<path d="M7 5v14M3 15l4 4 4-4M17 19V5M13 9l4-4 4 4"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     grid: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
     list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
@@ -344,7 +346,7 @@
   }
 
   // ---------------------------------------------------------------- main window
-  const S = { folder: 'root', path: [], folders: [], files: [], tree: [], sel: new Set(), last: null, view: localStorage.getItem('hd.view') || 'grid', sort: { key: 'name', dir: 1 }, q: '', searching: false, jobs: [], showTr: false, status: null };
+  const S = { folder: 'root', path: [], folders: [], files: [], tree: [], sel: new Set(), last: null, view: localStorage.getItem('hd.view') || 'grid', sort: (() => { try { const x = JSON.parse(localStorage.getItem('hd.sort') || ''); if (x && ['name', 'date', 'added', 'size', 'type'].includes(x.key) && (x.dir === 1 || x.dir === -1)) return x; } catch { /* default */ } return { key: 'name', dir: 1 }; })(), lock: null, compose: null, q: '', searching: false, jobs: [], showTr: false, status: null };
   let ui = {};
   // v63 offline mode: the engine says `offline` in its state; a file with cached 0 (and some size) is not on this computer at all
   const OFFMSG = 'آفلاین است؛ این فایل روی کامپیوتر نیست';
@@ -385,9 +387,43 @@
     let r;
     if (key === 'size') r = (a.size || 0) - (b.size || 0);
     else if (key === 'date') r = (a.mtime || a.created || 0) - (b.mtime || b.created || 0);
+    else if (key === 'added') r = (a.created || a.mtime || 0) - (b.created || b.mtime || 0);
+    else if (key === 'type') { const ex = (o) => ((o.name || '').includes('.') ? (o.name.split('.').pop() || '') : '').toLowerCase(); r = ex(a).localeCompare(ex(b)) || a.name.localeCompare(b.name, 'fa', { numeric: true, sensitivity: 'base' }); }
     else r = a.name.localeCompare(b.name, 'fa', { numeric: true, sensitivity: 'base' });
     return r * dir;
   };
+
+  // v69: sorting in the files view (name / date modified / date added / size / type), remembered; the first click on a key picks a natural direction, the next one flips it
+  const SORTS = [['name', 'نام (عنوان)'], ['date', 'تاریخ تغییر'], ['added', 'تاریخ افزودن'], ['size', 'اندازه'], ['type', 'نوع فایل']];
+  function setSort(key) {
+    S.sort = { key, dir: S.sort.key === key ? -S.sort.dir : (key === 'name' || key === 'type' ? 1 : -1) };
+    try { localStorage.setItem('hd.sort', JSON.stringify(S.sort)); } catch { /* not remembered */ }
+    if (ui.sortBtn) ui.sortBtn.title = sortTitle();
+    renderMain();
+  }
+  const sortTitle = () => { const t = (SORTS.find((x) => x[0] === S.sort.key) || SORTS[0])[1]; return 'مرتب‌سازی: ' + t + (S.sort.dir > 0 ? ' (صعودی)' : ' (نزولی)'); };
+  function sortMenu(e) {
+    e.stopPropagation();
+    closeMenu();
+    const m = h('div', { id: 'menu' });
+    for (const [k, label] of SORTS) {
+      const on = S.sort.key === k;
+      const dirTxt = k === 'name' || k === 'type' ? (S.sort.dir > 0 ? 'الف ← ی' : 'ی ← الف') : k === 'size' ? (S.sort.dir > 0 ? 'کوچک ← بزرگ' : 'بزرگ ← کوچک') : (S.sort.dir > 0 ? 'قدیمی ← جدید' : 'جدید ← قدیمی');
+      m.append(h('button', { onclick: (ev) => { ev.stopPropagation(); closeMenu(); setSort(k); } }, h('span', { text: on ? '✓' : '', style: 'width:14px;display:inline-block' }), h('span', { class: 'sp', text: label }), on ? h('span', { class: 'meta', text: dirTxt }) : null));
+    }
+    m.append(h('hr'), h('div', { class: 'meta', style: 'padding:4px 10px', text: 'دوباره روی همان مورد بزنی جهت برعکس می‌شود. پوشه‌ها همیشه بالا هستند.' }));
+    document.body.append(m);
+    const r = e.currentTarget.getBoundingClientRect();
+    m.style.left = Math.max(6, Math.min(r.left, innerWidth - m.offsetWidth - 6)) + 'px';
+    m.style.top = Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 6) + 'px';
+  }
+  // v69: «کارت جدید» in the files view: the card is written in the diary's blind composer (with the folder of this view) and «برگشت» comes back here
+  function newCard() {
+    const f = S.lock || S.searching ? localStorage.getItem('hd.lastFolder') || 'root' : S.folder;
+    S.compose = { folder: f, fromFiles: true };
+    localStorage.setItem('hd.mode', 'diary');
+    mainScreen(S.status);
+  }
 
   // v67: the diary (folders + cards) is the start page; the old explorer (files and folders) is one button away and the choice is remembered
   function diaryScreen(st) {
@@ -395,14 +431,16 @@
     ui = {};
     clearInterval(watchT);
     window.ondragenter = window.ondragleave = window.ondragover = window.ondrop = null;
-    window.HDDiary.mount({
+    const dctx = {
       root, h, api, fileUrl, toast, sure, host, sizeText,
       status: () => S.status, setStatus: (x) => { S.status = x; },
       port: () => API.port, token: () => API.token,
       lock: showLock, lockNow, settings,
       reconnect: async () => { try { const r = await api('POST', '/api/reconnect', {}); S.status = r; toast(r.offline ? 'هنوز وصل نشد' : 'دوباره آنلاین شدی'); } catch (e) { toast(e.message); } },
       toFiles: () => { localStorage.setItem('hd.mode', 'files'); mainScreen(S.status); }
-    });
+    };
+    if (S.compose) { dctx.compose = S.compose; S.compose = null; }
+    window.HDDiary.mount(dctx);
   }
   function mainScreen(st) {
     if (window.HDDiary && localStorage.getItem('hd.mode') !== 'files') return diaryScreen(st);
@@ -417,6 +455,8 @@
     ui.up = btn('آپلود فایل', 'up', '', () => pickUpload(false));
     ui.upf = btn('آپلود پوشه', 'upfolder', 'ghost', () => pickUpload(true));
     ui.nf = btn('پوشهٔ جدید', 'newfolder', 'ghost', newFolder);
+    ui.nc = window.HDDiary ? btn('کارت جدید', 'plus', 'ghost', newCard, 'یک کارت (یادداشت، عکس…) جدید در دفترچه') : null;
+    ui.sortBtn = h('button', { class: 'ghost ib', title: sortTitle(), onclick: sortMenu }, icon('sort'));
     ui.tree = h('aside');
     ui.main = h('main');
     ui.foot = h('footer');
@@ -425,11 +465,11 @@
       h('header', {},
         h('div', { class: 'title' }, icon('cloud'), 'Hadi Drive'),
         window.HDDiary ? btn('دفترچه', 'file', '', () => { localStorage.setItem('hd.mode', 'diary'); mainScreen(S.status); }, 'برگشت به دفترچه (فولدر و کارت)') : null,
-        ui.up, ui.upf, ui.nf,
+        ui.up, ui.upf, ui.nf, ui.nc,
         h('span', { class: 'sp' }),
         h('div', { class: 'search' }, icon('search'), search),
         h('button', { class: 'ghost ib', title: 'بارگذاری دوباره', onclick: async () => { try { await api('POST', '/api/reload'); } catch (e) { toast(e.message); } load(); } }, icon('refresh')),
-        ui.viewBtn, ui.trBtn,
+        ui.sortBtn, ui.viewBtn, ui.trBtn,
         h('button', { class: 'ghost ib', title: 'تنظیمات', onclick: settings }, icon('gear')),
         h('button', { class: 'ghost ib', title: 'قفل کردن', onclick: lockNow }, icon('lock'))),
       ui.banner,
@@ -460,7 +500,8 @@
   }
   function applyOffline() {
     const off = isOff();
-    for (const b of [ui.up, ui.upf, ui.nf]) if (b) b.disabled = off;
+    for (const b of [ui.up, ui.upf, ui.nf]) if (b) b.disabled = off || !!S.lock;
+    if (ui.nc) ui.nc.disabled = off;
   }
   async function reconnect() {
     if (reconnecting) return;
@@ -491,11 +532,12 @@
     try {
       if (S.q) {
         const r = await api('GET', '/api/search?q=' + encodeURIComponent(S.q));
-        S.searching = true; S.folders = r.folders; S.files = r.files; S.path = [{ id: 'root', name: '' }];
+        S.searching = true; S.lock = null; S.lockOpen = null; S.folders = r.folders; S.files = r.files; S.path = [{ id: 'root', name: '' }];
       } else {
         const r = await api('GET', '/api/list?folder=' + encodeURIComponent(S.folder));
         S.searching = false; S.folders = r.folders; S.files = r.files; S.path = r.path; S.folder = r.folder;
-        if (r.lock && !r.lock.open) toast('این پوشه یک تاپیک قفل‌دار است؛ در نمای «دفترچه» بازش کن (محتوایش اینجا دیده نمی‌شود)');
+        S.lock = r.lock && !r.lock.open ? { ...r.lock, id: r.lock.id || r.folder } : null;
+        S.lockOpen = r.lock && r.lock.open ? { ...r.lock, id: r.lock.id || r.folder } : null;
       }
       S.status = await api('GET', '/api/state');
     } catch (e) {
@@ -516,10 +558,15 @@
   function renderCrumbs() {
     ui.crumbs.replaceChildren();
     if (S.searching) { ui.crumbs.append(h('span', { text: `نتایج جستجو برای «${S.q}»` })); return; }
+    const lockedNow = S.lockOpen;
     S.path.forEach((p, i) => {
       if (i) ui.crumbs.append(h('span', { class: 'sep' }, icon('chev')));
       ui.crumbs.append(h('button', { onclick: () => go(p.id), ondragover: dragOverFolder, ondragleave: dragLeave, ondrop: (e) => dropOn(e, p.id) }, p.id === 'root' ? 'درایو من' : p.name));
     });
+    if (lockedNow) {
+      const lk = lockedNow;
+      ui.crumbs.append(h('span', { class: 'sp' }), h('button', { class: 'ghost', title: 'این تاپیک قفل‌دار باز است؛ دوباره قفلش کن', onclick: async () => { try { await api('POST', '/api/lock/close', { folder: lk.id }); toast('تاپیک قفل شد'); } catch (e) { if (e.code === 'locked') return showLock(); toast(e.message); } await loadTree(); await load(); } }, icon('lock'), 'قفل کن'));
+    }
   }
   function go(id) { S.folder = id; S.q = ''; const s = document.querySelector('.search input'); if (s) s.value = ''; load(); }
   function renderTree() {
@@ -530,7 +577,7 @@
       const open = onPath.has(f.id);
       const has = kids(f.id).length > 0;
       const n = h('div', { class: 'node' + (f.id === S.folder && !S.searching ? ' cur' : ''), style: `padding-inline-start:${6 + depth * 14}px`, onclick: () => go(f.id), ondragover: dragOverFolder, ondragleave: dragLeave, ondrop: (e) => dropOn(e, f.id) },
-        has ? h('span', { class: 'tg', style: open ? 'transform:rotate(90deg)' : '' }, icon('chev')) : h('span', { class: 'tg' }), icon('folder'), h('span', { class: 'nm', text: f.name }));
+        has ? h('span', { class: 'tg', style: open ? 'transform:rotate(90deg)' : '' }, icon('chev')) : h('span', { class: 'tg' }), icon(f.locked && !f.open ? 'lock' : 'folder'), h('span', { class: 'nm', text: f.name }));
       ui.tree.append(n);
       if (open) kids(f.id).forEach((k) => node(k, depth + 1));
     };
@@ -580,6 +627,17 @@
   }, { rootMargin: '200px' });
 
   function renderMain() {
+    if (S.lock && !S.searching) {
+      // v69: a closed locked topic can be opened right here (same flash + password + Secret Key as in the diary)
+      ui.main.className = '';
+      ui.main.onclick = null;
+      ui.main.oncontextmenu = (e) => e.preventDefault();
+      const lk = S.lock;
+      const node = S.tree.find((x) => x.id === lk.id) || S.path.find((x) => x.id === lk.id) || {};
+      const lctx = { h, api, host, lock: showLock, toast, askText: (t, v) => ask(t, '', v) };
+      ui.main.replaceChildren(window.HDDiary && window.HDDiary.lockPanel ? window.HDDiary.lockPanel(lctx, { id: lk.id, name: node.name || '' }, lk, async () => { await loadTree(); await load(); }) : h('div', { class: 'empty' }, h('b', { text: 'این پوشه یک تاپیک قفل‌دار است' }), 'برای باز کردن به «دفترچه» برو.'));
+      return;
+    }
     const list = items().sort((a, b) => (a.kind !== b.kind ? (a.kind === 'folder' ? -1 : 1) : cmp(a.o, b.o)));
     ui.main.className = S.view === 'list' ? 'list' : '';
     ui.main.replaceChildren();
@@ -588,7 +646,7 @@
       return;
     }
     if (S.view === 'list') {
-      const head = h('div', { class: 'head' }, h('span'), ...[['name', 'نام'], ['size', 'اندازه'], ['date', 'تاریخ']].map(([k, t]) => h('span', { text: t + (S.sort.key === k ? (S.sort.dir > 0 ? ' ▲' : ' ▼') : ''), onclick: () => { S.sort = { key: k, dir: S.sort.key === k ? -S.sort.dir : 1 }; renderMain(); } })));
+      const head = h('div', { class: 'head' }, h('span'), ...[['name', 'نام'], ['size', 'اندازه'], ['date', 'تاریخ']].map(([k, t]) => h('span', { text: t + (S.sort.key === k || (k === 'date' && S.sort.key === 'added') ? (S.sort.dir > 0 ? ' ▲' : ' ▼') : ''), onclick: () => setSort(k) })));
       ui.main.append(head);
     } else {
       ui.main.append(h('div', { class: 'grid' }));
@@ -596,8 +654,8 @@
     const host2 = S.view === 'grid' ? ui.main.firstChild : ui.main;
     for (const it of list) {
       const f = it.o;
-      const k = it.kind === 'folder' ? 'folder' : kindOf(f);
-      const sub = it.kind === 'folder' ? dateText(f.created) : sizeText(f.size);
+      const k = it.kind === 'folder' ? (f.locked && !f.open ? 'lock' : 'folder') : kindOf(f);
+      const sub = S.sort.key === 'date' ? dateText(f.mtime || f.created) : S.sort.key === 'added' ? dateText(f.created || f.mtime) : it.kind === 'folder' ? dateText(f.created) : sizeText(f.size);
       const badge = it.kind === 'file' ? cacheBadge(f) : folderPinBadge(f);
       const el = S.view === 'grid'
         ? h('div', { class: 'item', draggable: true }, h('div', { class: 'th' }, icon(k === 'other' ? 'file' : k)), h('div', { class: 'nmw' }, h('span', { class: 'nm', text: f.name, title: f.name + (f.path ? '\n' + f.path : '') }), badge), h('div', { class: 'meta', text: sub }))
