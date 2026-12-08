@@ -81,7 +81,8 @@ const lastErr = (p) => p.sync.view().lastError;
   assert.strictEqual(pc3.box.data.text, 'v2 newer');
   fs.writeFileSync(F, oldFile); await pc3.sync.run('manual');
   assert.strictEqual(pc3.box.data.text, 'v2 newer'); assert.ok(pc3.sync.view().log.some((e) => /قدیمی‌تر/.test(e.note)));
-  console.log('ok  rollback: an old valid file put back is refused');
+  await pcw.sync.run('manual'); assert.strictEqual(pcw.box.data.text, 'v2 newer');
+  console.log('ok  rollback: an old valid file put back is never taken, and the folder is healed with the newer data');
   // header (hash) tampering
   const hf = JSON.parse(fs.readFileSync(F, 'utf8')); fs.writeFileSync(F, JSON.stringify({ ...hf, hash: 'f'.repeat(32) }));
   await pc3.sync.run('manual');
@@ -103,14 +104,14 @@ const lastErr = (p) => p.sync.view().lastError;
   await other.sync.run('manual');
   assert.strictEqual(other.box.data.text, 'stale edit');
   console.log('ok  a computer that missed updates still writes a counter higher than the file in the folder');
-  // resetSeen: after a restore from an old backup
+  // the two-computers-write-at-once race (last upload wins): the loser's older file is not an error for ever, the folder heals
   const snapshot = fs.readFileSync(F2, 'utf8');
   other.box.data = { text: 'newer' }; await other.sync.run('manual'); await stale.sync.run('manual');
-  fs.writeFileSync(F2, snapshot); await stale.sync.run('manual');
-  assert.ok(stale.sync.view().log.some((e) => /قدیمی‌تر/.test(e.note)));
-  stale.sync.resetSeen(); await stale.sync.run('manual');
-  assert.strictEqual(stale.box.data.text, 'stale edit');
-  console.log('ok  after "accept the server version" the restored backup is taken');
+  fs.writeFileSync(F2, snapshot); await stale.sync.run('manual'); await other.sync.run('manual');
+  assert.strictEqual(stale.box.data.text, 'newer'); assert.strictEqual(other.box.data.text, 'newer');
+  assert.ok(!stale.sync.view().log.some((e) => e.level === 'error' && /قدیمی‌تر/.test(e.note)), 'no permanent error');
+  console.log('ok  lost concurrent write: no permanent error, both computers end with the newer data');
+  stale.sync.resetSeen();
   // two runs at once never overlap
   const [a1, a2] = await Promise.all([stale.sync.run('manual'), stale.sync.run('manual')]);
   assert.ok(a1.busy || a2.busy); console.log('ok  parallel runs: one is turned away (busy)');

@@ -346,12 +346,16 @@ async function syncCat(id, phase) {
 
   // something from the other computer has to be taken
   let rdata;
+  let stale = false;
   let rt = remote.updated; // the time of the other computer's change; v70 files carry it inside the seal
   try {
     const o = open(remote.raw, id);
     rdata = o.data;
     if (remote.raw.enc === 3) {
-      if (o.c < (st.maxC || 0)) throw Object.assign(new Error('rollback'), { rollback: true });
+      // v72: a file OLDER than one this computer has already seen is never taken. It happens when two computers write the same part at the
+      // same moment on a drive without locking (pCloud: the later upload wins) or when somebody puts an old copy back. This computer's own data
+      // goes in again with a higher counter, so the folder heals itself instead of staying in error for ever.
+      if (o.c < (st.maxC || 0)) stale = true;
       if (o.h && o.h !== remote.hash) throw Object.assign(new Error('header'), { header: true });
       if (o.c > (st.maxC || 0)) st.maxC = o.c;
       rt = o.t || rt;
@@ -359,10 +363,15 @@ async function syncCat(id, phase) {
       throw Object.assign(new Error('oldapp'), { oldapp: true }); // a file of the old kind after a newer one was seen
     }
   } catch (e) {
-    if (e && e.rollback) throw new Error('فایل «' + c.label + '» قدیمی‌تر از نسخه‌ای است که قبلاً دیده شده؛ نادیده گرفته شد (برگرداندن فایل به نسخهٔ قدیم)');
     if (e && e.oldapp) throw new Error('فایل «' + c.label + '» را نسخهٔ قدیمی‌تر برنامه نوشته؛ برنامه را روی آن کامپیوتر به‌روز کن');
     if (e && e.header) throw new Error('فایل «' + c.label + '» دستکاری شده؛ نادیده گرفته شد');
     throw new Error('فایل «' + c.label + '» خراب است یا با نسخهٔ دیگری ساخته شده');
+  }
+  if (stale) {
+    writeRemote(id, local, lh);
+    settle(lh, lh);
+    log(id, 'send', 'در پوشه نسخهٔ قدیمی‌تر از نسخهٔ دیده‌شده بود (دو کامپیوتر هم‌زمان نوشتند یا فایل قدیمی برگردانده شد)؛ نادیده گرفته و نسخهٔ این کامپیوتر دوباره نوشته شد', { count: info(local) });
+    return 'send';
   }
   if (c.valid && !c.valid(rdata)) throw new Error('محتوای «' + c.label + '» معتبر نیست؛ دست نخورد');
 
