@@ -5287,7 +5287,7 @@ function syncCats() {
         for (const e of sArr(d.list)) {
           if (!e || !/^[\w-]{1,40}$/.test(String(e.id))) continue;
           const o = map.get(e.id);
-          if (!o || (e.seen || 0) >= (o.seen || 0)) map.set(e.id, { id: e.id, name: String(e.name || '').slice(0, 40), seen: e.seen || 0 });
+          if (!o || (e.seen || 0) >= (o.seen || 0)) map.set(e.id, { id: e.id, name: String(e.name || '').slice(0, 40), seen: e.seen || 0, ver: o && o.ver, build: o && o.build }); // v73: ver/build come from the heartbeat files (sync.js)
         }
         cfg.sync.computers = [...map.values()].filter((x) => x.id !== cfg.sync.deviceId);
         await syncAfterCfg(false);
@@ -5300,6 +5300,8 @@ function syncCats() {
         }
         return { list: [...map.values()] };
       },
+      // v73: only the names decide whether this part changed; the "seen" times now come from the heartbeat files, so they must not cause a send every run
+      view: (d) => ({ list: sArr(d && d.list).map((x) => ({ id: x && x.id, name: x && x.name })).sort((a, b) => String(a.id).localeCompare(String(b.id))) }),
       valid: (d) => d && Array.isArray(d.list),
       count: (d) => sArr(d.list).length
     },
@@ -5854,6 +5856,40 @@ ipcMain.handle('sy:masterShow', (e) => {
   if (!fromSettings(e)) return null;
   const m = masterLoad();
   return m ? { secretKey: m.sk } : null;
+});
+// v74: the reset of this computer from the cloud needs the newest program (the one on GitHub is the reference): old code is exactly what makes a
+// computer wrong. Nothing is reset when GitHub can not be asked.
+const GH_REPO = 'hadializadeh/HadiBrowser';
+const verParts = (v) => String(v || '').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+function verCmp(a, b) {
+  const x = verParts(a); const y = verParts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0 ? -1 : 1; }
+  return 0;
+}
+async function checkLatestOnGitHub() {
+  let tag = '';
+  try {
+    const f = electronNet && electronNet.fetch ? electronNet.fetch.bind(electronNet) : fetch;
+    const res = await f('https://api.github.com/repos/' + GH_REPO + '/releases/latest', { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HadiBrowser' }, signal: AbortSignal.timeout(12000) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    tag = String(((await res.json()) || {}).tag_name || '');
+    if (!tag) throw new Error('no release');
+  } catch (err) {
+    throw new Error('آخرین نسخهٔ برنامه از GitHub پرسیده نشد (' + String((err && err.message) || err).slice(0, 80) + ')؛ بدون این بررسی ریست انجام نمی‌شود. اینترنت (یا فیلترشکن) را بررسی کن');
+  }
+  const latest = tag.replace(/^v/i, '').replace(/(\.0)+$/, '');
+  const mine = String(app.getVersion()).replace(/(\.0)+$/, '');
+  if (verCmp(mine, latest) < 0) throw new Error('نسخهٔ این برنامه ' + mine + ' است ولی آخرین نسخه در GitHub ' + latest + ' است؛ اول برنامه را به‌روز کن (تنظیمات ← درباره)، بعد ریست را بزن');
+}
+ipcMain.handle('sy:reset', async (e, d) => {
+  if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
+  try {
+    const pw = String(d.password || '');
+    const sk = String(d.secretKey || '').trim();
+    const r = await syncLib.resetFromCloud(pw, sk, checkLatestOnGitHub);
+    masterSave(pw, sk);
+    return { ok: true, ...r };
+  } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
 ipcMain.handle('sy:clearLog', (e) => {
   if (!fromSettings(e)) return false;
@@ -6973,6 +7009,24 @@ app.whenReady().then(async () => {
     push: () => (cfg.sync.provider === 'server' ? theServer().push() : []),
     cats: syncCats(),
     onChange: () => {},
+    // v73: the version + build date of this program go into every file header and every line of the sync history, so a difference between the computers is visible
+    app: (() => {
+      let b = '';
+      try { b = String(JSON.parse(fs.readFileSync(path.join(__dirname, 'buildinfo.json'), 'utf8')).buildDate || ''); } catch { /* no build info */ }
+      return { v: String(app.getVersion()).replace(/(\.0)+$/, ''), b };
+    })(),
+    // v73: the other computers (name, version, the real time of their last sync) read from their heartbeat files
+    onDevices: (list) => {
+      const by = new Map(sArr(cfg.sync.computers).filter((x) => x && x.id).map((x) => [x.id, x]));
+      let changed = false;
+      for (const d of list) {
+        if (!d || d.id === cfg.sync.deviceId) continue;
+        const o = by.get(d.id) || {};
+        const n = { id: d.id, name: d.name || o.name || d.id, seen: Math.max(o.seen || 0, d.seen || 0), ver: d.ver, build: d.build };
+        if (!by.has(d.id) || n.seen !== o.seen || n.ver !== o.ver || n.build !== o.build || n.name !== o.name) { by.set(d.id, n); changed = true; }
+      }
+      if (changed) { cfg.sync.computers = [...by.values()]; writeCfg(); }
+    },
     // v57/v58: the key made from the sync password is kept here, encrypted by Windows for this user (the password itself is not in this file).
     // (v57 used safeStorage.encryptBuffer, which does not exist in Electron: nothing was saved and the password was asked again after every restart.)
     loadKey: () => {
