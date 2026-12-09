@@ -739,6 +739,7 @@ let syPoll = null;
 let syBuilt = false;
 function stopSyncPoll() { clearInterval(syPoll); syPoll = null; }
 
+let myApp = { v: '', b: '' };
 function syRenderComputers(c) {
   const box = $('#syComputers');
   if (!box) return;
@@ -746,13 +747,32 @@ function syRenderComputers(c) {
   const rows = [{ id: c.deviceId, name: c.deviceName, me: true, seen: 0 }, ...(c.computers || []).map((x) => ({ ...x, me: false }))];
   for (const r of rows) {
     const d = mk('div', 'syc' + (r.me ? ' me' : ''));
+    const vr = r.me ? { v: myApp.v, b: myApp.b } : { v: r.ver || '', b: r.build || '' };
     d.append(mk('b', '', r.name || r.id), mk('span', 'muted', r.me ? 'این کامپیوتر' : r.seen ? 'آخرین بار دیده شد: ' + syDate(r.seen) : ''));
+    if (vr.v) {
+      const diff = !r.me && myApp.v && (vr.v !== myApp.v || (vr.b && myApp.b && vr.b !== myApp.b));
+      const t = mk('span', 'syver' + (diff ? ' bad' : ''), 'نسخه ' + vr.v + (diff ? (vr.v !== myApp.v ? ' — با این کامپیوتر فرق دارد' : ' — شمارهٔ نسخه یکی است ولی ساختش (' + vr.b + ') فرق دارد') : ''));
+      t.title = vr.b ? 'تاریخ ساخت: ' + vr.b : '';
+      d.append(t);
+    } else if (!r.me) d.append(mk('span', 'syver', 'نسخه: نامشخص'));
     box.append(d);
   }
   if (rows.length === 1) box.append(mk('p', 'hint', 'هنوز کامپیوتر دیگری با این پوشه همگام نشده است.'));
 }
+// the version column: this computer's program, and (receive / merge / errors) the program that wrote the file; red when they differ
+function syVerCell(e) {
+  const td = mk('td', 'syver');
+  if (!e.ver && !e.rver) { td.textContent = '—'; td.title = 'این خط را نسخهٔ قدیمی‌تر از ۷۳ ثبت کرده'; return td; }
+  const diff = !!(e.rver !== undefined && e.ver && (e.rver !== e.ver || (e.rbuild && e.build && e.rbuild !== e.build)));
+  const unknown = e.rver === '';
+  td.textContent = e.rver !== undefined ? (e.rver ? e.rver : '؟') + ' ← ' + (e.ver || '؟') : (e.ver || '');
+  td.title = e.rver !== undefined ? 'نسخهٔ نویسندهٔ فایل ← نسخهٔ این کامپیوتر' + (e.rbuild || e.build ? ' (ساخت: ' + (e.rbuild || '؟') + ' ← ' + (e.build || '؟') + ')' : '') : 'نسخهٔ این کامپیوتر' + (e.build ? ' (ساخت: ' + e.build + ')' : '');
+  if (diff || unknown) td.classList.add('bad');
+  return td;
+}
 function syRender(st) {
   const c = st.cfg;
+  myApp = (st.view && st.view.app) || myApp;
   syRenderComputers(c);
   $('#syOn').checked = !!c.enabled;
   $('#syMoved').hidden = !c.moved;
@@ -814,7 +834,7 @@ function syRender(st) {
   for (const e of v.log) {
     const tr = mk('tr', 'sy-' + e.action);
     tr.append(mk('td', '', syDate(e.t)), mk('td', '', SY_NAMES[e.cat] || e.cat || '—'), mk('td', '', SY_ACTIONS[e.action] || e.action),
-      mk('td', '', e.count !== undefined && e.count !== null ? String(e.count) : ''), mk('td', '', e.device || ''), mk('td', '', e.note || ''));
+      mk('td', '', e.count !== undefined && e.count !== null ? String(e.count) : ''), mk('td', '', e.device || ''), syVerCell(e), mk('td', '', e.note || ''));
     body.append(tr);
   }
 }

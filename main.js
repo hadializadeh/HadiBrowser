@@ -5287,7 +5287,7 @@ function syncCats() {
         for (const e of sArr(d.list)) {
           if (!e || !/^[\w-]{1,40}$/.test(String(e.id))) continue;
           const o = map.get(e.id);
-          if (!o || (e.seen || 0) >= (o.seen || 0)) map.set(e.id, { id: e.id, name: String(e.name || '').slice(0, 40), seen: e.seen || 0 });
+          if (!o || (e.seen || 0) >= (o.seen || 0)) map.set(e.id, { id: e.id, name: String(e.name || '').slice(0, 40), seen: e.seen || 0, ver: o && o.ver, build: o && o.build }); // v73: ver/build come from the heartbeat files (sync.js)
         }
         cfg.sync.computers = [...map.values()].filter((x) => x.id !== cfg.sync.deviceId);
         await syncAfterCfg(false);
@@ -5300,6 +5300,8 @@ function syncCats() {
         }
         return { list: [...map.values()] };
       },
+      // v73: only the names decide whether this part changed; the "seen" times now come from the heartbeat files, so they must not cause a send every run
+      view: (d) => ({ list: sArr(d && d.list).map((x) => ({ id: x && x.id, name: x && x.name })).sort((a, b) => String(a.id).localeCompare(String(b.id))) }),
       valid: (d) => d && Array.isArray(d.list),
       count: (d) => sArr(d.list).length
     },
@@ -6973,6 +6975,24 @@ app.whenReady().then(async () => {
     push: () => (cfg.sync.provider === 'server' ? theServer().push() : []),
     cats: syncCats(),
     onChange: () => {},
+    // v73: the version + build date of this program go into every file header and every line of the sync history, so a difference between the computers is visible
+    app: (() => {
+      let b = '';
+      try { b = String(JSON.parse(fs.readFileSync(path.join(__dirname, 'buildinfo.json'), 'utf8')).buildDate || ''); } catch { /* no build info */ }
+      return { v: String(app.getVersion()).replace(/(\.0)+$/, ''), b };
+    })(),
+    // v73: the other computers (name, version, the real time of their last sync) read from their heartbeat files
+    onDevices: (list) => {
+      const by = new Map(sArr(cfg.sync.computers).filter((x) => x && x.id).map((x) => [x.id, x]));
+      let changed = false;
+      for (const d of list) {
+        if (!d || d.id === cfg.sync.deviceId) continue;
+        const o = by.get(d.id) || {};
+        const n = { id: d.id, name: d.name || o.name || d.id, seen: Math.max(o.seen || 0, d.seen || 0), ver: d.ver, build: d.build };
+        if (!by.has(d.id) || n.seen !== o.seen || n.ver !== o.ver || n.build !== o.build || n.name !== o.name) { by.set(d.id, n); changed = true; }
+      }
+      if (changed) { cfg.sync.computers = [...by.values()]; writeCfg(); }
+    },
     // v57/v58: the key made from the sync password is kept here, encrypted by Windows for this user (the password itself is not in this file).
     // (v57 used safeStorage.encryptBuffer, which does not exist in Electron: nothing was saved and the password was asked again after every restart.)
     loadKey: () => {
