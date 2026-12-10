@@ -366,6 +366,7 @@ class Engine {
     if (!vault.hadIndex) { vault.hadIndex = true; await this.writeVault(vault, keys, useSalt); } // from now on an empty index is never made by accident
     if (remote) await this.prunePins(null).catch(() => {}); // v64: a pinned file that was deleted on another computer
     this.resumePins(); // v64: a pin that was not finished (the engine was closed) goes on
+    this.flushDeletes().catch(() => {}); // v76: posts whose deletion did not finish before (no internet, program closed) are deleted now
     this.log('info', 'unlocked');
     return this.status();
   }
@@ -725,10 +726,58 @@ class Engine {
   async remove(items) {
     const gone = await this.mutate((ix) => ix.remove(items));
     const ids = gone.flatMap((f) => f.parts.map((p) => p.msg));
-    for (const f of gone) this.cacheDrop(f);
+    for (const f of gone) await this.cacheDrop(f);
     await this.pinForget(gone.map((f) => f.id)); // v64: a deleted file is not pinned any more
-    if (ids.length) this.backend.deleteParts(ids).catch((e) => this.log('warn', 'could not delete parts: ' + e.message));
-    return { removed: gone.length };
+    // v76: the posts (parts) are deleted from the storage for real and the answer says so. Before, the call was thrown away (only a log line), so a
+    // failure, a closed program or a lost connection left the post / image in the channel for ever and nobody knew.
+    let pending = 0;
+    let error = '';
+    if (ids.length) {
+      await this.queueDelete(ids);
+      const r = await this.flushDeletes();
+      pending = r.left;
+      error = r.error || '';
+    }
+    return { removed: gone.length, pending, error };
+  }
+  // v76: ids of storage posts that still have to be deleted (the file is already gone from the index). They are kept in the encrypted vault of this
+  // computer, so they are tried again at the next start / the next delete until Telegram has really removed them.
+  pendingDel() {
+    return (this.vault && Array.isArray(this.vault.pendingDel) && this.vault.pendingDel) || [];
+  }
+  async queueDelete(ids) {
+    if (!this.vault || !ids.length) return;
+    const all = new Set(this.pendingDel().map(String));
+    for (const id of ids) all.add(String(id));
+    this.vault.pendingDel = [...all];
+    await this.writeVault(this.vault, this.keys, this.salt);
+  }
+  flushDeletes() {
+    this.flushP = (this.flushP || Promise.resolve()).then(() => this.flushNow(), () => this.flushNow());
+    return this.flushP;
+  }
+  async flushNow() {
+    const left = () => this.pendingDel().length;
+    if (!this.vault || !this.backend || this.offline || !left()) return { left: left(), error: '' };
+    const todo = [...this.pendingDel()];
+    const done = new Set();
+    let error = '';
+    for (let i = 0; i < todo.length; i += 90) {
+      const chunk = todo.slice(i, i + 90);
+      try {
+        await this.backend.deleteParts(chunk);
+        for (const id of chunk) done.add(id);
+      } catch (e) {
+        error = String((e && e.message) || e);
+        this.log('warn', 'could not delete parts (will retry): ' + error);
+        if (e && e.code === 'offline') break;
+      }
+    }
+    if (done.size) {
+      this.vault.pendingDel = this.pendingDel().filter((id) => !done.has(id));
+      await this.writeVault(this.vault, this.keys, this.salt);
+    }
+    return { left: left(), error };
   }
 
   // ---------------------------------------------------------------- diary cards (v67)
@@ -777,15 +826,18 @@ class Engine {
   async cardPurge(ids) {
     this.need();
     let n = 0;
+    let pending = 0;
+    let error = '';
+    const track = (r) => { if (r) { pending = Math.max(pending, r.pending || 0); error = r.error || error; } };
     for (const id of ids) {
-      if (String(id).startsWith('f:')) { await this.remove([{ kind: 'file', id: String(id).slice(2) }]); n++; continue; }
+      if (String(id).startsWith('f:')) { track(await this.remove([{ kind: 'file', id: String(id).slice(2) }])); n++; continue; }
       if (!this.index.d.cards[id]) continue;
       const files = this.index.cardFiles(id);
-      if (files.length) await this.remove(files.map((f) => ({ kind: 'file', id: f.id })));
+      if (files.length) track(await this.remove(files.map((f) => ({ kind: 'file', id: f.id }))));
       await this.mutate((ix) => { delete ix.d.cards[id]; });
       n++;
     }
-    return { removed: n };
+    return { removed: n, pending, error };
   }
   async cardsPurgeTrash() {
     this.need();

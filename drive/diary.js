@@ -314,7 +314,8 @@
     async function purge(cards, after) {
       if (offBlock()) return;
       if (!(await sure('حذف برای همیشه', `${fa.format(cards.length)} کارت با فایل‌های پیوست برای همیشه از درایو حذف می‌شود.`, 'حذف'))) return;
-      await guard(() => api('POST', '/api/card/purge', { ids: cards.map((c) => c.id) }));
+      const r = await guard(() => api('POST', '/api/card/purge', { ids: cards.map((c) => c.id) }));
+      if (r && r.pending) toast(`${fa.format(r.pending)} پست هنوز از تلگرام پاک نشده${r.error ? ' (' + r.error + ')' : ''}؛ خودکار دوباره تلاش می‌شود`);
       after();
     }
     async function trashCard(c) {

@@ -1,7 +1,7 @@
 {
   "name": "hadibrowser",
   "productName": "HadiBrowser",
-  "version": "72.0.0",
+  "version": "79.0.0",
   "description": "HadiBrowser",
   "main": "main.js",
   "scripts": {
@@ -38,6 +38,7 @@
       "crash/**",
       "i18n/**",
       "pwpop/**",
+      "netpop/**",
       "avatars/**",
       "fonts/**",
       "fluent/**",

@@ -284,6 +284,13 @@ body[data-density="comfortable"] .tab { flex-basis: 230px; max-width: 290px; pad
 
 /* v20: number of saved logins of the site on screen, next to the vault icon */
 #vault { position: relative; }
+/* v75: network check icon */
+#net { position: relative; }
+#net.on { color: var(--accent); }
+#netDot { position: absolute; bottom: 5px; inset-inline-end: 5px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--bar, #1c1f25); }
+#netDot.ok { background: var(--ok, #3bb273); }
+#netDot.warn { background: #f2b632; }
+#netDot.bad { background: #e5484d; }
 #pwBadge {
   position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px;
   border-radius: 7px; background: var(--accent); color: #fff; font-size: 10px; line-height: 14px; text-align: center; pointer-events: none;
