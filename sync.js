@@ -44,6 +44,9 @@ let prot = { mode: 'legacy' }; // legacy | protected | locked, decided at the st
 let ensureDir = async () => false; // v55: starts pCloud and waits for the folder
 let pullHook = async () => {}; // server mode: download the files into the local mirror folder before a run
 let pushHook = async () => []; // server mode: upload changed files after a run; returns the names that could not be uploaded (changed on the server meanwhile)
+let appInfo = { v: '', b: '' }; // v73: this program's version + build date, written into every file header and every history line
+let devicesHook = () => {}; // v73: (list of { id, name, seen, ver, build }) the other computers, read from their heartbeat files
+let lastBeat = 0;
 let loadCreds = () => null; // v58: () => { password, secretKey } | null  (main.js keeps them encrypted by Windows, on this computer only)
 
 const stateFile = () => path.join(userData, 'sync-state.json');
@@ -110,6 +113,14 @@ function open(f, id) {
   return { data: j, c: 0, t: 0, h: '' };
 }
 
+// v73: the version of the program that wrote a file. It sits OUTSIDE the seal (so it can be shown even when the file can not be opened,
+// which is exactly when it is needed): it is for showing only, nothing is decided by it.
+function cleanApp(a) {
+  if (!a || typeof a !== 'object') return { v: '', b: '' };
+  return { v: String(a.v || '').slice(0, 20), b: String(a.b || '').slice(0, 12) };
+}
+const verText = (a) => (a && a.v ? a.v + (a.b ? ' (' + a.b + ')' : '') : 'نامشخص (نسخهٔ قدیمی‌تر از ۷۳)');
+
 const remoteDir = () => path.join(String(getCfg().dir || ''), SUBDIR);
 const remoteFile = (id) => path.join(remoteDir(), id + '.hsync');
 
@@ -123,7 +134,7 @@ function readRemote(id) {
     throw new Error('فایل همگام‌سازی خوانده نشد (شاید هنوز کامل دانلود نشده)');
   }
   if (!j || j.format !== FORMAT || j.cat !== id) throw new Error('فایل همگام‌سازی معتبر نیست');
-  return { hash: j.hash, updated: j.updated || 0, device: j.device || {}, raw: j };
+  return { hash: j.hash, updated: j.updated || 0, device: j.device || {}, app: cleanApp(j.app), raw: j };
 }
 function writeRemote(id, data, hash) {
   const c = getCfg();
@@ -136,7 +147,7 @@ function writeRemote(id, data, hash) {
   } catch { /* no file / not readable: the counter of this computer is used */ }
   const cnt = seen + 1;
   const now = Date.now();
-  const body = JSON.stringify({ format: FORMAT, v: 1, cat: id, hash, updated: Date.now(), device: { id: c.deviceId, name: c.deviceName }, ...seal(data, id, { c: cnt, t: now, h: hash }) });
+  const body = JSON.stringify({ format: FORMAT, v: 1, cat: id, hash, updated: Date.now(), device: { id: c.deviceId, name: c.deviceName }, app: appInfo, ...seal(data, id, { c: cnt, t: now, h: hash }) });
   fs.mkdirSync(remoteDir(), { recursive: true });
   const f = remoteFile(id);
   try {
@@ -291,7 +302,8 @@ function keepCopy(id, data) {
 
 function log(cat, action, note, extra) {
   const c = getCfg();
-  state.log.push({ t: Date.now(), cat, action, note: note || '', device: (extra && extra.device) || c.deviceName || '', count: extra && extra.count !== undefined ? extra.count : undefined });
+  // ver = this computer's program; rver = the program that wrote the file that was read (receive / merge / errors about a file)
+  state.log.push({ t: Date.now(), cat, action, note: note || '', device: (extra && extra.device) || c.deviceName || '', count: extra && extra.count !== undefined ? extra.count : undefined, ver: appInfo.v, build: appInfo.b, rver: extra && extra.rapp ? extra.rapp.v : undefined, rbuild: extra && extra.rapp ? extra.rapp.b : undefined });
 }
 
 // ---- one part
@@ -336,7 +348,7 @@ async function syncCat(id, phase) {
     log(id, 'send', '', { count: info(local) });
     return 'send';
   }
-  const dev = { device: remote.device && remote.device.name };
+  const dev = { device: remote.device && remote.device.name, rapp: remote.app };
   if (localChanged && !remoteChanged) {
     writeRemote(id, local, lh);
     settle(lh, lh);
@@ -347,6 +359,7 @@ async function syncCat(id, phase) {
   // something from the other computer has to be taken
   let rdata;
   let stale = false;
+  let legacy = false;
   let rt = remote.updated; // the time of the other computer's change; v70 files carry it inside the seal
   try {
     const o = open(remote.raw, id);
@@ -360,20 +373,36 @@ async function syncCat(id, phase) {
       if (o.c > (st.maxC || 0)) st.maxC = o.c;
       rt = o.t || rt;
     } else if ((st.maxC || 0) > 0) {
-      throw Object.assign(new Error('oldapp'), { oldapp: true }); // a file of the old kind after a newer one was seen
+      // v80: a file of the old kind (enc 2, written by a program older than v70/v73) after a newer one was seen. For a part that CAN be
+      // merged (history, cookies ...) the two are united and the folder gets the new kind of file, instead of the same error every minute
+      // for ever. Parts that cannot be merged keep the error (taking or overwriting them could lose data).
+      if (c.merge) legacy = true;
+      else throw Object.assign(new Error('oldapp'), { oldapp: true });
     }
   } catch (e) {
-    if (e && e.oldapp) throw new Error('فایل «' + c.label + '» را نسخهٔ قدیمی‌تر برنامه نوشته؛ برنامه را روی آن کامپیوتر به‌روز کن');
-    if (e && e.header) throw new Error('فایل «' + c.label + '» دستکاری شده؛ نادیده گرفته شد');
-    throw new Error('فایل «' + c.label + '» خراب است یا با نسخهٔ دیگری ساخته شده');
+    if (e && e.oldapp) throw Object.assign(new Error('فایل «' + c.label + '» را برنامهٔ نسخهٔ ' + verText(remote.app) + ' نوشته (این کامپیوتر: ' + verText(appInfo) + ')؛ اگر نسخه‌ها فرق دارند برنامه را روی کامپیوتر قدیمی‌تر به‌روز کن، اگر یکی‌اند یعنی ابر یک فایل قدیمی را نشان می‌دهد'), { rapp: remote.app });
+    if (e && e.header) throw Object.assign(new Error('فایل «' + c.label + '» دستکاری شده؛ نادیده گرفته شد'), { rapp: remote.app });
+    throw Object.assign(new Error('فایل «' + c.label + '» خراب است یا با نسخهٔ دیگری ساخته شده (نسخهٔ نویسنده: ' + verText(remote.app) + '؛ این کامپیوتر: ' + verText(appInfo) + ')'), { rapp: remote.app });
   }
   if (stale) {
     writeRemote(id, local, lh);
     settle(lh, lh);
-    log(id, 'send', 'در پوشه نسخهٔ قدیمی‌تر از نسخهٔ دیده‌شده بود (دو کامپیوتر هم‌زمان نوشتند یا فایل قدیمی برگردانده شد)؛ نادیده گرفته و نسخهٔ این کامپیوتر دوباره نوشته شد', { count: info(local) });
+    log(id, 'send', 'فایل داخل پوشه از فایلی که قبلاً دیده شده قدیمی‌تر بود (دو کامپیوتر هم‌زمان نوشتند، یا ابر هنوز فایل قبلی را نشان می‌داد، یا فایل قدیمی برگردانده شد)؛ نادیده گرفته و نسخهٔ این کامپیوتر دوباره نوشته شد. نسخهٔ نویسندهٔ فایل: ' + verText(remote.app), { count: info(local), rapp: remote.app });
     return 'send';
   }
   if (c.valid && !c.valid(rdata)) throw new Error('محتوای «' + c.label + '» معتبر نیست؛ دست نخورد');
+
+  if (legacy) {
+    const merged = c.merge(local, rdata);
+    if (c.keepCopy !== false) keepCopy(id, local);
+    await c.apply(merged);
+    const after = await c.get();
+    const ah = hashOf(id, after);
+    writeRemote(id, after, ah);
+    settle(ah, ah);
+    log(id, 'merge', 'فایل ابر قدیمی (برنامهٔ قبل از ۷۳) بود؛ ادغام و به قالب جدید تبدیل شد', { ...dev, count: info(after) });
+    return 'merge';
+  }
 
   if (!localChanged) {
     if (c.keepCopy !== false) keepCopy(id, local);
@@ -427,6 +456,48 @@ async function autoUnlock() {
   } catch { autoBad = sig; /* wrong or incomplete: stays locked, the settings page asks */ }
 }
 let autoBad = '';
+
+// v73: "last seen" of the computers. Before, it was kept inside the sealed 'computers' part and only changed once a day (to midnight), so the hour
+// never moved. Now every computer writes its own small sealed file dev-<id>.json (name, version, time) at every run (at most every 4 minutes) and
+// reads the files of the others; the time is the real time of the other computer's last sync.
+const BEAT_EVERY = 4 * 60 * 1000;
+const beatFile = (id) => path.join(remoteDir(), 'dev-' + id + '.json');
+async function heartbeat(force) {
+  const c = getCfg();
+  if (!c.deviceId || !/^[\w-]{1,40}$/.test(String(c.deviceId))) return;
+  if (!(prot.mode === 'protected' && keyV2)) return;
+  const now = Date.now();
+  if (force || now - lastBeat >= BEAT_EVERY) {
+    const cat = 'dev-' + c.deviceId;
+    const body = JSON.stringify({ format: FORMAT, v: 1, cat, updated: now, app: appInfo, ...seal({ id: c.deviceId, name: c.deviceName, t: now, ver: appInfo.v, build: appInfo.b }, cat, { c: 0, t: now, h: '' }) });
+    fs.mkdirSync(remoteDir(), { recursive: true });
+    const f = beatFile(c.deviceId);
+    try {
+      fs.writeFileSync(f + '.tmp', body);
+      fs.renameSync(f + '.tmp', f);
+    } catch {
+      fs.writeFileSync(f, body);
+      try { fs.rmSync(f + '.tmp', { force: true }); } catch { /* ignore */ }
+    }
+    lastBeat = now;
+  }
+  const list = [];
+  let names = [];
+  try { names = fs.readdirSync(remoteDir()).filter((n) => /^dev-[\w-]{1,40}\.json$/.test(n)); } catch { return; }
+  for (const n of names) {
+    const id = n.slice(4, -5);
+    if (id === c.deviceId) continue;
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(remoteDir(), n), 'utf8'));
+      if (!j || j.format !== FORMAT || j.cat !== 'dev-' + id) continue;
+      const o = open(j, 'dev-' + id);
+      const d = o.data || {};
+      if (d.id !== id || !(d.t > 0) || d.t > now + 10 * 60 * 1000) continue; // a time in the future (wrong clock) is not taken
+      list.push({ id, name: String(d.name || '').slice(0, 40), seen: d.t, ver: String(d.ver || '').slice(0, 20), build: String(d.build || '').slice(0, 12) });
+    } catch { /* not complete yet / not readable: the next run */ }
+  }
+  if (list.length) devicesHook(list);
+}
 
 async function run(reason, opts) {
   opts = opts || {};
@@ -515,9 +586,12 @@ async function runLocked(reason, opts, cfg) {
         if (done[r] !== undefined) done[r]++;
       } catch (e) {
         errors++;
-        log(id, 'error', String((e && e.message) || e));
+        log(id, 'error', String((e && e.message) || e), { rapp: e && e.rapp });
       }
     }
+    try {
+      await heartbeat(reason === 'start' || reason === 'quit' || reason === 'manual');
+    } catch { /* only for the list of computers */ }
     try {
       for (const name of (await pushHook()) || []) {
         // changed on the server meanwhile: this computer's version was not stored. Mark the part as changed on both sides, so the next run merges.
@@ -543,6 +617,81 @@ async function runLocked(reason, opts, cfg) {
     saveState();
   }
   return { ok: !errors, ...done, errors };
+}
+
+// v74: RESET of this computer from the cloud. For a computer that is in a bad state (stuck errors, wrong data): after the password + Secret Key are
+// typed (and after `checkLatest` has confirmed that this program is the newest one on GitHub), every enabled part that exists in the cloud folder REPLACES
+// what this computer has (apply() of every part is "take this", the same call that is used when a file is received), and the memory of the sync
+// (hashes, counters) starts from zero. A safety copy of each replaced part goes to sync-backup (last 3). A part that is NOT in the cloud keeps what
+// this computer has (nothing is wiped when there is nothing to read back) and is sent by the normal run that follows.
+async function resetFromCloud(password, secretKey, checkLatest) {
+  const cfg = getCfg();
+  if (!cfg.dir || !fs.existsSync(cfg.dir)) throw new Error('پوشهٔ همگام‌سازی پیدا نشد؛ pCloud باز و وصل است؟');
+  if (running) throw new Error('همگام‌سازی در حال اجراست؛ چند لحظه بعد دوباره امتحان کن');
+  running = true;
+  onChange();
+  try {
+    if (checkLatest) await checkLatest(); // throws when this program is not the newest one (or GitHub can not be asked)
+    try { await pullHook(); } catch (e) { throw new Error('سرور در دسترس نیست: ' + String((e && e.message) || e)); }
+    const ki = readKeyInfo();
+    if (!ki) throw new Error('در این پوشه رمزی تنظیم نشده؛ چیزی برای خواندن نیست');
+    let k;
+    try {
+      k = await strong.derive(password, Buffer.from(ki.salt, 'base64'), secretKey);
+    } catch (e) {
+      if (e.code) throw e;
+      throw new Error('پسورد یا Secret Key درست نیست');
+    }
+    if (!checkOk(ki, k)) throw new Error('پسورد یا Secret Key درست نیست');
+    keyV2 = k;
+    storeKey(k);
+    prot = { mode: 'protected' };
+    autoBad = '';
+    // read everything first: nothing is replaced unless the cloud files are really readable
+    const plan = [];
+    const out = { applied: 0, kept: 0, errors: 0 };
+    for (const id of Object.keys(cats)) {
+      if (cfg.cats && cfg.cats[id] === false) continue;
+      try {
+        const remote = readRemote(id);
+        if (!remote) { out.kept++; log(id, 'reset', 'در ابر نبود؛ نسخهٔ همین کامپیوتر ماند و ارسال می‌شود'); continue; }
+        const o = open(remote.raw, id);
+        if (cats[id].valid && !cats[id].valid(o.data)) throw new Error('محتوای «' + cats[id].label + '» در ابر معتبر نیست');
+        plan.push({ id, remote, o });
+      } catch (e) {
+        out.errors++;
+        log(id, 'error', 'ریست: ' + String((e && e.message) || e) + ' (این بخش دست نخورد)', { rapp: e && e.rapp });
+      }
+    }
+    state.cats = {}; // forget every hash and counter: from now on the cloud is the truth
+    for (const { id, remote, o } of plan) {
+      const c = cats[id];
+      const st = state.cats[id] = { local: '', remote: '', changedAt: 0 };
+      try {
+        const cur = await c.get();
+        if (c.keepCopy !== false && cur !== null && cur !== undefined) keepCopy(id, cur);
+        await c.apply(o.data);
+        st.local = hashOf(id, await c.get());
+        st.remote = remote.hash;
+        st.maxC = o.c || 0;
+        out.applied++;
+        log(id, 'reset', 'نسخهٔ ابر جای اطلاعات این کامپیوتر آمد', { device: remote.device && remote.device.name, rapp: remote.app, count: c.count ? c.count(o.data) : undefined });
+      } catch (e) {
+        out.errors++;
+        delete state.cats[id];
+        log(id, 'error', 'ریست: ' + String((e && e.message) || e));
+      }
+    }
+    state.lastRun = Date.now();
+    if (!out.errors) { state.lastOk = state.lastRun; state.lastError = ''; } else state.lastError = 'ریست کامل نشد (تاریخچهٔ همگام‌سازی را ببین)';
+    try { await heartbeat(true); } catch { /* only the list of computers */ }
+    return out;
+  } finally {
+    running = false;
+    saveState();
+    onChange();
+    schedule(2000); // the normal run: sends the parts that were not in the cloud
+  }
 }
 
 // after a server was restored from an old backup every computer would refuse its files as "older than seen": this forgets what was seen
@@ -576,6 +725,8 @@ function init(o) {
   ensureDir = o.ensureDir || (async () => false);
   loadKey = o.loadKey || (() => null);
   loadCreds = o.loadCreds || (() => null);
+  appInfo = cleanApp(o.app);
+  devicesHook = o.onDevices || (() => {});
   pullHook = o.pull || (async () => {});
   pushHook = o.push || (async () => []);
   storeKey = o.storeKey || (() => {});
@@ -591,6 +742,7 @@ function view() {
     lastError: state.lastError,
     log: state.log.slice(-120).reverse(),
     protection: protectionView(),
+    app: appInfo,
     cats: Object.keys(cats).map((id) => ({ id, label: cats[id].label, hint: cats[id].hint || '' }))
   };
 }
@@ -601,4 +753,4 @@ function clearLog() {
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r({ ok: false, timeout: true }), ms))]);
 
-module.exports = { resetSeen, init, run, autoUnlock, schedule, restartTimer, view, clearLog, withTimeout, SUBDIR, setPassword, joinPassword, forgetKey };
+module.exports = { resetFromCloud, resetSeen, init, run, autoUnlock, schedule, restartTimer, view, clearLog, withTimeout, SUBDIR, setPassword, joinPassword, forgetKey };

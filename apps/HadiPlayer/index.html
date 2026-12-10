@@ -59,6 +59,15 @@ h1{margin:0;font-size:22px;font-weight:800;flex:1;direction:ltr;text-align:right
 .it .nn{width:34px;text-align:center;color:var(--sub);font-size:13px;flex:none}
 .it .info{flex:1;min-width:0}.done{color:var(--or)}
 /* mini */
+/* v81 stats */
+.stx{padding:0 2px 20px}.sty{display:flex;gap:8px;flex-wrap:wrap;padding:6px 0 4px}
+.stm{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px}
+.mrow{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:var(--card);text-align:start;font-size:13px;min-width:0}
+.mrow.on{background:var(--card2);outline:1px solid var(--or)}.mrow .mn{color:var(--sub);width:62px;flex:none}.mrow .mt2{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:right}.mrow .dim{color:var(--sub);direction:rtl}.mrow b{color:var(--or2);flex:none}
+.strow{display:flex;align-items:center;gap:12px;padding:9px 6px;border-radius:12px}.strow[data-p]{cursor:pointer}.strow[data-p]:hover{background:var(--card)}
+.strow .rk{width:30px;text-align:center;color:var(--sub);font-weight:800;flex:none}.strow .sti{flex:1;min-width:0}.strow .nm{-webkit-line-clamp:1;direction:ltr;text-align:right}
+.strow .bar{height:5px;border-radius:3px;background:var(--card2);margin-top:6px;overflow:hidden}.strow .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--or2),var(--or));border-radius:3px;margin-inline-start:auto}
+.strow .cnt{color:var(--or2);flex:none;min-width:34px;text-align:center}
 #mini{order:5;position:relative;flex:none;background:#1e1e20;border-top:1px solid #333;padding:8px 14px;display:none;align-items:center;gap:12px;cursor:pointer}#toast{position:fixed;inset-inline:0;bottom:90px;margin:0 auto;width:max-content;max-width:90%;background:#2a2a2d;border:1px solid #444;padding:9px 18px;border-radius:20px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:60}#nav{order:6;flex:none;display:flex;background:#161618;border-top:1px solid #2a2a2d;padding-bottom:env(safe-area-inset-bottom)}#nav button{flex:1;padding:9px 0 8px;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:var(--sub)}#nav button.on{color:var(--or)}
 #mini .cov{width:46px;height:46px;border-radius:10px}#mini .info{flex:1;min-width:0}
 #mini .pg{position:absolute;top:-2px;inset-inline:0;height:2px;background:#333}#mini .pg i{display:block;height:100%;background:var(--or);width:0}
@@ -211,6 +220,7 @@ input[type=range]{width:100%;accent-color:var(--or);direction:ltr;height:28px;ma
 <nav id="nav">
   <button data-t="music"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z"/></svg>موزیک</button>
   <button data-t="player"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5v-9l7 4.5-7 4.5z"/></svg>پلیر</button>
+  <button data-t="stats"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M4 20h3V10H4v10zm6.5 0h3V4h-3v16zM17 20h3v-7h-3v7z"/></svg>آمار</button>
   <button data-t="podcast"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>پادکست</button>
 </nav>
 <script>
@@ -233,9 +243,44 @@ let plays={};try{plays=JSON.parse(localStorage.getItem('hadipod:plays')||'{}')}c
 const savePlays=()=>{try{localStorage.setItem('hadipod:plays',JSON.stringify(plays))}catch(e){}};
 const nPlays=it=>plays[it.id]||0;
 const faN=n=>Number(n).toLocaleString('fa');
-const playsTxt=it=>{const n=nPlays(it);return n?faN(n)+' بار پخش':'هنوز پخش نشده'};
-let counted=false;
-function bump(){if(cur<0||counted)return;counted=true;const it=items[cur];plays[it.id]=nPlays(it)+1;savePlays();const e=$('#fpl');if(e)e.textContent=playsTxt(it)}
+const playsTxt=it=>{if(it.kind!=='music')return '';const n=nPlays(it);return n?faN(n)+' بار پخش':'هنوز پخش نشده'};
+let counted=false,heard=0,lastT=0; // v83: ONLY music is counted (podcasts never), and only when MORE than 70% of it was really heard (seeking forward does not count)
+const heardEnough=it=>{const d=m.duration||0;return d>0&&isFinite(d)&&heard>d*0.7};
+function bump(){if(cur<0||counted)return;const it=items[cur];if(it.kind!=='music')return;counted=true;plays[it.id]=nPlays(it)+1;savePlays();const e=$('#fpl');if(e)e.textContent=playsTxt(it);recPlay(it)}
+/* v81: statistics per Persian month: {songs:{id:{n,a,m:{'YYYY-MM':{device:count}}}}}; the browser keeps it (and syncs it), a phone / PWA keeps it here */
+const HP=window.hplays||null;
+const jym=d=>{const p=new Intl.DateTimeFormat('en-US-u-ca-persian-nu-latn',{year:'numeric',month:'numeric'}).formatToParts(d);return String(p.find(x=>x.type==='year').value).padStart(4,'0')+'-'+String(p.find(x=>x.type==='month').value).padStart(2,'0')};
+const lsGet=()=>{try{return JSON.parse(localStorage.getItem('hadipod:plays2')||'null')||{v:1,songs:{}}}catch(e){return {v:1,songs:{}}}};
+function recPlay(it){if(it.kind!=='music')return;const t=meta.get(it.id)||{},rec={id:it.id,name:t.t||cln(it.name),artist:t.a||'',ym:jym(new Date())};
+  if(HP){HP.add(rec).catch(()=>{});return}
+  const d=lsGet(),s=d.songs[rec.id]||(d.songs[rec.id]={n:'',a:'',m:{}});s.n=rec.name;s.a=rec.artist;const x=s.m[rec.ym]||(s.m[rec.ym]={});x.local=(x.local||0)+1;try{localStorage.setItem('hadipod:plays2',JSON.stringify(d))}catch(e){}}
+async function migrateOld(){if(!HP||localStorage.getItem('hadipod:plays-mig'))return;const L=[];for(const id of Object.keys(plays)){const n=plays[id];if(!(n>0))continue;const it=items.find(x=>x.id===id);if(it&&it.kind!=='music')continue;const t=(it&&meta.get(id))||{};L.push({id,count:n,name:t.t||(it?cln(it.name):cln(id.split('/').pop())),artist:t.a||''})}
+  try{await HP.addOld(L);localStorage.setItem('hadipod:plays-mig','1')}catch(e){}}
+const MN=['فروردین','اردیبهشت','خرداد','تیر','مرداد','شهریور','مهر','آبان','آذر','دی','بهمن','اسفند'];
+const fd=n=>String(n).replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
+let SY=0,SM=-1;   // selected Persian year; month 1..12, 0 = whole year, -1 = auto (this month)
+async function statsData(){return HP?(await HP.get().catch(()=>null))||{songs:{}}:lsGet()}
+const sumM=o=>Object.values(o||{}).reduce((a,b)=>a+b,0);
+async function renderStats(){
+  const A=$('#app'),D=await statsData(),cy=jym(new Date()),curY=+cy.slice(0,4),curM=+cy.slice(5);
+  if(!SY)SY=curY;if(SM===-1)SM=curM;
+  const yrs=new Set([curY]);let all=0;
+  for(const id in D.songs)for(const ym in D.songs[id].m){if(ym!=='old')yrs.add(+ym.slice(0,4));all+=sumM(D.songs[id].m[ym])}
+  if(!all){A.innerHTML='<div class="empty">هنوز آماری ثبت نشده است.<br>هر آهنگ وقتی بیشتر از ۷۰٪ آن واقعاً گوش داده شود یک پخش حساب می‌شود.</div>';return}
+  const top=(pred)=>{const r=[];for(const id in D.songs){const s=D.songs[id];let n=0;for(const ym in s.m)if(pred(ym))n+=sumM(s.m[ym]);if(n>0)r.push({id,n,name:s.n||cln(id.split('/').pop()),art:s.a||''})}return r.sort((a,b)=>b.n-a.n||a.name.localeCompare(b.name,'fa'))};
+  const pk=m=>SY+'-'+String(m).padStart(2,'0');
+  let h='<div class="stx"><div class="sty">'+[...yrs].sort((a,b)=>b-a).map(y=>'<button class="chip'+(y===SY?' on':'')+'" data-sy="'+y+'">'+fd(y)+'</button>').join('')+'<button class="chip'+(SY===-1?' on':'')+'" data-sy="-1">همه‌ی زمان‌ها</button></div>';
+  if(SY!==-1){h+='<div class="sty">'+MN.map((n,i)=>'<button class="chip'+(SM===i+1?' on':'')+'" data-sm="'+(i+1)+'">'+n+'</button>').join('')+'<button class="chip'+(SM===0?' on':'')+'" data-sm="0">کل سال</button></div>'}
+  const pred=SY===-1?()=>true:SM===0?ym=>ym.slice(0,4)===String(SY):ym=>ym===pk(SM);
+  const L=top(pred),mx=L.length?L[0].n:1,tot=L.reduce((a,b)=>a+b.n,0);
+  h+='<div class="sec"><span>'+(SY===-1?'همه‌ی زمان‌ها':SM===0?'سال '+fd(SY):MN[SM-1]+' '+fd(SY))+' · '+fd(tot)+' پخش · '+fd(L.length)+' آهنگ</span></div>';
+  if(!L.length)h+='<div class="empty">در این ماه آهنگی پخش نشده است.</div>';
+  L.slice(0,200).forEach((r,i)=>{const k=items.findIndex(x=>x.id===r.id);h+='<div class="strow'+(k>=0?'" data-p="'+k:'')+'"><span class="rk">'+fd(i+1)+'</span><div class="sti"><div class="nm">'+esc(r.art?r.art+' – '+r.name:r.name)+'</div><div class="bar"><i style="width:'+Math.max(3,r.n/mx*100)+'%"></i></div></div><b class="cnt">'+fd(r.n)+'</b></div>'});
+  if(SY!==-1){h+='<div class="sec" style="margin-top:14px"><span>برترین آهنگ هر ماه ('+fd(SY)+')</span></div><div class="stm">';
+    for(let m=1;m<=12;m++){const t=top(ym=>ym===pk(m))[0];h+='<button class="mrow'+(SM===m?' on':'')+'" data-sm="'+m+'"><span class="mn">'+MN[m-1]+'</span>'+(t?'<span class="mt2">'+esc(t.name)+'</span><b>'+fd(t.n)+'</b>':'<span class="mt2 dim">—</span>')+'</button>'}
+    h+='</div>'}
+  A.innerHTML=h+'</div>'}
+document.addEventListener('click',e=>{const y=e.target.closest('[data-sy]'),m=e.target.closest('[data-sm]');if(y){SY=+y.dataset.sy;if(SY!==-1&&SM<0)SM=0;renderStats()}else if(m){SM=+m.dataset.sm;renderStats()}});
 let S={shuf:false,rep:1,vol:1,least:false,srvKind:'podcast'};try{Object.assign(S,JSON.parse(localStorage.getItem('hadipod:set')||'{}'))}catch(e){}
 const saveS=()=>{try{localStorage.setItem('hadipod:set',JSON.stringify(S))}catch(e){}};
 const saveState=()=>{try{localStorage.setItem('hadipod:state',JSON.stringify(state))}catch(e){}};
@@ -516,7 +561,7 @@ function build(raw,cv,force){
   cur=items.findIndex(x=>x.id===curId);
   const sig=items.map(x=>x.id).join('\n');
   if(sig!==lastSig||force){lastSig=sig;render()}
-  covers();tagAll();restoreLast();
+  covers();tagAll();restoreLast();migrateOld();
 }
 const cvRows=s=>document.querySelectorAll('[data-cv="'+s.i+'"]');
 function applyCover(s){cvRows(s).forEach(e=>{e.style.cssText=bg(s);e.innerHTML=e.dataset.tg||''});if(cur>=0&&items[cur].sh===s)setArt()}
@@ -653,7 +698,7 @@ const artName=k=>{if(k===UNK)return'بدون نام خواننده';const a=arti
 const title=it=>disp(it);
 function epRow(it,i){
   const s=gs(it),st=s?(s.done?'done':s.t>3?'prog':'new'):'new',pod=it.kind==='podcast',now=i===cur;
-  return `<div class="it ${now?'cur':''}" data-p="${i}"><div class="cov" data-cv="${it.sh.i}" style="${bg(it.sh)}">${it.sh.cover?'':ico(it.kind)}</div><div class="info"><div class="nm">${esc(title(it))}</div><div class="mt">${now&&!m.paused?'<span class="done">▶ در حال پخش</span>':st==='done'?'<span class="done">✓ پخش شد</span>':st==='prog'?`<div class="bar"><i style="width:${pct(s)}%"></i></div><span>${fmt(s.d-s.t)} مانده</span>`:`<span>${s&&s.d?fmt(s.d):(it.video?'ویدئو':pod?'قسمت جدید':'')}</span>`}<span class="pc">${nPlays(it)?'· '+faN(nPlays(it))+' بار':'· ۰ بار'}</span></div></div></div>`;
+  return `<div class="it ${now?'cur':''}" data-p="${i}"><div class="cov" data-cv="${it.sh.i}" style="${bg(it.sh)}">${it.sh.cover?'':ico(it.kind)}</div><div class="info"><div class="nm">${esc(title(it))}</div><div class="mt">${now&&!m.paused?'<span class="done">▶ در حال پخش</span>':st==='done'?'<span class="done">✓ پخش شد</span>':st==='prog'?`<div class="bar"><i style="width:${pct(s)}%"></i></div><span>${fmt(s.d-s.t)} مانده</span>`:`<span>${s&&s.d?fmt(s.d):(it.video?'ویدئو':pod?'قسمت جدید':'')}</span>`}<span class="pc">${pod?'':nPlays(it)?'· '+faN(nPlays(it))+' بار':'· ۰ بار'}</span></div></div></div>`;
 }
 function setTab(t){tab=t;render();if(t!=='player')$('#app').scrollTop=0}
 function render(){
@@ -662,12 +707,13 @@ function render(){
   $('#full').classList.toggle('show',pl);A.style.display=pl?'none':'block';
   $('#mini').style.display=(!pl&&cur>=0)?'flex':'none';
   // v3: search box (music + podcast) and singers (music)
-  {const T=$('#tools'),on=!pl;T.classList.toggle('show',on);document.body.classList.toggle('tmus',tab==='music');
+  {const T=$('#tools'),on=!pl&&tab!=='stats';T.classList.toggle('show',on);document.body.classList.toggle('tmus',tab==='music');
    $('#q').placeholder=tab==='music'?'جستجوی آهنگ یا خواننده…':'جستجوی قسمت…';
    $('#sgb').hidden=tab!=='music';
    const c=$('#sgc');c.hidden=!(tab==='music'&&ART);if(!c.hidden)c.textContent='خواننده: '+artName(ART)+'  ×';
    if(tab!=='music'&&sgOpen)sgShow(false);else if(sgOpen&&tab==='music')sgRender()}
   if(pl)return;
+  if(tab==='stats'){renderStats();return}
   const k=tab,nm=k==='music'?'موزیک':'پادکست',L0=[],L=[];items.forEach((it,i)=>{if(it.kind===k){L0.push(i);if(itemMatches(it,k==='music'))L.push(i)}});
   if(!L0.length){A.innerHTML=`<div class="empty">${roots.length||srvOn?'در پوشه‌ی '+nm+' فایلی پیدا نشد.':'هنوز پوشه‌ی '+nm+' اضافه نشده است.'}<br><button class="btn" data-add2="${k}">+ پوشه ${nm}</button></div>`;return}
   if(!L.length){A.innerHTML=`<div class="empty">چیزی پیدا نشد.${ART||Q?'<br><button class="btn g" data-clr="1">پاک کردن جستجو و فیلتر</button>':''}</div>`;return}
@@ -733,7 +779,7 @@ async function load_track(i,auto){
   }
   if(my!==loadSeq){if(!it.url&&src)URL.revokeObjectURL(src);return}  // v3: a newer choice was made while this file was opening: it wins
   if(burl)URL.revokeObjectURL(burl);burl=it.url?null:src;
-  cur=i;curId=it.id;counted=false;curCover=null;curLyr=null;setLyr();if(!histBack)remember(it.id);histBack=false;
+  cur=i;curId=it.id;counted=false;heard=0;lastT=0;curCover=null;curLyr=null;setLyr();if(!histBack)remember(it.id);histBack=false;
   const pod=it.kind==='podcast',s=gs(it),startAt=pod&&s&&!s.done&&s.t>3?s.t:(!pod&&s&&s.t>3&&!s.done&&it.id===localStorage.getItem('hadipod:last')?s.t:0);
   m.src=src;
   m.onloadedmetadata=()=>{if(startAt&&startAt<m.duration-3)m.currentTime=startAt;state[it.id]=Object.assign(state[it.id]||{},{d:m.duration});saveState();ui()};
@@ -789,12 +835,13 @@ function persist(){
   if(cur<0)return;const it=items[cur],d=m.duration;if(!d||!isFinite(d))return;
   const t=m.currentTime;state[it.id]={t,d,done:t>d-5,ts:Date.now()};saveState();
 }
-m.addEventListener('timeupdate',()=>{ui();if(!counted&&!m.paused&&cur>=0){const d=m.duration||0;if(m.currentTime>=Math.min(30,d?d/2:30))bump()}const n=Date.now();if(n-lastSave>2000){lastSave=n;persist()}});
+m.addEventListener('timeupdate',()=>{ui();if(!m.paused&&cur>=0){const dt=m.currentTime-lastT;if(dt>0&&dt<2)heard+=dt;lastT=m.currentTime}
+  if(!counted&&!m.paused&&cur>=0){const d=m.duration||0;if(items[cur].kind==='music'&&heardEnough())bump()}const n=Date.now();if(n-lastSave>2000){lastSave=n;persist()}});
 m.addEventListener('pause',()=>{persist();ui();render()});
 m.addEventListener('play',()=>{ui();render();media()});
 m.addEventListener('ended',()=>{
-  if(cur<0)return;const it=items[cur];bump();state[it.id]={t:0,d:m.duration,done:true,ts:Date.now()};saveState();
-  counted=false; // repeat-one starts the same file again: it counts again
+  if(cur<0)return;const it=items[cur];if(it.kind==='music'&&heardEnough())bump();state[it.id]={t:0,d:m.duration,done:true,ts:Date.now()};saveState();
+  counted=false;heard=0;lastT=0; // repeat-one starts the same file again: it counts again
   if(it.kind==='music'&&S.rep===2){m.currentTime=0;m.play();return}
   if(it.kind==='music'&&S.rep===0&&!S.shuf&&!S.least&&!hasNext()){ui();render();return}
   go(1);

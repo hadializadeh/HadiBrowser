@@ -249,7 +249,7 @@ $('#mediaKeys').addEventListener('change', async () => {
 
 async function saveGeneral() {
   const ok = await bapi.saveSettings({
-    general: { startup: radio('startup').value, identity: $('#identity').value, typeToSearch: $('#typeToSearch').value, dateConvert: $('#dateConvert').checked },
+    general: { startup: radio('startup').value, identity: $('#identity').value, googleLogin: $('#googleLogin').value, typeToSearch: $('#typeToSearch').value, dateConvert: $('#dateConvert').checked },
     suggest: { history: $('#sugHistory').checked, google: $('#sugGoogle').checked }
   });
   flash($('#generalStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
@@ -258,6 +258,7 @@ document.querySelectorAll('input[name="startup"]').forEach((r) => r.addEventList
 $('#sugHistory').addEventListener('change', saveGeneral);
 $('#sugGoogle').addEventListener('change', saveGeneral);
 $('#identity').addEventListener('change', saveGeneral);
+$('#googleLogin').addEventListener('change', saveGeneral);
 $('#typeToSearch').addEventListener('change', saveGeneral);
 $('#dateConvert').addEventListener('change', saveGeneral);
 async function saveInsta() {
@@ -295,6 +296,7 @@ function fill(s) {
   $('#blkOn').checked = !!(s.blocker && s.blocker.enabled);
   if (s.suggest) { $('#sugHistory').checked = !!s.suggest.history; $('#sugGoogle').checked = !!s.suggest.google; }
   $('#identity').value = s.general.identity;
+  $('#googleLogin').value = s.general.googleLogin || 'inapp';
   $('#typeToSearch').value = s.general.typeToSearch || 'internal';
   $('#dateConvert').checked = s.general.dateConvert !== false;
   if (s.instaDl) { $('#igOn').checked = s.instaDl.enabled !== false; $('#igMode').value = s.instaDl.mode; $('#igBot').value = s.instaDl.bot; $('#igOpen').value = s.instaDl.open; }
@@ -732,13 +734,14 @@ $('#dataDirCopy').addEventListener('click', async () => {
   }
 });
 // ------------------------------------------------------------ v52: sync between computers
-const SY_ACTIONS = { send: 'ارسال به ابر', receive: 'دریافت از ابر', merge: 'ادغام', error: 'خطا' };
-const SY_NAMES = { computers: 'فهرست کامپیوترها', speeddial: 'اسپید دیال‌ها', sdpics: 'عکس اسپید دیال‌ها', general: 'تنظیمات عمومی', apps: 'برنامه‌ها', spaces: 'فضاها', passwords: 'رمزها', work: 'مدیریت پروژه‌ها', bookmarks: 'بوکمارک‌ها', permissions: 'مجوز سایت‌ها', blocker: 'مسدودسازی عناصر', vpn: 'سایت‌های VPN', servers: 'سرورهای محلی', cookies: 'کوکی‌ها و ورودها', history: 'تاریخچه', session: 'تب‌های باز' };
+const SY_ACTIONS = { send: 'ارسال به ابر', receive: 'دریافت از ابر', merge: 'ادغام', reset: 'ریست (جایگزین از ابر)', error: 'خطا' };
+const SY_NAMES = { computers: 'فهرست کامپیوترها', speeddial: 'اسپید دیال‌ها', sdpics: 'عکس اسپید دیال‌ها', general: 'تنظیمات عمومی', apps: 'برنامه‌ها', spaces: 'فضاها', passwords: 'رمزها', work: 'مدیریت پروژه‌ها', bookmarks: 'بوکمارک‌ها', permissions: 'مجوز سایت‌ها', blocker: 'مسدودسازی عناصر', vpn: 'سایت‌های VPN', servers: 'سرورهای محلی', cookies: 'کوکی‌ها و ورودها', history: 'تاریخچه', session: 'تب‌های باز', plays: 'آمار پخش پلیر' };
 const syDate = (t) => (t ? new Date(t).toLocaleString('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 let syPoll = null;
 let syBuilt = false;
 function stopSyncPoll() { clearInterval(syPoll); syPoll = null; }
 
+let myApp = { v: '', b: '' };
 function syRenderComputers(c) {
   const box = $('#syComputers');
   if (!box) return;
@@ -746,13 +749,32 @@ function syRenderComputers(c) {
   const rows = [{ id: c.deviceId, name: c.deviceName, me: true, seen: 0 }, ...(c.computers || []).map((x) => ({ ...x, me: false }))];
   for (const r of rows) {
     const d = mk('div', 'syc' + (r.me ? ' me' : ''));
+    const vr = r.me ? { v: myApp.v, b: myApp.b } : { v: r.ver || '', b: r.build || '' };
     d.append(mk('b', '', r.name || r.id), mk('span', 'muted', r.me ? 'این کامپیوتر' : r.seen ? 'آخرین بار دیده شد: ' + syDate(r.seen) : ''));
+    if (vr.v) {
+      const diff = !r.me && myApp.v && (vr.v !== myApp.v || (vr.b && myApp.b && vr.b !== myApp.b));
+      const t = mk('span', 'syver' + (diff ? ' bad' : ''), 'نسخه ' + vr.v + (diff ? (vr.v !== myApp.v ? ' — با این کامپیوتر فرق دارد' : ' — شمارهٔ نسخه یکی است ولی ساختش (' + vr.b + ') فرق دارد') : ''));
+      t.title = vr.b ? 'تاریخ ساخت: ' + vr.b : '';
+      d.append(t);
+    } else if (!r.me) d.append(mk('span', 'syver', 'نسخه: نامشخص'));
     box.append(d);
   }
   if (rows.length === 1) box.append(mk('p', 'hint', 'هنوز کامپیوتر دیگری با این پوشه همگام نشده است.'));
 }
+// the version column: this computer's program, and (receive / merge / errors) the program that wrote the file; red when they differ
+function syVerCell(e) {
+  const td = mk('td', 'syver');
+  if (!e.ver && !e.rver) { td.textContent = '—'; td.title = 'این خط را نسخهٔ قدیمی‌تر از ۷۳ ثبت کرده'; return td; }
+  const diff = !!(e.rver !== undefined && e.ver && (e.rver !== e.ver || (e.rbuild && e.build && e.rbuild !== e.build)));
+  const unknown = e.rver === '';
+  td.textContent = e.rver !== undefined ? (e.rver ? e.rver : '؟') + ' ← ' + (e.ver || '؟') : (e.ver || '');
+  td.title = e.rver !== undefined ? 'نسخهٔ نویسندهٔ فایل ← نسخهٔ این کامپیوتر' + (e.rbuild || e.build ? ' (ساخت: ' + (e.rbuild || '؟') + ' ← ' + (e.build || '؟') + ')' : '') : 'نسخهٔ این کامپیوتر' + (e.build ? ' (ساخت: ' + e.build + ')' : '');
+  if (diff || unknown) td.classList.add('bad');
+  return td;
+}
 function syRender(st) {
   const c = st.cfg;
+  myApp = (st.view && st.view.app) || myApp;
   syRenderComputers(c);
   $('#syOn').checked = !!c.enabled;
   $('#syMoved').hidden = !c.moved;
@@ -814,7 +836,7 @@ function syRender(st) {
   for (const e of v.log) {
     const tr = mk('tr', 'sy-' + e.action);
     tr.append(mk('td', '', syDate(e.t)), mk('td', '', SY_NAMES[e.cat] || e.cat || '—'), mk('td', '', SY_ACTIONS[e.action] || e.action),
-      mk('td', '', e.count !== undefined && e.count !== null ? String(e.count) : ''), mk('td', '', e.device || ''), mk('td', '', e.note || ''));
+      mk('td', '', e.count !== undefined && e.count !== null ? String(e.count) : ''), mk('td', '', e.device || ''), syVerCell(e), mk('td', '', e.note || ''));
     body.append(tr);
   }
 }
@@ -1037,6 +1059,20 @@ $('#syOn').addEventListener('change', async () => {
 $('#syDir').addEventListener('change', () => syPersist({ dir: $('#syDir').value }));
 $('#syDev').addEventListener('change', () => syPersist({ deviceName: $('#syDev').value }));
 $('#syResetSeen').addEventListener('click', async () => { await bapi.syResetSeen(); toast(true, 'انجام شد'); });
+// v74: reset this computer from the cloud (password + Secret Key; only when this program is the newest on GitHub)
+$('#rsGo').addEventListener('click', async () => {
+  const msg = $('#rsMsg'); const btn = $('#rsGo');
+  if (!$('#rsPw').value || !$('#rsSk').value.trim()) { msg.textContent = 'پسورد و Secret Key را بزن'; return; }
+  if (!confirm('اطلاعات همگام‌شدهٔ این کامپیوتر با نسخهٔ ابر جایگزین می‌شود و هرچه فقط اینجا بوده از بین می‌رود. ادامه بدهم؟')) return;
+  btn.disabled = true; msg.textContent = 'در حال بررسی نسخه و خواندن از ابر…';
+  let r;
+  try { r = await bapi.syReset({ password: $('#rsPw').value, secretKey: $('#rsSk').value }); } finally { btn.disabled = false; }
+  if (!r || !r.ok) { msg.textContent = (r && r.error) || 'انجام نشد'; toast(false, 'ریست انجام نشد'); return; }
+  $('#rsPw').value = ''; $('#rsSk').value = '';
+  msg.textContent = r.applied + ' بخش از ابر جایگزین شد' + (r.kept ? '، ' + r.kept + ' بخش در ابر نبود و ماند' : '') + (r.errors ? '، ' + r.errors + ' بخش خطا داد (تاریخچه را ببین)' : '') + '.';
+  toast(!r.errors, r.errors ? 'ریست با خطا' : 'ریست انجام شد');
+  syRefresh();
+});
 $('#syProv').addEventListener('change', () => syPersist({ provider: $('#syProv').value }));
 $('#sySrvSave').addEventListener('click', async () => {
   const r = await syPersist({ server: { url: $('#syUrl').value, token: $('#syTok').value } });
@@ -1928,3 +1964,38 @@ $('#addPw').addEventListener('click', async () => {
     }
   });
 });
+
+// ---- v75: the "Network" check: the country that some sites need + the history of the checks (the icon next to the work bag runs them)
+const NC_LEAK = { ok: 'سالم', leak: 'لیک', info: '—', unknown: '؟' };
+const NC_LEVEL = { ok: 'سالم', warn: 'نکته', bad: 'مشکل' };
+async function ncLoad() {
+  const c = await bapi.netCfgGet();
+  if (c) { $('#ncCountry').value = c.requiredCountry; $('#ncSites').value = (c.needSites || []).join('\n'); }
+  const rows = (await bapi.netHistory()) || [];
+  const tb = $('#ncLog');
+  tb.textContent = '';
+  $('#ncLogEmpty').hidden = rows.length > 0;
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    const leaks = [r.ip, r.dns, r.webrtc].map((x) => NC_LEAK[x] || '؟').join(' / ');
+    const need = r.us === null || r.us === undefined ? '؟' : (r.us ? '✓ ' : '✗ ') + (r.need || '');
+    const res = mk('td', 'nc-' + r.level, NC_LEVEL[r.level] || r.level);
+    res.title = (r.findings || []).join('\n') || r.summary || '';
+    tr.append(mk('td', '', syDate(r.t)), mk('td', '', r.host || '—'), mk('td', '', r.exitIp ? r.exitIp + ' ' + (r.exitCc || '') : '—'),
+      mk('td', '', r.vpn === false ? 'VPN خاموش' : r.directIp ? r.directIp + ' ' + (r.directCc || '') : '—'), mk('td', '', need), mk('td', '', leaks), res);
+    tr.querySelectorAll('td').forEach((td, i) => { if (i === 1 || i === 2 || i === 3) td.style.direction = 'ltr'; });
+    tb.append(tr);
+  }
+}
+$('#ncSave').addEventListener('click', async () => {
+  const r = await bapi.netCfgSet({ requiredCountry: $('#ncCountry').value, needSites: $('#ncSites').value });
+  if (r && r.ok) { $('#ncCountry').value = r.cfg.requiredCountry; $('#ncSites').value = r.cfg.needSites.join('\n'); }
+  toast(!!(r && r.ok), r && r.ok ? 'ذخیره شد' : 'ذخیره نشد');
+});
+$('#ncClear').addEventListener('click', async () => {
+  if (!confirm('تاریخچهٔ بررسی‌های شبکه پاک شود؟')) return;
+  await bapi.netHistoryClear();
+  ncLoad();
+});
+document.querySelector('#nav button[data-tab="vpn"]').addEventListener('click', ncLoad);
+ncLoad();

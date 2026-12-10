@@ -910,6 +910,9 @@ button.ibtn:hover:not(:disabled) { transform: translateY(-1px); }
 .syc { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 7px 12px; }
 .syc.me { border-color: var(--accent); }
 .syc .muted { color: var(--muted); font-size: 12px; }
+.syc .syver { font-size: 12px; margin-inline-start: auto; color: var(--muted); }
+.syc .syver.bad, .sylog td.syver.bad { color: #c0392b; font-weight: 600; }
+.sylog td.syver { direction: ltr; text-align: right; }
 
 
 /* v58: the Sync tab (pCloud folder, password + Secret Key, Hadi Drive): one column, labelled rows, buttons that never wrap */
@@ -945,3 +948,9 @@ details.adv > summary { cursor: pointer; color: var(--muted); font-size: 12.5px;
 .st-dir { direction: ltr; text-align: left; word-break: break-all; margin-bottom: 8px; }
 
 .st-now { font-weight: 600; margin: 0 0 8px; }
+
+/* v75: network check history */
+#ncLog td.nc-ok { color: #1e8e5a; font-weight: 600; }
+#ncLog td.nc-warn { color: #b7791f; font-weight: 600; }
+#ncLog td.nc-bad { color: #cf4338; font-weight: 600; }
+#ncSites { min-height: 110px; }

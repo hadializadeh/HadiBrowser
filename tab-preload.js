@@ -235,6 +235,11 @@ if (location.protocol === 'hadidl:' && window.top === window) {
   });
 }
 
+// v81: the Player page (hadiplayer://app/): listening statistics are stored by the main process (and synced between computers)
+if (location.protocol === 'hadiplayer:' && window.top === window) {
+  contextBridge.exposeInMainWorld('hplays', { get: call('plays:get'), add: call('plays:add'), addOld: call('plays:addOld') });
+}
+
 // v56: the Hadi Drive page (hadidrive://app/): the engine's address and secret token, file dialogs, the password of this computer.
 // The main process checks the page address again on every call.
 if (location.protocol === 'hadidrive:' && window.top === window) {
@@ -286,6 +291,11 @@ if (location.protocol === 'file:') {
     syPickDir: call('sy:pickDir'),
     syServerTest: call('sy:serverTest'),
     syResetSeen: call('sy:resetSeen'),
+    syReset: call('sy:reset'),
+    netCfgGet: call('net:cfgGet'),
+    netCfgSet: call('net:cfgSet'),
+    netHistory: call('net:history'),
+    netHistoryClear: call('net:historyClear'),
     syRun: call('sy:run'),
     syClearLog: call('sy:clearLog'),
     syProtSet: call('sy:protSet'),
@@ -799,20 +809,5 @@ if (process.argv.includes('--hadi-player')) {
   webFrame.executeJavaScript(`(function(){try{var ms=navigator.mediaSession;if(!ms||window.__hadiMS)return;var H={};var orig=ms.setActionHandler.bind(ms);ms.setActionHandler=function(a,f){H[a]=f;return orig(a,f)};window.__hadiMS=function(a){if(H[a]){try{H[a]({action:a});return true}catch(e){}}return false}}catch(e){}})();`);
 }
 
-// ---------------------------------------------------------------- v64: Google sign-in
-// Google's sign-in page also looks at navigator.userAgentData (brand list) and window.chrome. Electron reports no "Google Chrome"
-// brand, and Google then answers "The browser you're using doesn't support JavaScript". Only the sign-in hosts are touched.
-if (/^accounts\.(google|youtube)\.com$/i.test(location.hostname)) {
-  webFrame.executeJavaScript(`(function(){try{
-var m=(navigator.userAgent.match(/Chrome\\/(\\d+)/)||[])[1]||'130';
-var B=[{brand:'Chromium',version:m},{brand:'Google Chrome',version:m},{brand:'Not.A/Brand',version:'99'}];
-var F=[{brand:'Chromium',version:m+'.0.0.0'},{brand:'Google Chrome',version:m+'.0.0.0'},{brand:'Not.A/Brand',version:'99.0.0.0'}];
-var u=navigator.userAgentData;
-if(u&&!(u.brands||[]).some(function(b){return /Google Chrome/.test(b.brand)})){var P=Object.getPrototypeOf(u);
-Object.defineProperty(P,'brands',{get:function(){return B.map(function(x){return {brand:x.brand,version:x.version}})},configurable:true});
-var g=P.getHighEntropyValues;
-if(g)P.getHighEntropyValues=function(h){return g.call(this,h).then(function(r){r.brands=B.slice();r.fullVersionList=F.slice();return r})};
-P.toJSON=function(){return {brands:B.slice(),mobile:this.mobile,platform:this.platform}};}
-if(!window.chrome){window.chrome={runtime:{},app:{isInstalled:false}};}
-}catch(e){}})();`);
-}
+// v78: the sign-in hosts' identity (Firefox, no userAgentData) is set by main.js (headers + CDP); nothing is faked here any more.
+
