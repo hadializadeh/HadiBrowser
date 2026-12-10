@@ -39,7 +39,7 @@ const mock = require('./mock-server');
   A.box.afterPull = async () => { await Bc.sync.run('manual'); };
   const rc = await A.sync.run('manual');
   assert.ok(rc.errors >= 1, 'A should have been refused');
-  assert.strictEqual(files.size, 2);
+  assert.strictEqual([...files.keys()].filter((n) => !/^dev-/.test(n)).length, 2); // key.json + notes.hsync (v73: the dev-<id>.json heartbeat files are not counted)
   for (let i = 0; i < 3; i++) { await A.sync.run('manual'); console.log('  A', A.box.data.text, '| B', Bc.box.data.text, JSON.stringify(A.sync.view().log.slice(0,2).map((e) => e.action + ':' + e.note)), JSON.stringify(Bc.sync.view().log.slice(0,2).map((e) => e.action + ':' + e.note))); await Bc.sync.run('manual'); }
   assert.strictEqual(A.box.data.text, Bc.box.data.text);
   console.log('ok  concurrent edit: A refused (412), merged next run; both now have:', A.box.data.text);
