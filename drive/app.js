@@ -745,11 +745,15 @@
   const run = async (fn) => { try { await fn(); } catch (e) { if (e.code === 'locked') return showLock(); toast(e.message); } await load(); loadTree(); };
   async function newFolder() { if (offBlock()) return; const n = await ask('پوشهٔ جدید', '', 'پوشهٔ جدید'); if (n) run(() => api('POST', '/api/folder', { parent: S.folder, name: n })); }
   async function renameSel() { if (offBlock()) return; const s = selected(); if (s.length !== 1) return; const n = await ask('تغییر نام', '', s[0].o.name); if (n) run(() => api('POST', '/api/rename', { kind: s[0].kind, id: s[0].id, name: n })); }
+  // v76: the file is gone from the drive, but Telegram did not delete its posts yet (no internet / an error): it is tried again by itself
+  function warnPending(r) {
+    if (r && r.pending) toast(`${fa.format(r.pending)} پست هنوز از تلگرام پاک نشده${r.error ? ' (' + r.error + ')' : ''}؛ خودکار دوباره تلاش می‌شود`);
+  }
   async function delSel() {
     if (offBlock()) return;
     const s = selected(); if (!s.length) return;
     const ok = await sure('حذف', `${fa.format(s.length)} مورد برای همیشه از درایو حذف می‌شود (پوشه‌ها با همهٔ محتوایشان). ادامه می‌دهی؟`, 'حذف');
-    if (ok) run(() => api('POST', '/api/delete', { items: s.map((x) => ({ kind: x.kind, id: x.id })) }));
+    if (ok) run(async () => { warnPending(await api('POST', '/api/delete', { items: s.map((x) => ({ kind: x.kind, id: x.id })) })); });
   }
   function moveSel() {
     if (offBlock()) return;
