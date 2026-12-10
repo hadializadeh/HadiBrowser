@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <link rel="stylesheet" href="netpop.css">
+  <link rel="stylesheet" href="../fluent/fluent.css">
+  <script src="../i18n/en.js"></script>
+  <script src="../i18n/core.js"></script>
+  <script src="../i18n/i18n.js"></script>
+</head>
+<body>
+  <div id="card">
+    <div class="head">
+      <svg class="logo" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.8"/><path d="M3.4 12h17.2M12 3.2c2.5 2.5 3.9 5.5 3.9 8.8s-1.4 6.3-3.9 8.8c-2.5-2.5-3.9-5.5-3.9-8.8s1.4-6.3 3.9-8.8z"/></svg>
+      <h3>بررسی شبکه</h3>
+      <button id="rerun" class="x" title="بررسی دوباره">↻</button>
+      <button id="cfg" class="x" title="تنظیمات شبکه">⚙</button>
+      <button id="close" class="x" title="بستن">✕</button>
+    </div>
+    <div id="verdict" class="verdict run"></div>
+    <div id="body"></div>
+    <div class="foot"><span id="logged"></span><button id="copy" class="link" type="button">کپی گزارش</button></div>
+  </div>
+  <script src="netpop.js"></script>
+</body>
+</html>

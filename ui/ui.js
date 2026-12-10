@@ -245,6 +245,9 @@ api.onState((s) => {
   renderRoute(s);
   $('#upstream').title = 'پروکسی و VPN — فعال: ' + (s.upstream || 'V2rayN');
   $('#upstream').classList.toggle('on', s.proxyMode !== 'all-direct');
+  $('#net').classList.toggle('on', s.proxyMode !== 'all-direct');
+  $('#netDot').hidden = !s.netLevel;
+  $('#netDot').className = s.netLevel || '';
   // star, zoom badge, bookmark bar
   $('#work').classList.toggle('on', !!s.work);
   $('#work').disabled = !s.bookmarkable;
@@ -386,6 +389,10 @@ $('#fwd').addEventListener('click', () => api.forward());
 $('#reload').addEventListener('click', () => api.reload());
 $('#settings').addEventListener('click', () => api.openSettings());
 $('#upstream').addEventListener('click', () => api.upstreamMenu());
+$('#net').addEventListener('click', () => {
+  const r = $('#net').getBoundingClientRect();
+  api.netOpen({ left: Math.round(r.left), right: Math.round(r.right) });
+});
 $('#history').addEventListener('click', () => api.openHistory());
 $('#downloads').addEventListener('click', () => api.openDownloads());
 

@@ -1,0 +1,37 @@
+# AI-NOTES (برای هوش مصنوعی؛ حافظهٔ AI کاربر خاموش است)
+
+این فایل را اول هر گفتگوی جدید بخوان. README عمداً کوتاه می‌ماند؛ هر توضیح فنی اینجا بنویس، نه در README.
+
+## قرارداد کار با کاربر (هادی)
+- فارسی جواب بده. کاربر پروژه را به‌صورت zip (با پوشهٔ .git) می‌فرستد؛ zip کامل را برگردان.
+- هر ویژگی/اصلاح = نسخهٔ جدید: `package.json` version (X.0.0) + `buildinfo.json` buildDate (تاریخ روز) + یک بند **۱ تا ۲ خطی** بالای `release-notes.md`. README را بزرگ نکن (فقط خط اول).
+- نسخه باید حتماً عوض شود: workflow گیت‌هاب (`.github/workflows/release.yml`) فقط وقتی نسخهٔ package.json جدید باشد Release می‌سازد. Release با تگ `v<version>` در `hadializadeh/HadiBrowser`. مرجع «آخرین نسخه» همین GitHub است.
+- بعد از تغییر: `node --check` فایل‌های عوض‌شده + تست‌ها: `node tools/test-sync.js`, `tools/test-server-sync.js`, `tools/test-sync-version.js`, `tools/test-sync-reset.js`, `tools/test-netcheck.js`؛ Hadi Drive: `cd hadidrive && node test/test.js && node test/test-delete.js`.
+- خروجی فایل‌های متنی را با `cut`/`head -c` نخوان (UTF-8 فارسی می‌شکند)؛ با python بخوان.
+
+## همگام‌سازی (sync.js، main.js بخش `syncCats`, settings/settings.js)
+- pCloud (پوشه) یا سرور خودش (serversync.js + server/HadiSyncServer). هر «بخش» یک فایل `HadiBrowser-Sync/<id>.hsync` است: gzip(JSON) → AES-256-GCM با کلیدی از پسورد + Secret Key (scrypt). بدون پسورد هیچ چیز ارسال/دریافت نمی‌شود. `key.json` نمک و مقدار بررسی کلید است.
+- سه‌طرفه: hash محلی/ابری در `<userData>/sync-state.json`؛ فقط محلی→ارسال، فقط ابر→دریافت، هر دو→ادغام (`merge`) یا جدیدتر می‌ماند. شمارندهٔ `c` داخل مهر؛ فایل با شمارندهٔ کمتر از دیده‌شده «قدیمی» است و نادیده گرفته و نسخهٔ این کامپیوتر دوباره نوشته می‌شود (v72، خطا نیست).
+- هر بخش: `get/apply/merge/valid/count/view/keepCopy/startOnly`. `apply` همه‌جا یعنی «این را بگذار جای فعلی» (کوکی‌ها/رمزها/تاریخچه جایگزین می‌شوند). `view(data)` تعیین می‌کند چه چیزی در hash حساب شود.
+- v73: هدر فایل `app:{v,b}` (نسخه+تاریخ ساخت، بیرون از مهر، فقط برای نمایش). هر خط تاریخچه `ver/build` (این کامپیوتر) و `rver/rbuild` (نویسندهٔ فایل) دارد؛ ستون «نسخه» در تنظیمات، قرمز اگر فرق کنند. پیام «برنامهٔ نسخهٔ ... نوشته» (`oldapp`) وقتی فایل enc 2 بعد از دیدن enc 3 بیاید.
+- v73: «آخرین بار دیده شد» از فایل ضربان `dev-<id>.json` (رمزشده، هر اجرا حداکثر هر ۴ دقیقه) می‌آید، نه از بخش `computers` (آن فقط نام‌ها را همگام می‌کند و seen در hash نیست). `onDevices` در main.js فهرست را در `cfg.sync.computers` می‌گذارد.
+- v74: `resetFromCloud(password, secretKey, checkLatest)`: ابتدا `checkLatestOnGitHub` (main.js؛ API `releases/latest` مخزن؛ اگر نسخهٔ برنامه کمتر باشد یا GitHub جواب ندهد ریست انجام نمی‌شود)، بعد پسورد+Secret Key، بعد همهٔ بخش‌هایی که در ابر هستند جایگزین می‌شوند (۳ نسخهٔ پشتیبان در `sync-backup`)، بخشی که در ابر نیست دست نمی‌خورد، حافظهٔ hash/شمارنده از صفر. UI: تنظیمات ← همگام‌سازی ← «ریست این کامپیوتر از ابر» (`sy:reset`).
+- اپ نصب‌شدهٔ مستقل (portable) خودکار به‌روز نمی‌شود (`updater.js` فقط برای نسخهٔ نصب‌شده)؛ برای ریست باید دستی آخرین نسخه نصب شود.
+
+## گرفتاری‌های شناخته‌شده
+- فایل‌های `dev-*.json` هم روی pCloud/سرور آپلود می‌شوند (NAME_RE در serversync.js اجازه می‌دهد). تست‌هایی که تعداد فایل را می‌شمارند باید `dev-` را نادیده بگیرند.
+- مشکل «آخرین بازدید همیشه یک ساعت»: ریشه‌اش seen روزانه (تقسیم بر ۸۶۴۰۰۰۰۰) بود؛ دوباره آن را داخل hash بخش computers نگذار (هر اجرا ارسال می‌شود).
+
+## بررسی شبکه (v75؛ netcheck.js، netpop/، بلوک «Network check» در main.js)
+- تب تنظیمات «VPN» حالا «شبکه» است (`data-tab="vpn"` و `#vpn` همان ماند). آیکن 🌐 `#net` در نوار آدرس بین `#work` (کیف‌کار 💼) و `#vault`؛ `ui:netOpen` → پاپ‌آپ `netpop/` (WebContentsView، با blur بسته می‌شود). نقطهٔ رنگی روی آیکن از `netLevel` در state است.
+- موتور `netcheck.js` خالص است (deps تزریقی) و با `tools/test-netcheck.js` تست می‌شود. مراحل: IP خروجی (ipwho.is ← ipinfo ← ipify) از سشن `netcheck-proxy`؛ IP واقعی از سشن `netcheck-direct` (کشورش از راه VPN پرسیده می‌شود)؛ پرچم VPN/دیتاسنتر از ipapi.is؛ IP سایت باز با DoH (از راه VPN) و DNS ویندوز (جواب 10.10.34.x = دروغ فیلترینگ)؛ لیک DNS با bash.ws و DNS ویندوز از `o-o.myaddr.l.google.com`؛ لیک WebRTC با یک WebContentsView پنهان (STUN)؛ زبان/منطقهٔ زمانی از همان صفحه.
+- «گوگل از کجا می‌فهمد» = `googleFindings()`: خروجی ایران/همان IP مستقیم، دامنه‌های گوگل با مسیر مستقیم (`GOOGLE_PROBE_HOSTS` با `proxyLib.routeFor`)، لیک WebRTC/DNS، IP دیتاسنتر/VPN، منطقهٔ زمانی تهران، زبان فارسی.
+- تنظیم: `cfg.netcheck = { requiredCountry:'US', needSites:[...] }` (پیش‌فرض‌ها در DEFAULTS). تاریخچه: `<userData>/logs/network-check.jsonl` (حداکثر ~۱۰۰ خط) + `logger`.
+- WebRTC عمداً فقط **تشخیص** داده می‌شود؛ سیاست `setWebRTCIPHandlingPolicy` هنوز در هیچ تبی تنظیم نشده (ایدهٔ بعدی: گزینهٔ قفل WebRTC).
+- سرویس‌های بیرونی (ipwho.is، ipapi.is، bash.ws، cloudflare-dns) در محیط توسعه تست زندهٔ واقعی نشده‌اند؛ فقط با دادهٔ ساختگی. اگر فرمت یکی عوض شود parserهای بالای netcheck.js را اصلاح کن.
+
+## Hadi Drive: حذف (v76؛ hadidrive/src/engine.js)
+- هر «پست» تلگرام = یک تکهٔ رمزشدهٔ فایل (یا ایندکس). `remove()` اول از ایندکس برمی‌دارد، بعد `deleteParts` را **await** می‌کند. قبل از v76 این فراخوانی فراموش‌شده بود (فقط لاگ) و با خطا/قطع اینترنت/بستن برنامه پست در کانال می‌ماند.
+- حالا شناسهٔ پست‌ها اول در `vault.pendingDel` (خزانهٔ رمزشده) می‌رود، `flushDeletes()` (پشت سر هم، ۹۰تایی) پاکشان می‌کند، موفق‌ها از لیست درمی‌آیند. بعد از unlock هم دوباره امتحان می‌شود. جواب API: `{removed, pending, error}`؛ UI (`warnPending` در drive/app.js و `purge` در diary.js) اگر `pending>0` پیام می‌دهد.
+- نسخهٔ HadiDrive.exe در CI از همین پوشه ساخته می‌شود (`release.yml`)، پس تغییر engine با انتشار نسخه می‌رسد.
+- هنوز مشخص نیست: اگر کاربر منظورش کپی ذخیره‌شده روی دیسک («ذخیره روی کامپیوتر») بوده، آن فایل بیرون از درایو است و حذف درایو آن را پاک نمی‌کند.
