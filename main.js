@@ -13,6 +13,8 @@ const downloads = require('./downloads');
 const history = require('./history');
 const suggest = require('./suggest');
 const logger = require('./logger');
+const dns = require('dns');
+const netcheck = require('./netcheck');
 const updater = require('./updater'); // v42: updates from GitHub Releases
 const { Engine: HdlEngine } = require('./hdl'); // v46: the Downloader (built-in app)
 const driveMgrLib = require('./drivemgr'); // v56: Hadi Drive (encrypted cloud drive on Telegram): starts / watches HadiDrive.exe
@@ -197,6 +199,8 @@ const DEFAULTS = {
   language: 'fa', // fa | en (Persian is the default)
   contextMenuLang: 'follow', // v23: language of the right-click menu of pages: follow (as the browser) | fa | en
   translateTo: 'fa', // v23: target language of the "Translate" item (Google Translate)
+  // v75: the "Network" check (icon next to the work bag): the country that some sites need the VPN exit to be in, and which sites those are
+  netcheck: { requiredCountry: 'US', needSites: ['chatgpt.com', 'openai.com', 'claude.ai', 'anthropic.com', 'gemini.google.com', 'aistudio.google.com', 'perplexity.ai'] },
   settingsColor: 'day', // v23: colour of the settings page (light theme only): day (soft green, the default) | default (plain grey). v34: no reading mode
   mediaKeys: true, // the keyboard media keys control HadiPlayer
   // v21: project management: the admin sites the user works on (see docs/PROJECT_MANAGEMENT.md)
@@ -371,6 +375,13 @@ function sanitizeWork(w) {
   };
 }
 
+function cleanNetcheck(n) {
+  n = n && typeof n === 'object' ? n : {};
+  const cc = String(n.requiredCountry || DEFAULTS.netcheck.requiredCountry).trim().toUpperCase();
+  const sites = Array.isArray(n.needSites) ? proxyLib.cleanList(n.needSites) : proxyLib.cleanList(DEFAULTS.netcheck.needSites);
+  return { requiredCountry: /^[A-Z]{2}$/.test(cc) ? cc : 'US', needSites: sites.slice(0, 100) };
+}
+
 function mergeCfg(saved) {
   saved = saved && typeof saved === 'object' ? saved : {};
   const c = {
@@ -395,7 +406,8 @@ function mergeCfg(saved) {
     cloudApps: {
       pcloud: { ...DEFAULTS.cloudApps.pcloud, ...((saved.cloudApps && saved.cloudApps.pcloud) || {}) }
     },
-    drive: { ...DEFAULTS.drive, ...(saved.drive && typeof saved.drive === 'object' ? saved.drive : {}) }
+    drive: { ...DEFAULTS.drive, ...(saved.drive && typeof saved.drive === 'object' ? saved.drive : {}) },
+    netcheck: cleanNetcheck(saved.netcheck)
   };
   // v58: the sync folder is a pCloud folder; a sync that was set up with another service is switched off until the pCloud folder is chosen
   if (!c.sync.server || typeof c.sync.server !== 'object') c.sync.server = { url: '', tokenEnc: '' };
@@ -739,6 +751,43 @@ const CHROME_UA = GENUINE_UA
   .replace(/\s*(HadiBrowser|MyBrowser|my-browser)\/\S+/i, '')
   .replace(/Chrome\/(\d+)\.[\d.]+/, 'Chrome/$1.0.0.0'); // Chrome only reports "152.0.0.0"
 const GOOGLE_HOST = /(^|\.)(google\.[a-z.]{2,7}|googleapis\.com|gstatic\.com|googleusercontent\.com|ggpht\.com|youtube\.com|youtu\.be|ytimg\.com|googlevideo\.com|youtube-nocookie\.com|gvt1\.com|gvt2\.com|recaptcha\.net|googletagmanager\.com|google-analytics\.com|doubleclick\.net|googlesyndication\.com|withgoogle\.com)$/i;
+
+// v77: Google blocks sign-in from any embedded Chromium (Electron, CEF, ...) with "This browser or app may not be
+// secure", no matter what User-Agent / Client Hints are sent, because it checks the engine itself, not just headers.
+// There is no header-level fix for that. Instead, only the actual Google LOGIN host is handed off to the user's real,
+// already-installed Chrome, where it is a normal first-party sign-in. Everything else (YouTube playback, Gmail once
+// already signed in elsewhere, etc.) keeps working inside HadiBrowser as before.
+const GOOGLE_LOGIN_HOST = /^accounts\.(google|youtube)\.com$/i;
+
+function findRealChromePath() {
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(process.env['PROGRAMFILES'] || 'C:\\Program Files', 'Google\\Chrome\\Application\\chrome.exe'),
+        path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Google\\Chrome\\Application\\chrome.exe'),
+        path.join(process.env['LOCALAPPDATA'] || '', 'Google\\Chrome\\Application\\chrome.exe')
+      ]
+    : process.platform === 'darwin'
+    ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+    : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/opt/google/chrome/chrome'];
+  for (const c of candidates) {
+    try { if (c && fs.existsSync(c)) return c; } catch { /* keep looking */ }
+  }
+  return null;
+}
+let _chromePathCache; // undefined = not looked up yet, null = looked up, not found
+function openInRealChrome(url) {
+  if (_chromePathCache === undefined) _chromePathCache = findRealChromePath();
+  if (_chromePathCache) {
+    execFile(_chromePathCache, [url], (err) => { if (err) shell.openExternal(url); });
+  } else {
+    // Chrome not found at the usual paths: fall back to whatever the OS default browser is,
+    // still outside HadiBrowser, which is the important part.
+    shell.openExternal(url);
+  }
+}
+function isGoogleLoginUrl(url) {
+  try { return GOOGLE_LOGIN_HOST.test(new URL(url).hostname); } catch { return false; }
+}
 const CHROME_MAJOR = ((CHROME_UA.match(/Chrome\/(\d+)/) || [])[1]) || '130';
 const CH_BRANDS = `"Chromium";v="${CHROME_MAJOR}", "Google Chrome";v="${CHROME_MAJOR}", "Not.A/Brand";v="99"`;
 const CH_FULL_BRANDS = `"Chromium";v="${CHROME_MAJOR}.0.0.0", "Google Chrome";v="${CHROME_MAJOR}.0.0.0", "Not.A/Brand";v="99.0.0.0"`;
@@ -1074,6 +1123,7 @@ function broadcast() {
     route,
     pendingRoute,
     proxyMode: cfg.proxy.mode,
+    netLevel: netLast && Date.now() - netLast.at < 30 * 60 * 1000 ? netLast.level : '', // v75: colour of the dot on the network icon
     upstream: cfg.proxy.active === 'system' ? 'سیستم ویندوز' : up ? up.name : 'V2rayN',
     dlActive: downloads.activeCount(),
     dlDone: downloads.unseenCount(),
@@ -1322,6 +1372,7 @@ function wireViewInner(tab) {
   });
   wc.on('will-redirect', (e, url, _inPlace, isMain) => {
     if (isMain === false || !/^https?:/i.test(url)) return;
+    if (isGoogleLoginUrl(url)) { e.preventDefault(); openInRealChrome(url); return; }
     {
       const up = upgradeWorkUrl(url);
       if (up !== url) {
@@ -1417,6 +1468,7 @@ function wireViewInner(tab) {
   // a link that leads to a "profile site" from a tab that has no suitable profile -> ask first
   wc.on('will-navigate', (e, url) => {
     if (!/^https?:/i.test(url)) return;
+    if (isGoogleLoginUrl(url)) { e.preventDefault(); openInRealChrome(url); return; }
     {
       const up = upgradeWorkUrl(url);
       if (up !== url) {
@@ -1440,6 +1492,10 @@ function wireViewInner(tab) {
     }
   });
   wc.setWindowOpenHandler(({ url, disposition, features }) => {
+    // v77: the Google sign-in pop-up itself (the url this pop-up opens WITH) is sent straight to real Chrome;
+    // see GOOGLE_LOGIN_HOST above for why no amount of header/UA matching makes Electron's embedded Chromium
+    // acceptable to Google here.
+    if (isGoogleLoginUrl(url)) { openInRealChrome(url); return { action: 'deny' }; }
     // real popups (e.g. "Sign in with Google") must keep window.opener, so they get their own window
     if (disposition === 'new-window' && features) {
       return {
@@ -1471,6 +1527,7 @@ function upgradeWorkUrl(url) {
 
 // every navigation that starts in the browser goes through here so the profile question can be asked
 function navigateTab(tab, url, source) {
+  if (isGoogleLoginUrl(url)) { openInRealChrome(url); return; } // typed in the address bar / a bookmark, same as any other link
   url = upgradeWorkUrl(url);
   hideSuggest();
   hideBookmarkPopup();
@@ -3871,6 +3928,239 @@ ipcMain.handle('ig:bot', async (e, post) => {
 ipcMain.on('ui:settings', (e) => fromUI(e) && openSettings());
 ipcMain.on('ui:history', (e) => fromUI(e) && openLocalPage(HISTORY, HISTORY_ALIAS));
 ipcMain.on('ui:downloads', (e) => fromUI(e) && openLocalPage(DOWNLOADS, DOWNLOADS_ALIAS));
+// ---- v75: Network check (icon next to the work bag): my IP with / without the VPN, the country of the exit and of the open site, IP / DNS / WebRTC
+// leaks, the country that some sites need (US) and why Google may know the connection is from Iran. The logic is in netcheck.js.
+let netLast = null; // { at, level } of the last finished check
+let netPrep = {};
+async function netProbeSession(kind) {
+  if (!netPrep[kind]) {
+    netPrep[kind] = (async () => {
+      const ses = session.fromPartition('netcheck-' + kind); // in memory: no cookies of the browser are used or kept
+      let conf = { mode: 'direct' };
+      if (kind === 'proxy' && cfg.proxy.mode !== 'all-direct') {
+        if (cfg.proxy.active === 'system') conf = { mode: 'system' };
+        else {
+          const p = effectiveProxy();
+          conf = { mode: 'fixed_servers', proxyRules: (p.type === 'http' ? 'http' : p.type === 'https' ? 'https' : 'socks5') + '://' + p.host + ':' + p.port };
+        }
+      }
+      await ses.setProxy(conf);
+      await ses.closeAllConnections();
+      await ses.clearHostResolverCache();
+      return ses;
+    })();
+  }
+  return netPrep[kind];
+}
+async function netFetchVia(route, url, opt) {
+  const ses = await netProbeSession(route === 'direct' ? 'direct' : 'proxy');
+  const res = await ses.fetch(url, {
+    signal: AbortSignal.timeout((opt && opt.timeout) || 9000),
+    credentials: 'omit',
+    cache: 'no-store',
+    headers: { Accept: 'application/dns-json, application/json, text/plain, */*' }
+  });
+  const text = await res.text();
+  return { ok: res.ok, status: res.status, text: text.slice(0, 200000) };
+}
+// a page that is never shown: WebRTC addresses (UDP does not follow the proxy), the language and the time zone that sites can read
+const NET_PAGE_PROBE = `(async () => {
+  const out = { cands: [], langs: [], tz: '', off: 0, err: '' };
+  try { out.langs = Array.from(navigator.languages || [navigator.language]); out.tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; out.off = -new Date().getTimezoneOffset(); } catch (e) {}
+  try {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] });
+    pc.createDataChannel('x');
+    const done = new Promise((res) => { pc.onicecandidate = (e) => { if (!e.candidate) res(); else out.cands.push(e.candidate.candidate); }; setTimeout(res, 6000); });
+    await pc.setLocalDescription(await pc.createOffer());
+    await done;
+    pc.close();
+  } catch (e) { out.err = String((e && e.message) || e); }
+  return out;
+})()`;
+async function netPageProbe() {
+  const v = new WebContentsView({ webPreferences: { session: sessionOf(activeSpace), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+  const wc = v.webContents;
+  try {
+    await wc.loadURL('about:blank');
+    return await Promise.race([wc.executeJavaScript(NET_PAGE_PROBE, true), new Promise((_r, rej) => setTimeout(() => rej(new Error('timeout')), 12000))]);
+  } finally {
+    try { wc.close(); } catch { /* already gone */ }
+  }
+}
+const netWithTimeout = (p, ms) => Promise.race([p, new Promise((_r, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+async function netResolverInfo() {
+  const out = { servers: dns.getServers(), ip: '', ecs: '' };
+  try {
+    // Google's own name server answers with the address of the resolver that asked (and the client subnet it was given)
+    const txt = await netWithTimeout(new dns.promises.Resolver().resolveTxt('o-o.myaddr.l.google.com'), 6000);
+    for (const chunks of txt) {
+      const t = chunks.join('');
+      if (/^edns0-client-subnet /.test(t)) out.ecs = t;
+      else if (/^[0-9a-f:.]+$/i.test(t)) out.ip = t;
+    }
+  } catch { /* no answer */ }
+  return out;
+}
+async function netResolveSystem(host) {
+  try {
+    const r = await netWithTimeout(dns.promises.lookup(host, { all: true, family: 4 }), 6000);
+    return { addrs: r.map((x) => x.address) };
+  } catch (e) {
+    return { addrs: [], error: String((e && e.code) || (e && e.message) || e) };
+  }
+}
+function netActiveHost() {
+  const a = tabs.get(activeId);
+  if (!a) return '';
+  const u0 = a.view.webContents.getURL();
+  const u = isNetErrUrl(u0) ? netErrTarget(u0) : u0;
+  if (!/^https?:/i.test(u) || isNewtabUrl(u) || localPage(u)) return '';
+  return hostOf(u);
+}
+const hostMatches = (host, list) => list.some((p) => host === p || host.endsWith('.' + p));
+function netContext() {
+  netPrep = {}; // the proxy of the probe sessions is set again at the start of every check
+  const host = netActiveHost();
+  const up = activeUpstream();
+  return {
+    host,
+    siteRoute: host ? proxyLib.routeFor(cfg.proxy, host) : '',
+    vpnOn: cfg.proxy.mode !== 'all-direct',
+    upstream: cfg.proxy.active === 'system' ? 'سیستم ویندوز' : up ? up.name : 'V2rayN',
+    requiredCountry: cfg.netcheck.requiredCountry,
+    needsRequired: !!host && hostMatches(host, cfg.netcheck.needSites),
+    googleRoutes: netcheck.GOOGLE_PROBE_HOSTS.map((h) => ({ host: h, route: cfg.proxy.mode === 'all-direct' ? 'direct' : cfg.proxy.active === 'system' ? 'proxy' : proxyLib.routeFor(cfg.proxy, h) }))
+  };
+}
+const NET_HISTORY_MAX = 100;
+const netHistoryFile = () => path.join(app.getPath('userData'), 'logs', 'network-check.jsonl');
+function netHistory(n) {
+  try {
+    return fs.readFileSync(netHistoryFile(), 'utf8').split('\n').filter(Boolean).slice(-n).map((l) => JSON.parse(l)).reverse();
+  } catch {
+    return [];
+  }
+}
+function netHistoryAdd(s) {
+  const rec = {
+    t: Date.now(), host: s.host, level: s.level, vpn: s.vpnOn,
+    exitIp: s.exit && s.exit.ok ? s.exit.ip : '', exitCc: s.exit && s.exit.ok ? s.exit.countryCode : '',
+    directIp: s.direct && s.direct.ok ? s.direct.ip : '', directCc: s.direct && s.direct.ok ? s.direct.countryCode : '',
+    us: s.us ? s.us.ok : null, need: s.us ? s.us.required : '',
+    ip: s.leaks.ip && s.leaks.ip.status, dns: s.leaks.dns && s.leaks.dns.status, webrtc: s.leaks.webrtc && s.leaks.webrtc.status,
+    findings: s.google.filter((g) => g.level !== 'info').map((g) => g.title), summary: s.summary
+  };
+  try {
+    fs.mkdirSync(path.dirname(netHistoryFile()), { recursive: true });
+    fs.appendFileSync(netHistoryFile(), JSON.stringify(rec) + '\n');
+    const all = fs.readFileSync(netHistoryFile(), 'utf8').split('\n').filter(Boolean);
+    if (all.length > NET_HISTORY_MAX * 2) fs.writeFileSync(netHistoryFile(), all.slice(-NET_HISTORY_MAX).join('\n') + '\n');
+  } catch { /* the log is only a help */ }
+}
+const netChecker = netcheck.createChecker({
+  fetchVia: netFetchVia,
+  getContext: netContext,
+  pageProbe: netPageProbe,
+  resolverInfo: netResolverInfo,
+  resolveSystem: netResolveSystem,
+  log: (level, msg, extra) => logger.log(level, msg, extra),
+  onUpdate: (st) => {
+    if (netView && !netView.webContents.isDestroyed()) netView.webContents.send('netpop-update', st);
+  },
+  onDone: (st) => {
+    netLast = { at: Date.now(), level: st.level };
+    netHistoryAdd(st);
+    broadcast();
+  }
+});
+
+// the popup under the toolbar
+let netView = null;
+let netOpen = false;
+let netH = 460;
+let netAnchor = null;
+let netClosedAt = 0;
+const NET_W = 420;
+function ensureNetView() {
+  if (!netView || netView.webContents.isDestroyed()) {
+    netView = new WebContentsView({
+      webPreferences: { preload: path.join(__dirname, 'netpop-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
+    });
+    netView.webContents.loadFile(path.join(__dirname, 'netpop', 'netpop.html'));
+    netView.setBackgroundColor('#00000000');
+    netView.webContents.on('blur', () => setTimeout(() => { if (netOpen && netView && !netView.webContents.isDestroyed() && !netView.webContents.isFocused()) netHide(); }, 120));
+  }
+  return netView;
+}
+function netPlace() {
+  if (!netView || !win || win.isDestroyed()) return;
+  const [w, h] = win.getContentSize();
+  const width = Math.min(NET_W, w - 16);
+  const right = netAnchor && typeof netAnchor.right === 'number' ? netAnchor.right : w - 14;
+  netView.setBounds({ x: Math.round(Math.max(8, Math.min(right - width + 8, w - width - 8))), y: CHROME_H + 2, width, height: Math.min(netH, h - CHROME_H - 10) });
+}
+function netHide() {
+  if (!netOpen) return;
+  netOpen = false;
+  netClosedAt = Date.now();
+  if (netView && win && !win.isDestroyed()) {
+    try { win.contentView.removeChildView(netView); } catch { /* already removed */ }
+    const wc = activeWC();
+    if (wc && !wc.isDestroyed()) wc.focus();
+  }
+}
+function netShow(rect) {
+  if (!win || win.isDestroyed()) return;
+  if (netOpen) return netHide();
+  if (Date.now() - netClosedAt < 300) return; // the click that closed it by moving the focus away must not open it again
+  netAnchor = rect && typeof rect.right === 'number' ? { right: rect.right } : null;
+  const v = ensureNetView();
+  netPlace();
+  win.contentView.addChildView(v);
+  netOpen = true;
+  v.webContents.focus();
+  const send = () => {
+    const cur = netChecker.getState();
+    const fresh = cur && !cur.running && Date.now() - (cur.finishedAt || 0) < 20000 && cur.host === netActiveHost();
+    v.webContents.send('netpop-update', cur || { running: true, host: netActiveHost(), vpnOn: cfg.proxy.mode !== 'all-direct' });
+    if (!fresh && !netChecker.isRunning()) netChecker.run().catch((e) => logger.log('error', 'netcheck failed', String((e && e.message) || e)));
+  };
+  if (v.webContents.isLoading()) v.webContents.once('did-finish-load', send);
+  else send();
+}
+const fromNetPop = (e) => netView && !netView.webContents.isDestroyed() && e.sender === netView.webContents;
+ipcMain.on('ui:netOpen', (e, rect) => fromUI(e) && netShow(rect));
+ipcMain.on('netpop:resize', (e, h) => {
+  if (!fromNetPop(e)) return;
+  netH = Math.max(160, Math.min(720, parseInt(h, 10) || 460));
+  netPlace();
+});
+ipcMain.handle('netpop:act', (e, act) => {
+  if (!fromNetPop(e)) return { ok: false };
+  if (act === 'close') { netHide(); return { ok: true }; }
+  if (act === 'rerun') {
+    if (!netChecker.isRunning()) netChecker.run().catch((err) => logger.log('error', 'netcheck failed', String((err && err.message) || err)));
+    return { ok: true };
+  }
+  if (act === 'settings') { netHide(); openSettingsAt('#vpn'); return { ok: true }; }
+  return { ok: false };
+});
+ipcMain.handle('net:cfgGet', (e) => (fromSettings(e) ? { ...cfg.netcheck } : null));
+ipcMain.handle('net:cfgSet', (e, d) => {
+  if (!fromSettings(e) || !d) return { ok: false };
+  cfg.netcheck = cleanNetcheck({ requiredCountry: d.requiredCountry, needSites: String(d.needSites || '').split(/[\s,;]+/) });
+  writeCfg();
+  return { ok: true, cfg: { ...cfg.netcheck } };
+});
+ipcMain.handle('net:history', (e) => (fromSettings(e) ? netHistory(30) : []));
+ipcMain.handle('net:historyClear', (e) => {
+  if (!fromSettings(e)) return { ok: false };
+  try { fs.rmSync(netHistoryFile(), { force: true }); } catch { /* nothing to remove */ }
+  netLast = null;
+  broadcast();
+  return { ok: true };
+});
+
 ipcMain.on('ui:upstreamMenu', (e) => fromUI(e) && showUpstreamMenu());
 // v18: the page search is case-insensitive (Chromium's default) and highlights every match; when nothing is found the
 // same word is tried with the other spelling of ی/ي, ک/ك, Persian/Arabic/Latin digits and the half-space
@@ -5287,7 +5577,7 @@ function syncCats() {
         for (const e of sArr(d.list)) {
           if (!e || !/^[\w-]{1,40}$/.test(String(e.id))) continue;
           const o = map.get(e.id);
-          if (!o || (e.seen || 0) >= (o.seen || 0)) map.set(e.id, { id: e.id, name: String(e.name || '').slice(0, 40), seen: e.seen || 0 });
+          if (!o || (e.seen || 0) >= (o.seen || 0)) map.set(e.id, { id: e.id, name: String(e.name || '').slice(0, 40), seen: e.seen || 0, ver: o && o.ver, build: o && o.build }); // v73: ver/build come from the heartbeat files (sync.js)
         }
         cfg.sync.computers = [...map.values()].filter((x) => x.id !== cfg.sync.deviceId);
         await syncAfterCfg(false);
@@ -5300,6 +5590,8 @@ function syncCats() {
         }
         return { list: [...map.values()] };
       },
+      // v73: only the names decide whether this part changed; the "seen" times now come from the heartbeat files, so they must not cause a send every run
+      view: (d) => ({ list: sArr(d && d.list).map((x) => ({ id: x && x.id, name: x && x.name })).sort((a, b) => String(a.id).localeCompare(String(b.id))) }),
       valid: (d) => d && Array.isArray(d.list),
       count: (d) => sArr(d.list).length
     },
@@ -5854,6 +6146,40 @@ ipcMain.handle('sy:masterShow', (e) => {
   if (!fromSettings(e)) return null;
   const m = masterLoad();
   return m ? { secretKey: m.sk } : null;
+});
+// v74: the reset of this computer from the cloud needs the newest program (the one on GitHub is the reference): old code is exactly what makes a
+// computer wrong. Nothing is reset when GitHub can not be asked.
+const GH_REPO = 'hadializadeh/HadiBrowser';
+const verParts = (v) => String(v || '').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+function verCmp(a, b) {
+  const x = verParts(a); const y = verParts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0 ? -1 : 1; }
+  return 0;
+}
+async function checkLatestOnGitHub() {
+  let tag = '';
+  try {
+    const f = electronNet && electronNet.fetch ? electronNet.fetch.bind(electronNet) : fetch;
+    const res = await f('https://api.github.com/repos/' + GH_REPO + '/releases/latest', { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HadiBrowser' }, signal: AbortSignal.timeout(12000) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    tag = String(((await res.json()) || {}).tag_name || '');
+    if (!tag) throw new Error('no release');
+  } catch (err) {
+    throw new Error('آخرین نسخهٔ برنامه از GitHub پرسیده نشد (' + String((err && err.message) || err).slice(0, 80) + ')؛ بدون این بررسی ریست انجام نمی‌شود. اینترنت (یا فیلترشکن) را بررسی کن');
+  }
+  const latest = tag.replace(/^v/i, '').replace(/(\.0)+$/, '');
+  const mine = String(app.getVersion()).replace(/(\.0)+$/, '');
+  if (verCmp(mine, latest) < 0) throw new Error('نسخهٔ این برنامه ' + mine + ' است ولی آخرین نسخه در GitHub ' + latest + ' است؛ اول برنامه را به‌روز کن (تنظیمات ← درباره)، بعد ریست را بزن');
+}
+ipcMain.handle('sy:reset', async (e, d) => {
+  if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
+  try {
+    const pw = String(d.password || '');
+    const sk = String(d.secretKey || '').trim();
+    const r = await syncLib.resetFromCloud(pw, sk, checkLatestOnGitHub);
+    masterSave(pw, sk);
+    return { ok: true, ...r };
+  } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
 ipcMain.handle('sy:clearLog', (e) => {
   if (!fromSettings(e)) return false;
@@ -6973,6 +7299,24 @@ app.whenReady().then(async () => {
     push: () => (cfg.sync.provider === 'server' ? theServer().push() : []),
     cats: syncCats(),
     onChange: () => {},
+    // v73: the version + build date of this program go into every file header and every line of the sync history, so a difference between the computers is visible
+    app: (() => {
+      let b = '';
+      try { b = String(JSON.parse(fs.readFileSync(path.join(__dirname, 'buildinfo.json'), 'utf8')).buildDate || ''); } catch { /* no build info */ }
+      return { v: String(app.getVersion()).replace(/(\.0)+$/, ''), b };
+    })(),
+    // v73: the other computers (name, version, the real time of their last sync) read from their heartbeat files
+    onDevices: (list) => {
+      const by = new Map(sArr(cfg.sync.computers).filter((x) => x && x.id).map((x) => [x.id, x]));
+      let changed = false;
+      for (const d of list) {
+        if (!d || d.id === cfg.sync.deviceId) continue;
+        const o = by.get(d.id) || {};
+        const n = { id: d.id, name: d.name || o.name || d.id, seen: Math.max(o.seen || 0, d.seen || 0), ver: d.ver, build: d.build };
+        if (!by.has(d.id) || n.seen !== o.seen || n.ver !== o.ver || n.build !== o.build || n.name !== o.name) { by.set(d.id, n); changed = true; }
+      }
+      if (changed) { cfg.sync.computers = [...by.values()]; writeCfg(); }
+    },
     // v57/v58: the key made from the sync password is kept here, encrypted by Windows for this user (the password itself is not in this file).
     // (v57 used safeStorage.encryptBuffer, which does not exist in Electron: nothing was saved and the password was asked again after every restart.)
     loadKey: () => {
