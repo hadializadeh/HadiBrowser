@@ -250,6 +250,7 @@ if (location.protocol === 'hadidrive:' && window.top === window) {
     pickSaveDir: call('hdrive:pickSaveDir'),
     tempDir: call('hdrive:tempDir'),
     openFile: call('hdrive:openFile'),
+    tempDiscard: call('hdrive:tempDiscard'),
     pickKey: call('hdrive:pickKey'), // v68
     pickExe: call('hdrive:pickExe'),
     master: call('hdrive:master'), // v58: the password + Secret Key of this computer

@@ -771,8 +771,9 @@
   async function openWithWindows(it) {
     if (!(host && host.tempDir && host.openFile)) return;
     if (unavailable(it.o)) return toast(OFFMSG);
+    let dir = null;
     try {
-      const dir = await host.tempDir();
+      dir = await host.tempDir();
       if (!dir) return;
       const r = await api('POST', '/api/export', { items: [{ kind: 'file', id: it.id }], dir });
       const id = r.job && r.job.id;
@@ -784,7 +785,11 @@
         if (j.state === 'done') { const e = await host.openFile(dir, it.o.name); if (e) throw new Error(e); return; }
         if (j.state === 'error' || j.state === 'cancelled') throw new Error(j.error || 'لغو شد');
       }
-    } catch (e) { toast(e.message || String(e)); }
+    } catch (e) {
+      if (dir && host.tempDiscard) host.tempDiscard(dir);
+      toast(e.message || String(e));
+      if (e.code === 'lock-closed') { await load(); loadTree(); }
+    }
   }
   async function saveToPc() {
     const s = selected(); if (!s.length) return;

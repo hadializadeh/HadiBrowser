@@ -1784,6 +1784,7 @@ class Engine {
         if (f) list.push({ file: f, rel: f.name });
       }
     }
+    if (!list.length) throw this.err('lock-closed', 'این فایل دیگر در دسترس نیست (شاید تاپیک قفل‌دار بسته شد)؛ تاپیک را دوباره باز کن');
     if (this.offline) { // offline: only files that are completely in the cache can be saved
       const x = list.find((y) => y.file.size > 0 && this.cacheRatio(y.file) < 1);
       if (x) throw this.err('offline', 'آفلاین است؛ «' + x.file.name + '» کامل روی این کامپیوتر نیست');

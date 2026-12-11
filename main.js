@@ -3337,6 +3337,7 @@ function registerMediaKeys() {
 }
 app.on('will-quit', () => {
   hdOpenWipe();
+  hdSpawnCleaner(); // v84: what a player still holds is deleted by a helper after the browser is gone
   try {
     globalShortcut.unregisterAll();
   } catch {
@@ -6097,18 +6098,69 @@ ipcMain.handle('hdrive:pickKey', async (e) => { // v68: the key file of a locked
 // v71: "open with the Windows program": the file is saved in a private temporary folder under the user data folder and opened with shell.openPath
 const hdOpenRoot = () => path.join(app.getPath('userData'), 'hd-open');
 function hdOpenWipe() { try { fs.rmSync(hdOpenRoot(), { recursive: true, force: true }); } catch { /* a player still holds a file: it is wiped at the next start */ } }
+// v84: a file opened with a Windows program is a decrypted copy. It stays while the player holds it (a paused film is fine, the drive / key may be
+// open or closed); as soon as the player lets go of it (stopped, closed) it is deleted in the background. If the browser is closed first, a tiny
+// detached helper keeps trying (up to ~4 hours) so the copy never stays on the disk.
+const hdOpened = new Map(); // temp folder -> { at } (only folders that were really handed to a program)
+let hdSweepTimer = null;
+function hdTryRm(dir) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* still in use by the player */ } return !fs.existsSync(dir); }
+function hdSweep() {
+  const now = Date.now();
+  for (const [dir, o] of hdOpened) if (now - o.at >= 90000 && hdTryRm(dir)) hdOpened.delete(dir); // 90 s: the player needs time to open it
+  if (!hdOpened.size && hdSweepTimer) { clearInterval(hdSweepTimer); hdSweepTimer = null; }
+}
+function hdSpawnCleaner() {
+  try {
+    const root = hdOpenRoot();
+    const left = fs.existsSync(root) ? fs.readdirSync(root).map((n) => path.join(root, n)) : [];
+    if (!left.length) return;
+    const code = "const fs=require('fs');const l=JSON.parse(process.argv[1]);let n=0;(function t(){l.forEach(function(d){try{fs.rmSync(d,{recursive:true,force:true})}catch(e){}});if(l.every(function(d){return !fs.existsSync(d)})||++n>2880)process.exit(0);setTimeout(t,5000)})()";
+    const c = require('child_process').spawn(process.execPath, ['-e', code, JSON.stringify(left)], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+    c.unref();
+  } catch { /* the next start wipes the folder anyway */ }
+}
+// a file without an extension (like «Afghan») has no program in Windows: the extension is guessed from the first bytes
+function hdGuessExt(p) {
+  try {
+    const fd = fs.openSync(p, 'r'); const b = Buffer.alloc(16); fs.readSync(fd, b, 0, 16, 0); fs.closeSync(fd);
+    const h = b.toString('latin1');
+    if (h.slice(4, 8) === 'ftyp') return '.mp4';
+    if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return '.mkv';
+    if (h.startsWith('RIFF') && h.slice(8, 11) === 'AVI') return '.avi';
+    if (h.startsWith('RIFF') && h.slice(8, 12) === 'WAVE') return '.wav';
+    if (h.startsWith('ID3') || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return '.mp3';
+    if (h.startsWith('%PDF')) return '.pdf';
+    if (b[0] === 0xff && b[1] === 0xd8) return '.jpg';
+    if (h.startsWith('\x89PNG')) return '.png';
+    if (h.startsWith('GIF8')) return '.gif';
+    if (h.startsWith('RIFF') && h.slice(8, 12) === 'WEBP') return '.webp';
+    if (h.startsWith('PK\x03\x04')) return '.zip';
+  } catch { /* unreadable */ }
+  return '';
+}
 ipcMain.handle('hdrive:tempDir', (e) => {
   if (!fromDrive(e)) return null;
   fs.mkdirSync(hdOpenRoot(), { recursive: true });
   return fs.mkdtempSync(path.join(hdOpenRoot(), 'f-'));
 });
+const hdInRoot = (dir) => { const root = path.resolve(hdOpenRoot()) + path.sep; const d = path.resolve(String(dir || '')); return d.startsWith(root) ? d : null; };
 ipcMain.handle('hdrive:openFile', async (e, dir, name) => {
   if (!fromDrive(e)) return 'not allowed';
-  const root = path.resolve(hdOpenRoot()) + path.sep;
-  const d = path.resolve(String(dir || ''));
-  const p = path.join(d, path.basename(String(name || '')));
-  if (!d.startsWith(root) || !fs.existsSync(p)) return 'فایل پیدا نشد';
-  return (await shell.openPath(p)) || ''; // '' = opened
+  const d = hdInRoot(dir);
+  let p = d ? path.join(d, path.basename(String(name || ''))) : '';
+  if (!d || !fs.existsSync(p)) return 'فایل پیدا نشد';
+  if (!path.extname(p)) { const x = hdGuessExt(p); if (x) { try { fs.renameSync(p, p + x); p += x; } catch { /* opened as it is */ } } }
+  hdOpened.set(d, { at: Date.now() });
+  if (!hdSweepTimer) hdSweepTimer = setInterval(hdSweep, 10000);
+  const err = await shell.openPath(p);
+  if (err) { hdOpened.delete(d); hdTryRm(d); }
+  return err || ''; // '' = opened
+});
+ipcMain.handle('hdrive:tempDiscard', (e, dir) => { // the copy failed or was cancelled: nothing may stay behind
+  if (!fromDrive(e)) return false;
+  const d = hdInRoot(dir);
+  if (d) { hdOpened.delete(d); hdTryRm(d); }
+  return true;
 });
 ipcMain.handle('hdrive:pickSaveDir', async (e) => { const r = await drivePick(e, 'ذخیره در پوشهٔ…', ['openDirectory', 'createDirectory']); return r && r[0] ? r[0] : null; });
 ipcMain.handle('hdrive:pickExe', async (e) => {
