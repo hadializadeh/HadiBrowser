@@ -235,7 +235,7 @@
       D.upChip = h('span', { class: 'dchip', hidden: true });
       D.main = h('main', { class: 'dmain' });
       D.side = h('aside', { class: 'dside' });
-      D.split = h('div', { class: 'dsplit pane-list' }, D.main, D.side); // (RTL: the first child is on the right = the display pane)
+      D.split = h('div', { class: 'dsplit pane-list' }, D.side, D.main); // v85 (RTL: the first child is on the right = the topics column)
       D.el = h('div', { class: 'diary' },
         h('header', { class: 'dhead' },
           h('div', { class: 'title' }, ic('book'), 'دفترچه'),

@@ -129,6 +129,9 @@ const view = (r) => ({ ...r, exists: r.state === 'completed' && !!r.path && fs.e
 const find = (id) => items.find((i) => i.id === id);
 
 function list() {
+  // v85: a finished download whose file was deleted from its folder is dropped from the list
+  const gone = (r) => r.state === 'completed' && !!r.path && !fs.existsSync(r.path);
+  if (items.some(gone)) { for (let i = items.length - 1; i >= 0; i--) if (gone(items[i])) items.splice(i, 1); persist(); }
   return items.slice(0, 300).map(view);
 }
 const activeCount = () => live.size;

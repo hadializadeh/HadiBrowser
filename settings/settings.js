@@ -293,6 +293,7 @@ function fill(s) {
   { const d = document.querySelector(`input[name="density"][value="${s.tabDensity || 'normal'}"]`); if (d) d.checked = true; }
   document.querySelector(`input[name="startup"][value="${s.general.startup}"]`).checked = true;
   $('#bmBarOn').checked = !!s.bookmarkBar;
+  $('#netBtnOn').checked = s.showNetBtn !== false;
   $('#blkOn').checked = !!(s.blocker && s.blocker.enabled);
   if (s.suggest) { $('#sugHistory').checked = !!s.suggest.history; $('#sugGoogle').checked = !!s.suggest.google; }
   $('#identity').value = s.general.identity;
@@ -779,9 +780,18 @@ function syRender(st) {
   $('#syOn').checked = !!c.enabled;
   $('#syMoved').hidden = !c.moved;
   const srv = c.provider === 'server';
-  $('#syProv').value = srv ? 'server' : 'pcloud';
+  const usb = c.provider === 'usb';
+  $('#syProv').value = srv ? 'server' : usb ? 'usb' : 'pcloud';
   $('#syServerBox').hidden = !srv;
   $('#syPcBox').hidden = srv;
+  // v85: the third way: a flash drive (any folder on it); no pCloud program, no list of pCloud folders
+  $('#syDirH').textContent = usb ? 'پوشهٔ روی فلش‌درایو' : 'پوشهٔ pCloud';
+  $('#syUsbHint').hidden = !usb;
+  $('#syPcHint').hidden = usb;
+  $('#syCands').hidden = usb;
+  $('#syCaH').hidden = usb;
+  $('#caRows').hidden = usb;
+  $('#syDir').placeholder = usb ? 'مثلاً E:\\' : 'مثلاً P:\\ یا C:\\Users\\...\\pCloudDrive';
   if (document.activeElement !== $('#syUrl')) $('#syUrl').value = (c.server && c.server.url) || '';
   $('#syTok').placeholder = c.server && c.server.hasToken ? '•••••••• (ذخیره شده؛ برای تغییر، توکن جدید را بزن)' : '';
   if (document.activeElement !== $('#syDir')) $('#syDir').value = c.dir || '';
@@ -824,7 +834,6 @@ function syRender(st) {
       inp.addEventListener('change', () => syPersist({ cats: { [k.id]: inp.checked } }));
       const t = mk('span', '', k.label);
       lab.append(inp, t);
-      if (k.hint) { const h = mk('small', 'hint', ' — ' + k.hint); h.style.margin = '0'; lab.append(h); }
       box.append(lab);
     }
   }
@@ -1368,6 +1377,7 @@ function loadBookmarksTab() {
 $('#bmAddBookmark').addEventListener('click', () => { if (!bmMgr) loadBookmarksTab(); bmMgr && bmMgr.addBookmark(); });
 $('#bmAddFolder').addEventListener('click', () => { if (!bmMgr) loadBookmarksTab(); bmMgr && bmMgr.addFolder(); });
 $('#bmBarOn').addEventListener('change', () => bapi.saveSettings({ bookmarkBar: $('#bmBarOn').checked }));
+$('#netBtnOn').addEventListener('change', () => bapi.saveSettings({ showNetBtn: $('#netBtnOn').checked }));
 $('#openBookmarks').addEventListener('click', () => bapi.pgOpen('bookmarks'));
 
 // ------------------------------------------------------------ element blocker tab

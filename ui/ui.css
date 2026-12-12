@@ -286,6 +286,7 @@ body[data-density="comfortable"] .tab { flex-basis: 230px; max-width: 290px; pad
 #vault { position: relative; }
 /* v75: network check icon */
 #net { position: relative; }
+#net[hidden] { display: none; }
 #net.on { color: var(--accent); }
 #netDot { position: absolute; bottom: 5px; inset-inline-end: 5px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--bar, #1c1f25); }
 #netDot.ok { background: var(--ok, #3bb273); }

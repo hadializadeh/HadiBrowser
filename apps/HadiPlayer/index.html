@@ -154,7 +154,7 @@ input[type=range]{width:100%;accent-color:var(--or);direction:ltr;height:28px;ma
   </div>
   <div id="perm" hidden><span>دسترسی به پوشه‌ها باید دوباره تأیید شود.</span><button class="btn" id="grant">اتصال مجدد</button></div>
 </div></header>
-<div id="tools"><input id="q" type="search" placeholder="جستجوی آهنگ…" autocomplete="off" spellcheck="false"><button class="chip" id="sgb" hidden>خوانندگان</button><button class="chip clr" id="sgc" hidden></button></div>
+<div id="tools"><input id="q" type="search" placeholder="جستجوی آهنگ…" autocomplete="off" spellcheck="false"><button class="chip" id="sgb" hidden>خوانندگان</button><button class="chip" id="dsb" title="جدیدترین فایل‌ها اول (از جدید به قدیم، بر اساس تاریخ فایل)">جدید به قدیم</button><button class="chip clr" id="sgc" hidden></button></div>
 <div id="app"></div>
 <div id="sgbk"></div>
 <aside id="sg"><div class="sgh"><b>لیست خوانندگان</b><span class="c" id="sgn"></span><button class="ib" id="sgx" title="بستن">×</button></div><input id="sgq" type="search" placeholder="جستجوی خواننده…" autocomplete="off" spellcheck="false"><div id="sgs"><button type="button" data-s="name">الفبا</button><button type="button" data-s="count">تعداد آهنگ</button></div><div id="sgl"></div></aside>
@@ -701,6 +701,13 @@ function epRow(it,i){
   return `<div class="it ${now?'cur':''}" data-p="${i}"><div class="cov" data-cv="${it.sh.i}" style="${bg(it.sh)}">${it.sh.cover?'':ico(it.kind)}</div><div class="info"><div class="nm">${esc(title(it))}</div><div class="mt">${now&&!m.paused?'<span class="done">▶ در حال پخش</span>':st==='done'?'<span class="done">✓ پخش شد</span>':st==='prog'?`<div class="bar"><i style="width:${pct(s)}%"></i></div><span>${fmt(s.d-s.t)} مانده</span>`:`<span>${s&&s.d?fmt(s.d):(it.video?'ویدئو':pod?'قسمت جدید':'')}</span>`}<span class="pc">${pod?'':nPlays(it)?'· '+faN(nPlays(it))+' بار':'· ۰ بار'}</span></div></div></div>`;
 }
 function setTab(t){tab=t;render();if(t!=='player')$('#app').scrollTop=0}
+let DSORT=false;try{DSORT=localStorage.getItem('hp_dsort')==='1'}catch(e){}
+const mtc=new Map();let mtBusy=false;
+async function fillMt(list){
+  if(mtBusy)return;mtBusy=true;
+  try{for(const it of list){if(mtc.has(it.id))continue;let t=0;try{const f=it.file||(it.handle?await it.handle.getFile():null);if(f)t=f.lastModified||0}catch(e){}mtc.set(it.id,t)}}finally{mtBusy=false}
+  if(DSORT)render();
+}
 function render(){
   const pl=tab==='player',A=$('#app'),top=A.scrollTop;
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
@@ -709,7 +716,7 @@ function render(){
   // v3: search box (music + podcast) and singers (music)
   {const T=$('#tools'),on=!pl&&tab!=='stats';T.classList.toggle('show',on);document.body.classList.toggle('tmus',tab==='music');
    $('#q').placeholder=tab==='music'?'جستجوی آهنگ یا خواننده…':'جستجوی قسمت…';
-   $('#sgb').hidden=tab!=='music';
+   $('#sgb').hidden=tab!=='music';$('#dsb').classList.toggle('on',DSORT);
    const c=$('#sgc');c.hidden=!(tab==='music'&&ART);if(!c.hidden)c.textContent='خواننده: '+artName(ART)+'  ×';
    if(tab!=='music'&&sgOpen)sgShow(false);else if(sgOpen&&tab==='music')sgRender()}
   if(pl)return;
@@ -717,13 +724,16 @@ function render(){
   const k=tab,nm=k==='music'?'موزیک':'پادکست',L0=[],L=[];items.forEach((it,i)=>{if(it.kind===k){L0.push(i);if(itemMatches(it,k==='music'))L.push(i)}});
   if(!L0.length){A.innerHTML=`<div class="empty">${roots.length||srvOn?'در پوشه‌ی '+nm+' فایلی پیدا نشد.':'هنوز پوشه‌ی '+nm+' اضافه نشده است.'}<br><button class="btn" data-add2="${k}">+ پوشه ${nm}</button></div>`;return}
   if(!L.length){A.innerHTML=`<div class="empty">چیزی پیدا نشد.${ART||Q?'<br><button class="btn g" data-clr="1">پاک کردن جستجو و فیلتر</button>':''}</div>`;return}
+  // v85: sort by date, newest first (the date of the file); the dates are read once, in the background
+  if(DSORT){const miss=L.filter(i=>!mtc.has(items[i].id));if(miss.length)fillMt(miss.map(i=>items[i]));L.sort((a,b)=>(mtc.get(items[b].id)||0)-(mtc.get(items[a].id)||0))}
   const nx=k==='podcast'?L.find(i=>{const g=gs(items[i]);return !g||!g.done}):L[0];
   let h=`<div class="sec"><span>${L.length} ${k==='music'?'آهنگ':'قسمت'}</span><button class="chip on" style="padding:7px 16px;border-radius:20px;background:var(--or);color:#fff;font-weight:700" data-p="${nx===undefined?L[0]:nx}">${k==='podcast'?'ادامه / پخش':'پخش'}</button></div>`;
-  let last=null;const multi=!ART&&!Q&&new Set(L.map(i=>items[i].sh)).size>1;
+  let last=null;const multi=!DSORT&&!ART&&!Q&&new Set(L.map(i=>items[i].sh)).size>1;
   L.forEach(i=>{const it=items[i];if(multi&&it.sh!==last){last=it.sh;h+=`<div class="sub">${esc(it.sh.name)}</div>`}h+=epRow(it,i)});
   A.innerHTML=h;A.scrollTop=top;
 }
 $('#app').onclick=e=>{const p=e.target.closest('[data-p]'),a=e.target.closest('[data-add2]');if(e.target.closest('[data-clr]')){Q='';ART='';$('#q').value='';render();return}if(p)play(+p.dataset.p,true);else if(a)pickDir(a.dataset.add2)};
+$('#dsb').onclick=()=>{DSORT=!DSORT;try{localStorage.setItem('hp_dsort',DSORT?'1':'0')}catch(e){}render()};
 $('#nav').onclick=e=>{const b=e.target.closest('button');if(b)setTab(b.dataset.t)};
 
 /* ---------- playback ---------- */

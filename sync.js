@@ -524,13 +524,13 @@ async function run(reason, opts) {
 
 async function runLocked(reason, opts, cfg) {
   // v55: the folder is missing (pCloud is not running): start it and wait a little. Not when the browser is closing.
-  if (cfg.dir && !fs.existsSync(cfg.dir) && reason !== 'quit') {
+  if (cfg.dir && !fs.existsSync(cfg.dir) && reason !== 'quit' && cfg.provider !== 'usb') {
     const wait = reason === 'start' ? 6000 : 45000;
     try { await ensureDir(cfg.dir, wait); } catch { /* handled below */ }
   }
   if (!cfg.dir || !fs.existsSync(cfg.dir)) {
     state.lastRun = Date.now();
-    state.lastError = 'پوشهٔ همگام‌سازی پیدا نشد؛ برنامهٔ pCloud باز و وصل است؟';
+    state.lastError = cfg.provider === 'usb' ? 'پوشهٔ همگام‌سازی پیدا نشد؛ فلش وصل است؟' : 'پوشهٔ همگام‌سازی پیدا نشد؛ برنامهٔ pCloud باز و وصل است؟';
     log('', 'error', state.lastError);
     saveState();
     onChange();
@@ -626,7 +626,7 @@ async function runLocked(reason, opts, cfg) {
 // this computer has (nothing is wiped when there is nothing to read back) and is sent by the normal run that follows.
 async function resetFromCloud(password, secretKey, checkLatest) {
   const cfg = getCfg();
-  if (!cfg.dir || !fs.existsSync(cfg.dir)) throw new Error('پوشهٔ همگام‌سازی پیدا نشد؛ pCloud باز و وصل است؟');
+  if (!cfg.dir || !fs.existsSync(cfg.dir)) throw new Error(cfg.provider === 'usb' ? 'پوشهٔ همگام‌سازی پیدا نشد؛ فلش وصل است؟' : 'پوشهٔ همگام‌سازی پیدا نشد؛ pCloud باز و وصل است؟');
   if (running) throw new Error('همگام‌سازی در حال اجراست؛ چند لحظه بعد دوباره امتحان کن');
   running = true;
   onChange();
