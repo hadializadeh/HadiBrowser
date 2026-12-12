@@ -424,9 +424,9 @@
       <div class="box">
         <h3>همگام‌سازی از چه راهی؟</h3>
         <div class="kvrow">
-          <select id="syProv"><option value="pcloud">pCloud (اینترنت آزاد)</option><option value="server">سرور خودم (وقتی اینترنت بین‌الملل قطع است)</option></select>
+          <select id="syProv"><option value="pcloud">pCloud (اینترنت آزاد)</option><option value="server">سرور خودم (وقتی اینترنت بین‌الملل قطع است)</option><option value="usb">فلش‌درایو (بدون اینترنت)</option></select>
         </div>
-        <p class="hint">هر دو حالت فایل‌های یکسان و رمزشده می‌سازند؛ سرور فقط جای نگهداری فایل است و هیچ‌وقت چیزی نمی‌بیند که بتواند بخواند.</p>
+        <p class="hint">هر سه حالت فایل‌های یکسان و رمزشده می‌سازند؛ سرور یا فلش فقط جای نگهداری فایل است و هیچ‌وقت چیزی نمی‌بیند که بتواند بخواند.</p>
         <p class="hint">اگر فایل‌های سرور را از یک بکاپ قدیمی برگرداندی و پیام «قدیمی‌تر از نسخه‌ای است که قبلاً دیده شده» می‌بینی: <button id="syResetSeen" type="button" class="sm">پذیرفتن نسخهٔ فعلی سرور</button></p>
       </div>
 
@@ -445,9 +445,10 @@
       </div>
 
       <div class="box" id="syPcBox">
-        <h3>پوشهٔ pCloud</h3>
-        <p class="hint" id="syMoved" hidden>پوشهٔ همگام‌سازی قبلی دیگر معتبر نیست و همگام‌سازی خاموش شد؛ پوشهٔ pCloud را انتخاب کن و دوباره روشن کن.</p>
-        <p class="hint">برنامهٔ pCloud را روی این کامپیوتر نصب و وارد حساب کن، بعد پوشه‌ای از آن را انتخاب کن (مثلاً درایو <span dir="ltr">P:\</span>). اگر پیدا شد، دکمهٔ آن پایین می‌آید. داخل آن پوشهٔ <span dir="ltr">HadiBrowser-Sync</span> ساخته می‌شود.</p>
+        <h3 id="syDirH">پوشهٔ pCloud</h3>
+        <p class="hint" id="syMoved" hidden>پوشهٔ همگام‌سازی قبلی دیگر معتبر نیست و همگام‌سازی خاموش شد؛ پوشه را انتخاب کن و دوباره روشن کن.</p>
+        <p class="hint" id="syUsbHint" hidden>فلش‌درایو را وصل کن و یک پوشه از آن را انتخاب کن (مثلاً <span dir="ltr">E:\</span>)؛ داخل آن پوشهٔ <span dir="ltr">HadiBrowser-Sync</span> ساخته می‌شود. فلش را به کامپیوتر دیگر ببر و همان‌جا هم همین بخش را روشن و پوشهٔ فلش را انتخاب کن (حرف درایو روی هر کامپیوتر می‌تواند فرق کند). همگام‌سازی فقط وقتی فلش وصل است انجام می‌شود؛ اگر وصل نبود، بعداً خودش دوباره امتحان می‌کند.</p>
+        <p class="hint" id="syPcHint">برنامهٔ pCloud را روی این کامپیوتر نصب و وارد حساب کن، بعد پوشه‌ای از آن را انتخاب کن (مثلاً درایو <span dir="ltr">P:\</span>). اگر پیدا شد، دکمهٔ آن پایین می‌آید. داخل آن پوشهٔ <span dir="ltr">HadiBrowser-Sync</span> ساخته می‌شود.</p>
         <div id="syCands" class="btns"></div>
         <div class="kvrow">
           <input id="syDir" type="text" dir="ltr" spellcheck="false" placeholder="مثلاً P:\ یا C:\Users\...\pCloudDrive">
@@ -459,7 +460,7 @@
           <select id="syInt"><option value="2">۲ دقیقه</option><option value="5">۵ دقیقه</option><option value="10">۱۰ دقیقه</option><option value="30">۳۰ دقیقه</option><option value="60">یک ساعت</option></select>
         </div>
         <p class="hint">هنگام باز شدن و بسته شدن مرورگر و چند لحظه بعد از هر تغییر تنظیمات هم همگام می‌شود.</p>
-        <h3 class="spaced3">برنامهٔ pCloud</h3>
+        <h3 class="spaced3" id="syCaH">برنامهٔ pCloud</h3>
         <div id="caRows"></div>
       </div>
 

@@ -776,7 +776,7 @@
       dir = await host.tempDir();
       if (!dir) return;
       const r = await api('POST', '/api/export', { items: [{ kind: 'file', id: it.id }], dir });
-      const id = r.job && r.job.id;
+      const id = r.job && typeof r.job === 'object' ? r.job.id : r.job; // v85: the engine answers with the job id itself (before, id was always undefined = «انتقال پیدا نشد»)
       toast('فایل برای پلیر آماده می‌شود…'); S.showTr = true; pollJobs();
       for (let n = 0; n < 60 * 60 * 6; n++) { // up to ~6 hours for a huge file
         await sleep(700);

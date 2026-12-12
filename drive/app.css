@@ -242,7 +242,7 @@ button.on svg { fill: currentColor; }
 /* v68: topics column + display pane (Telegram-like), lock screen, key wizard */
 .dsplit { flex: 1; min-height: 0; display: flex; }
 .dsplit .dmain { flex: 1; min-width: 0; overflow: auto; padding: 0 0 40px; }
-.dside { width: 290px; flex: none; display: flex; flex-direction: column; background: var(--card); border-inline-start: 1px solid var(--line); min-height: 0; }
+.dside { width: 290px; flex: none; display: flex; flex-direction: column; background: var(--card); border-inline-end: 1px solid var(--line); min-height: 0; }
 .dside .sh { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .dside .sh .sp { flex: 1; }
 .tlist { flex: 1; overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 1px; }
@@ -295,7 +295,7 @@ button.on svg { fill: currentColor; }
 .savedlist .sv svg { color: #2e9e5b; }
 .savedlist .sv span { direction: ltr; text-align: left; word-break: break-all; }
 @media (max-width: 820px) {
-  .dside { width: 100%; border-inline-start: 0; }
+  .dside { width: 100%; border-inline-end: 0; }
   .dsplit.pane-list .dmain { display: none; }
   .dsplit.pane-view .dside { display: none; }
   .dtop .nb { display: inline-flex; }

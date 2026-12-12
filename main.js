@@ -413,7 +413,7 @@ function mergeCfg(saved) {
   // v58: the sync folder is a pCloud folder; a sync that was set up with another service is switched off until the pCloud folder is chosen
   if (!c.sync.server || typeof c.sync.server !== 'object') c.sync.server = { url: '', tokenEnc: '' };
   c.sync.server = { url: String(c.sync.server.url || '').slice(0, 300), tokenEnc: String(c.sync.server.tokenEnc || '').slice(0, 2000) };
-  if (c.sync.provider !== 'pcloud' && c.sync.provider !== 'server') {
+  if (c.sync.provider !== 'pcloud' && c.sync.provider !== 'server' && c.sync.provider !== 'usb') {
     c.sync.provider = 'pcloud';
     if (c.sync.enabled || c.sync.dir) c.sync.moved = true;
     c.sync.enabled = false;
@@ -6240,7 +6240,7 @@ ipcMain.handle('sy:save', (e, d) => {
   if (!fromSettings(e) || !d || typeof d !== 'object') return { ok: false, error: 'نامعتبر' };
   const s = cfg.sync;
   if (d.dir !== undefined) { s.dir = String(d.dir || '').trim().slice(0, 500); if (s.dir) delete s.moved; }
-  if (d.provider === 'pcloud' || d.provider === 'server') { s.provider = d.provider; if (s.enabled && d.enabled === undefined) s.enabled = false; }
+  if (d.provider === 'pcloud' || d.provider === 'server' || d.provider === 'usb') { s.provider = d.provider; if (s.enabled && d.enabled === undefined) s.enabled = false; }
   if (d.server && typeof d.server === 'object') {
     if (d.server.url !== undefined) s.server.url = String(d.server.url || '').trim().slice(0, 300);
     if (d.server.token) {
@@ -6256,7 +6256,7 @@ ipcMain.handle('sy:save', (e, d) => {
   if (d.enabled !== undefined) {
     const on = !!d.enabled;
     if (on && s.provider === 'server' && (!s.server.url || !s.server.tokenEnc)) return { ok: false, error: 'اول آدرس و توکن سرور را وارد کن' };
-    if (on && s.provider !== 'server' && (!s.dir || !fs.existsSync(s.dir))) return { ok: false, error: 'اول پوشهٔ pCloud را انتخاب کن (پوشه باید روی این کامپیوتر وجود داشته باشد)' };
+    if (on && s.provider !== 'server' && (!s.dir || !fs.existsSync(s.dir))) return { ok: false, error: s.provider === 'usb' ? 'اول فلش را وصل کن و یک پوشه از آن را انتخاب کن' : 'اول پوشهٔ pCloud را انتخاب کن (پوشه باید روی این کامپیوتر وجود داشته باشد)' };
     s.enabled = on;
     if (on) delete s.moved;
   }
@@ -7451,7 +7451,7 @@ function externalTargetFromArgs(args) {
 }
 function openExternalTarget(u) {
   if (!u || !win || win.isDestroyed()) return;
-  createTab(u, true, { profile: activeSpace });
+  createTab(u, true, { profile: null }); // v85: a link from another program (Telegram…) always opens in the main (general) space, not in the space that happens to be on screen
 }
 app.on('second-instance', (_e, argv) => {
   if (!win) return;
@@ -7532,14 +7532,14 @@ app.whenReady().then(async () => {
     loadCreds: () => { const m = masterLoad(); return m ? { password: m.pw, secretKey: m.sk } : null; },
     // v55: the sync folder is missing: start pCloud and wait for the folder (ms = how long to wait)
     ensureDir: async (dir, ms) => {
-      if (!cfg.cloudApps.pcloud.auto) return false;
+      if (cfg.sync.provider !== 'pcloud' || !cfg.cloudApps.pcloud.auto) return false; // v85: a flash drive has no program to start
       await cloudApps.ensure('pcloud', cfg.cloudApps.pcloud.exe);
       return cloudApps.waitFor(dir, ms);
     }
   }); // v52
   // v55: start the cloud program if it is installed but not running (pCloud)
   for (const k of ['pcloud']) {
-    if (cfg.cloudApps[k].auto && cfg.sync.provider !== 'server') cloudApps.ensure(k, cfg.cloudApps[k].exe).then((r) => { if (r.launched) logger.log('info', 'cloud program started: ' + k); }).catch(() => {});
+    if (cfg.cloudApps[k].auto && cfg.sync.provider === 'pcloud') cloudApps.ensure(k, cfg.cloudApps[k].exe).then((r) => { if (r.launched) logger.log('info', 'cloud program started: ' + k); }).catch(() => {});
   }
   syncReady = true;
   uiLang = cfg.language === 'en' ? 'en' : 'fa';

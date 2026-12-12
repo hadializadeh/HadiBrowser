@@ -157,18 +157,39 @@ function trimView(img) {
     return '';
   }
 }
+// v85: the dock is rebuilt only when something in it changed; a changing download percentage only moves the bar. Before, every state
+// update (drive dot, progress, unread) rebuilt every icon, so icons without a picture of their own flashed (image fails -> letter) each time.
+const badIcons = new Set();
+let appsSig = '';
 function renderApps(s) {
+  const apps = s.apps || [];
+  const sig = JSON.stringify(apps.map((a) => ({ ...a, progress: typeof a.progress === 'number' && a.progress >= 0 ? 1 : 0 })));
+  const btns = appsEl.querySelectorAll('.appbtn');
+  if (sig === appsSig && btns.length === apps.length) {
+    apps.forEach((a, k) => {
+      if (typeof a.progress !== 'number' || a.progress < 0) return;
+      const b = btns[k];
+      const bar = b && b.querySelector('.aprog i');
+      if (!bar) return;
+      const pct = Math.round(a.progress * 100);
+      bar.style.width = pct + '%';
+      b.title = b.title.replace(/ — \d+%$/, '') + ' — ' + pct + '%';
+    });
+    return;
+  }
+  appsSig = sig;
   appsEl.textContent = '';
   for (const a of s.apps || []) {
     const b = document.createElement('button');
     b.className = 'appbtn' + (a.open ? ' open' : '') + (a.active ? ' active' : '');
     b.title = a.name + (a.mini ? ' (پاپ‌آپ)' : '') + (a.open ? (a.downloader ? ' — در حال دانلود' : ' — باز است') : '');
-    if (a.icon) {
+    if (a.icon && !badIcons.has(a.icon)) {
       const img = document.createElement('img');
       img.src = /^data:image\//.test(a.icon) ? a.icon : '../' + a.icon;
       img.alt = a.name;
       img.draggable = false;
       img.onerror = () => {
+        badIcons.add(a.icon);
         img.replaceWith(Object.assign(document.createElement('span'), { className: 'letter', innerHTML: appSvg(a) }));
       };
       // v28: icons the user added (favicons) often have empty margins: cut them away so every icon looks the same size

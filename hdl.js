@@ -101,7 +101,16 @@ class Engine {
     return j;
   }
 
+  // v85: a finished download whose file was deleted from its folder disappears from the list (checked every time the list is read)
+  prune() {
+    const gone = (j) => j.state === 'completed' && !!j.path && !fs.existsSync(j.path);
+    if (!this.jobs.some(gone)) return;
+    this.jobs = this.jobs.filter((j) => !gone(j));
+    this.persist(true);
+  }
+
   list() {
+    this.prune();
     return this.jobs.map((j) => this.view(j));
   }
 
