@@ -192,6 +192,8 @@ const DEFAULTS = {
   dateConvert: true, // selecting a Gregorian date shows the Persian date next to it
   // v24: Instagram download button on open posts: mode auto (direct file first, then the Telegram bot) | bot (always the bot)
   instaDl: { enabled: true, mode: 'auto', bot: 'instasavejnbot', open: 'web' }, // open: app (Telegram app) | web (Telegram Web in a tab)
+  // v86: Pinterest download button on open pins: direct file first, then the Telegram bot (it opens the same way as the Instagram one)
+  pinDl: { enabled: true, mode: 'auto', bot: 'PinterestDownloaderDevsBot' },
   typeToSearch: 'internal', // typing without a text field focused goes to the address bar: off | internal (start page + browser pages) | all (every site)
   popup: { width: 520, height: 760 }, // size of the "open in popup" window
   zoom: {}, // page zoom per site: { 'example.com': 1.25 }
@@ -459,8 +461,8 @@ function mergeCfg(saved) {
     if (!c.topApps.some((a) => a.id === 'telegram')) c.topApps.push(clone(DEFAULT_TOP_APPS.find((a) => a.id === 'telegram')));
     c.migrated170 = true;
   }
-  // v39: no private apps any more (Hadista, Doc, Editor are gone): only the Player is built in; the rest are web pages the user adds
-  c.topApps = c.topApps.filter((a) => !a.private && !['hadista', 'hadinet', 'hadiedit'].includes(a.id));
+  // v39: no private apps any more: only the built-in apps stay; the rest are web pages the user adds
+  c.topApps = c.topApps.filter((a) => !a.private);
   {
     const ids = new Set();
     for (const a of c.topApps) {
@@ -468,10 +470,9 @@ function mergeCfg(saved) {
       ids.add(a.id);
     }
   }
-  // v26: the player is part of the browser (always shown); the author's own apps (Hadista, HadiDoc, HadiEditor) only have
-  // "show in the bar" and always open as a web page in a tab (no popup, no big, no unread dot, no pin)
+  // v26: the built-in apps are part of the browser (always shown)
   for (const a of c.topApps) {
-    // v28: the names of the built-in apps (HadiPlayer, Hadista, HadiDoc, HadiEditor) are fixed
+    // v28: the names of the built-in apps are fixed
     if (a.id === 'player' || a.private) {
       const def = DEFAULT_TOP_APPS.find((d) => d.id === a.id);
       if (def) a.name = def.name;
@@ -562,10 +563,10 @@ function mergeCfg(saved) {
   }
   if (!['perProfile', 'shared'].includes(c.bookmarkMode)) c.bookmarkMode = 'perProfile';
   if (c.bookmarkShared !== 'general' && !(c.profiles || []).some((p) => p.id === c.bookmarkShared)) c.bookmarkShared = 'general';
-  // v16: take the Hadi apps (Player, Note/Doc, Hadista, Editor) off the start page, once
+  // v16: take the old Hadi apps off the start page, once
   if (!saved.migrated160) {
     const HADI_PORT = /^https?:\/\/(127\.0\.0\.1|localhost):(8081|8080|3000|3100)(\/|$)/i;
-    const HADI_NAME = /هادی\s*(پلیر|نوت|داک|ادیتور)|هادیستا|hadi\s*(player|note|doc|editor)|hadista/i;
+    const HADI_NAME = /هادی\s*(پلیر|نوت)|hadi\s*(player|note)/i;
     if (Array.isArray(c.apps)) c.apps = c.apps.filter((a) => !(a && (HADI_PORT.test(String(a.url || '')) || HADI_NAME.test(String(a.name || '')))));
     c.migrated160 = true;
   }
@@ -694,6 +695,7 @@ function resolveInput(raw) {
   if (t.toLowerCase() === HISTORY_ALIAS) return HISTORY;
   if (t.toLowerCase() === DOWNLOADS_ALIAS) return DOWNLOADS;
   if (t.toLowerCase() === BOOKMARKS_ALIAS) return BOOKMARKS;
+  if (/^view-source:(https?|file):\/\//i.test(t)) return t; // Ctrl+U: "view-source:https://..." is an address, not a search
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return t; // already has a scheme
   if (looksLocalInput(t)) return 'http://' + t;
   if (!/\s/.test(t) && /^[^\s\/]+\.[^\s\/.]{2,}([\/?#].*)?$/.test(t)) return 'https://' + t;
@@ -3036,7 +3038,7 @@ function spaceMenuFor(key) {
   Menu.buildFromTemplate(T).popup({ window: win });
 }
 
-// ---- apps in the top bar (HadiPlayer, Hadista, HadiDoc, HadiEditor)
+// ---- apps in the top bar
 const appKey = (u) => normalizeAppUrl(u).replace(/\/+$/, '').toLowerCase();
 const appTabOf = (a) => [...tabs.values()].find((t) => t.app && t.appKey === appKey(a.url));
 const isPlayer = (a) => !!a && a.id === 'player';
@@ -3951,6 +3953,59 @@ ipcMain.handle('ig:bot', async (e, post) => {
   return true;
 });
 
+// v86: Pinterest download button (tab-preload.js): the picture / video straight from Pinterest first, otherwise the pin link goes to a Telegram bot.
+const pinCfg = () => Object.assign({ enabled: true, mode: 'auto', bot: 'PinterestDownloaderDevsBot' }, cfg.pinDl || {});
+const PIN_PAGE_RE = /^https:\/\/([a-z0-9-]+\.)?pinterest\.[a-z.]{2,}\//i;
+const pinHostOk = (u) => {
+  try {
+    const x = new URL(u);
+    return x.protocol === 'https:' && /(^|\.)pinimg\.com$/i.test(x.hostname);
+  } catch {
+    return false;
+  }
+};
+ipcMain.handle('pin:state', (e) => {
+  if (!tabOfWC(e.sender)) return null;
+  const c = pinCfg();
+  return { enabled: c.enabled, mode: c.mode, lang: cfg.language };
+});
+ipcMain.handle('pin:save', (e, data) => {
+  const tab = tabOfWC(e.sender);
+  if (!tab || !data || !Array.isArray(data.urls) || !PIN_PAGE_RE.test(e.sender.getURL())) return 0;
+  let n = 0;
+  for (const u of data.urls.slice(0, 30)) {
+    if (typeof u !== 'string' || !pinHostOk(u)) continue;
+    try {
+      e.sender.downloadURL(u); // goes through the normal download list
+      n++;
+    } catch (err) {
+      logger.log('warn', 'pinterest download failed', err && err.message);
+    }
+  }
+  return n;
+});
+ipcMain.handle('pin:bot', async (e, pinId) => {
+  if (!tabOfWC(e.sender) || typeof pinId !== 'string' || !/^\d{5,25}$/.test(pinId) || !PIN_PAGE_RE.test(e.sender.getURL())) return false;
+  const link = 'https://www.pinterest.com/pin/' + pinId + '/';
+  const bot = pinCfg().bot;
+  clipboard.writeText(link);
+  if (igCfg().open === 'web') {
+    tgPending = { bot, link, at: Date.now() };
+    createTab('https://web.telegram.org/k/#@' + bot, true);
+    return true;
+  }
+  try {
+    await shell.openExternal('tg://resolve?domain=' + bot);
+  } catch {
+    try {
+      await shell.openExternal('https://t.me/' + bot);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+});
+
 ipcMain.on('ui:settings', (e) => fromUI(e) && openSettings());
 ipcMain.on('ui:history', (e) => fromUI(e) && openLocalPage(HISTORY, HISTORY_ALIAS));
 ipcMain.on('ui:downloads', (e) => fromUI(e) && openLocalPage(DOWNLOADS, DOWNLOADS_ALIAS));
@@ -4286,7 +4341,7 @@ ipcMain.handle('s:get', (e) => {
     translateTo: cfg.translateTo,
     settingsColor: cfg.settingsColor,
     proxy: cfg.proxy,
-    instaDl: cfg.instaDl,
+    instaDl: cfg.instaDl, pinDl: cfg.pinDl,
     general: { startup: cfg.startup, identity: cfg.identity, googleLogin: cfg.googleLogin, typeToSearch: cfg.typeToSearch, dateConvert: cfg.dateConvert },
     popup: { width: cfg.popup.width, height: cfg.popup.height },
     bg: { mode: cfg.newtabBg.mode, hasCustom: !!bgFilePath() },
@@ -4342,6 +4397,15 @@ ipcMain.handle('s:save', async (e, data) => {
       mode: d.mode === 'bot' ? 'bot' : 'auto',
       bot: /^[A-Za-z0-9_]{4,64}$/.test(bot) ? bot : DEFAULTS.instaDl.bot,
       open: d.open === 'web' ? 'web' : 'app'
+    };
+  }
+  if (data.pinDl && typeof data.pinDl === 'object') {
+    const d = data.pinDl;
+    const bot = String(d.bot || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@/, '');
+    cfg.pinDl = {
+      enabled: d.enabled !== false,
+      mode: d.mode === 'bot' ? 'bot' : 'auto',
+      bot: /^[A-Za-z0-9_]{4,64}$/.test(bot) ? bot : DEFAULTS.pinDl.bot
     };
   }
   if (data.popup && typeof data.popup === 'object') {
@@ -5531,7 +5595,7 @@ app.on('before-quit', () => { if (playsTimer) savePlaysNow(); });
 // Every part is described by: get() (what is sent), apply(data) (what is taken), merge(local, remote) (when both computers changed it).
 const SYNC_GENERAL_KEYS = [
   'startup', 'keepSessionCookies', 'identity', 'googleLogin', 'miniOnTop', 'pwOffer', 'pwNever', 'engines', 'defaultEngine', 'history', 'suggest', 'dateConvert',
-  'instaDl', 'typeToSearch', 'popup', 'zoom', 'mediaKeys', 'devDock', 'devSize', 'accent', 'accentCustom', 'tabDensity', 'theme', 'language',
+  'instaDl', 'pinDl', 'typeToSearch', 'popup', 'zoom', 'mediaKeys', 'devDock', 'devSize', 'accent', 'accentCustom', 'tabDensity', 'theme', 'language',
   'contextMenuLang', 'translateTo', 'settingsColor'
 ];
 const sArr = (v) => (Array.isArray(v) ? v : []);

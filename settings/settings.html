@@ -183,6 +183,18 @@
       </div>
 
       <div class="group">
+        <h3>دانلود از پینترست</h3>
+        <div class="card">
+          <label class="setting"><span class="stext"><b>دکمهٔ دانلود روی پین‌های پینترست</b><small>وقتی یک پین باز است، دکمهٔ «دانلود» گوشهٔ تصویر یا ویدیو دیده می‌شود</small></span><input type="checkbox" id="pinOn"></label>
+          <div class="setting"><span class="stext"><b>روش دانلود</b><small>اول دانلود مستقیم؛ اگر نشد لینک به ربات تلگرام می‌رود</small></span>
+            <select id="pinMode"><option value="auto">اول مستقیم، بعد ربات تلگرام</option><option value="bot">همیشه ربات تلگرام</option></select></div>
+          <div class="setting"><span class="stext"><b>ربات تلگرام</b><small>نام کاربری ربات (بدون @)</small></span>
+            <input type="text" id="pinBot" dir="ltr" spellcheck="false" placeholder="PinterestDownloaderDevsBot"></div>
+        </div>
+        <p class="hint">امکان دانلود ویدئو و تصویر از پینترست. اگر دانلود مستقیم ممکن نباشد، لینک پین کپی می‌شود و چت ربات باز می‌شود (روش باز شدن ربات همان تنظیم بخش اینستاگرام است).</p>
+      </div>
+
+      <div class="group">
         <h3>اندازهٔ پاپ‌آپ</h3>
         <div class="card">
           <div class="setting"><span class="stext"><b>عرض</b><small>پیکسل</small></span><input type="number" id="popW" min="320" max="4000" step="10"></div>
