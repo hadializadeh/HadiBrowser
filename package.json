@@ -1,7 +1,7 @@
 {
   "name": "hadibrowser",
   "productName": "HadiBrowser",
-  "version": "85.1.0",
+  "version": "86.1.0",
   "description": "HadiBrowser",
   "main": "main.js",
   "scripts": {
@@ -31,6 +31,7 @@
       "downloads/**",
       "downloader/**",
       "drive/**",
+      "jsonparser/**",
       "suggest/**",
       "bookmarks/**",
       "bmpop/**",

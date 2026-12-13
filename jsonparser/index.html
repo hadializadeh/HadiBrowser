@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>Json Parser</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { color-scheme: light dark; --bg:#f3f6f5; --card:#fff; --text:#1c2b29; --muted:#64807c; --line:#d6e2e0; --acc:#0e9488; --acc2:#0b7a70; --on:#fff; --bad:#c42b1c; --badbg:#fde7e4; --ok:#1a7f4b; --okbg:#e3f5ec; --key:#8a2be2; --str:#1a7f4b; --num:#b45309; --bool:#0b64c0; --null:#7a7a7a; --gut:#eef3f2; }
+@media (prefers-color-scheme: dark) { :root { --bg:#161b1a; --card:#1f2625; --text:#e6efed; --muted:#8fa8a4; --line:#2c3836; --acc:#2fb3a6; --acc2:#5cc9be; --on:#0b1b19; --bad:#ff8795; --badbg:#3a1f23; --ok:#6fdc9f; --okbg:#18322a; --key:#c9a7ff; --str:#7fdca6; --num:#f0b36a; --bool:#7db8ff; --null:#9aa; --gut:#1a211f; } }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 13px/1.5 "Vazirmatn", "Segoe UI", Tahoma, sans-serif; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
+header h1 { font-size: 15px; margin: 0 8px 0 0; }
+button { font: inherit; color: var(--on); background: var(--acc); border: 0; border-radius: 9px; cursor: pointer; padding: 5px 12px; }
+button:hover { background: var(--acc2); }
+button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+button.ghost:hover { background: var(--line); }
+.sp { flex: 1; }
+#status { margin: 8px 12px 0; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+#status.ok { background: var(--okbg); border-color: var(--ok); color: var(--ok); }
+#status.bad { background: var(--badbg); border-color: var(--bad); color: var(--bad); }
+#status b { font-weight: 700; }
+#status .raw { direction: ltr; unicode-bidi: plaintext; opacity: .85; font: 12px Consolas, monospace; }
+#status button { padding: 2px 10px; }
+#snip { margin: 6px 12px 0; padding: 6px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--bad); font: 12.5px/1.6 Consolas, "Courier New", monospace; direction: ltr; text-align: left; white-space: pre-wrap; word-break: break-all; }
+#snip[hidden] { display: none; }
+#snip mark { background: var(--bad); color: #fff; border-radius: 3px; padding: 0 2px; }
+#snip .ln { color: var(--muted); }
+main { flex: 1; display: flex; gap: 10px; padding: 8px 12px 12px; min-height: 0; }
+.pane { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.pane h2 { font-size: 12px; margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--line); color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.pane h2 .sp { flex: 1; }
+.pane.bad { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad); }
+.pane.ok { border-color: var(--ok); }
+.ed { flex: 1; display: flex; min-height: 0; direction: ltr; }
+#gut { width: 46px; overflow: hidden; background: var(--gut); color: var(--muted); font: 12.5px/1.6 Consolas, "Courier New", monospace; text-align: right; padding: 8px 6px 8px 0; user-select: none; white-space: pre; }
+#gut .e { background: var(--bad); color: #fff; display: block; border-radius: 0 3px 3px 0; }
+#gut span { display: block; }
+#src { flex: 1; min-width: 0; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: 12.5px/1.6 Consolas, "Courier New", monospace; padding: 8px 10px; white-space: pre; overflow: auto; direction: ltr; text-align: left; tab-size: 2; }
+#tree { flex: 1; overflow: auto; padding: 8px 10px; direction: ltr; text-align: left; font: 12.5px/1.6 Consolas, "Courier New", monospace; }
+#tree .empty { color: var(--muted); font-family: inherit; direction: rtl; text-align: center; padding: 30px 6px; }
+.n { padding-left: 16px; }
+.t { cursor: pointer; display: inline-block; width: 14px; margin-left: -16px; color: var(--muted); user-select: none; }
+.k { color: var(--key); } .s { color: var(--str); word-break: break-all; } .u { color: var(--num); } .b { color: var(--bool); } .z { color: var(--null); } .m { color: var(--muted); }
+.hint { color: var(--muted); font-size: 11.5px; padding: 0 12px 8px; }
+@media (max-width: 760px) { main { flex-direction: column; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Json Parser</h1>
+  <button id="bFmt" title="مرتب‌سازی با فاصله‌گذاری (فقط وقتی JSON درست باشد)">مرتب کردن</button>
+  <button id="bMin" class="ghost" title="فشرده کردن در یک خط">فشرده</button>
+  <button id="bCopy" class="ghost">کپی</button>
+  <button id="bPaste" class="ghost">Paste</button>
+  <button id="bClear" class="ghost">پاک کردن</button>
+  <span class="sp"></span>
+  <button id="bExp" class="ghost">باز کردن همه</button>
+  <button id="bCol" class="ghost">بستن همه</button>
+</header>
+<div id="status"><span>JSON را در کادر بگذار تا بررسی شود</span></div>
+<pre id="snip" hidden></pre>
+<main>
+  <section class="pane" id="pIn">
+    <h2>JSON <span class="sp"></span><span id="size" class="m"></span></h2>
+    <div class="ed"><div id="gut"></div><textarea id="src" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder='{ "name": "value" }'></textarea></div>
+  </section>
+  <section class="pane" id="pTree">
+    <h2>نمایش درختی</h2>
+    <div id="tree"><div class="empty">نتیجه اینجا دیده می‌شود</div></div>
+  </section>
+</main>
+<div class="hint">همه‌چیز روی همین کامپیوتر بررسی می‌شود؛ هیچ داده‌ای به اینترنت فرستاده نمی‌شود.</div>
+<script>
+(function () {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const src = $('#src'), gut = $('#gut'), status = $('#status'), snip = $('#snip'), tree = $('#tree');
+  let errPos = -1;
+  let timer = 0;
+
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+
+  // line / column of a character position (1-based)
+  function lineCol(text, pos) {
+    let line = 1, last = -1;
+    for (let i = 0; i < pos && i < text.length; i++) if (text[i] === '\n') { line++; last = i; }
+    return { line, col: pos - last };
+  }
+  // own strict scanner: gives the exact place of the first mistake when the engine's message has no position
+  function scanError(text) {
+    let i = 0;
+    const n = text.length;
+    const fail = (p) => { const e = new Error('scan'); e.pos = p; throw e; };
+    const ws = () => { while (i < n && ' \t\n\r'.indexOf(text[i]) >= 0) i++; };
+    const str = () => {
+      i++;
+      while (i < n) {
+        const c = text[i];
+        if (c === '"') { i++; return; }
+        if (c < ' ') fail(i);
+        if (c === '\\') {
+          const d = text[i + 1];
+          if ('"\\/bfnrt'.indexOf(d) >= 0 && d !== undefined) i += 2;
+          else if (d === 'u' && /^[0-9a-fA-F]{4}$/.test(text.slice(i + 2, i + 6))) i += 6;
+          else fail(i + 1);
+        } else i++;
+      }
+      fail(n);
+    };
+    const val = () => {
+      ws();
+      const c = text[i];
+      if (c === '{') {
+        i++; ws();
+        if (text[i] === '}') { i++; return; }
+        for (;;) {
+          ws();
+          if (text[i] !== '"') fail(i);
+          str(); ws();
+          if (text[i] !== ':') fail(i);
+          i++; val(); ws();
+          if (text[i] === ',') { i++; continue; }
+          if (text[i] === '}') { i++; return; }
+          fail(i);
+        }
+      } else if (c === '[') {
+        i++; ws();
+        if (text[i] === ']') { i++; return; }
+        for (;;) {
+          val(); ws();
+          if (text[i] === ',') { i++; continue; }
+          if (text[i] === ']') { i++; return; }
+          fail(i);
+        }
+      } else if (c === '"') str();
+      else {
+        const m = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(text.slice(i));
+        if (!m) fail(i);
+        i += m[0].length;
+      }
+    };
+    try { val(); ws(); if (i < n) fail(i); } catch (e) { return typeof e.pos === 'number' ? e.pos : -1; }
+    return -1;
+  }
+  // the error position out of the engine's message (new engines say "at position N", older ones "Unexpected token x in JSON at position N")
+  function errorInfo(text, e) {
+    const msg = String((e && e.message) || e);
+    let pos = -1;
+    let m = /position\s+(\d+)/i.exec(msg);
+    if (m) pos = +m[1];
+    else if ((m = /line\s+(\d+)\s+column\s+(\d+)/i.exec(msg))) {
+      const lines = text.split('\n');
+      pos = 0;
+      for (let i = 0; i < +m[1] - 1 && i < lines.length; i++) pos += lines[i].length + 1;
+      pos += +m[2] - 1;
+    } else if (/end of (json|data)|unexpected end/i.test(msg)) pos = text.length;
+    if (pos < 0) pos = scanError(text);
+    if (pos < 0) pos = 0;
+    pos = Math.min(pos, text.length);
+    const lc = lineCol(text, pos);
+    return { pos, line: lc.line, col: lc.col, raw: msg, fa: persian(msg, text, pos) };
+  }
+  function persian(msg, text, pos) {
+    const ch = pos < text.length ? text[pos] : '';
+    const shown = ch === '\n' ? '(خط جدید)' : ch === ' ' ? '(فاصله)' : '«' + ch + '»';
+    if (/end of (json|data)|unexpected end/i.test(msg) || pos >= text.length) return 'JSON ناقص است؛ پایان متن زود رسید (احتمالاً ] یا } یا " بسته نشده)';
+    if (/after property value|expected ',' or/i.test(msg)) return 'بعد از یک مقدار باید «,» یا بستن } / ] بیاید، ولی ' + shown + ' آمده است';
+    if (/after array element/i.test(msg)) return 'بعد از عضو آرایه باید «,» یا ] بیاید، ولی ' + shown + ' آمده است';
+    if (/expected property name|property name/i.test(msg)) return 'نام کلید باید داخل "" باشد (یا ویرگول اضافه قبل از } است)؛ در این نقطه ' + shown + ' آمده است';
+    if (/after property name|expected ':'/i.test(msg)) return 'بعد از نام کلید باید «:» بیاید، ولی ' + shown + ' آمده است';
+    if (/non-whitespace|after json/i.test(msg)) return 'بعد از پایان JSON چیز اضافه‌ای هست: ' + shown;
+    if (/unterminated string|bad control|control character/i.test(msg)) return 'رشته درست بسته نشده یا کاراکتر کنترلی داخل آن است';
+    if (/bad escaped|escape/i.test(msg)) return 'در رشته، \\ درست استفاده نشده';
+    if (/number/i.test(msg)) return 'عدد درست نیست: ' + shown;
+    return 'کاراکتر نامعتبر ' + shown;
+  }
+
+  function renderGutter(text, errLine) {
+    const n = text.split('\n').length;
+    gut.textContent = '';
+    const frag = document.createDocumentFragment();
+    for (let i = 1; i <= n; i++) frag.appendChild(el('span', i === errLine ? 'e' : '', String(i)));
+    gut.appendChild(frag);
+    gut.scrollTop = src.scrollTop;
+  }
+  function showSnippet(text, info) {
+    snip.hidden = false;
+    snip.textContent = '';
+    const lines = text.split('\n');
+    const li = info.line - 1;
+    const line = lines[li] || '';
+    const c = Math.max(0, info.col - 1);
+    const from = Math.max(0, c - 60), to = Math.min(line.length, c + 60);
+    snip.append(el('span', 'ln', 'خط ' + info.line + ' ستون ' + info.col + ':  '),
+      (from > 0 ? '…' : '') + line.slice(from, c));
+    const bad = line.slice(c, c + 1) || '⏎';
+    snip.appendChild(el('mark', '', bad));
+    snip.append(line.slice(c + 1, to) + (to < line.length ? '…' : ''));
+  }
+
+  // ---------------------------------------------------------------- tree
+  let nodeCount = 0;
+  function scalar(v) {
+    if (v === null) return el('span', 'z', 'null');
+    if (typeof v === 'string') return el('span', 's', JSON.stringify(v));
+    if (typeof v === 'number') return el('span', 'u', String(v));
+    return el('span', 'b', String(v));
+  }
+  function node(key, v, open, isLast, depth) {
+    const row = el('div', 'n');
+    const isObj = v !== null && typeof v === 'object';
+    const keyEl = key == null ? null : [el('span', 'k', JSON.stringify(String(key))), el('span', 'm', ': ')];
+    if (!isObj) {
+      if (keyEl) row.append(...keyEl);
+      row.append(scalar(v));
+      if (!isLast) row.append(el('span', 'm', ','));
+      return row;
+    }
+    const arr = Array.isArray(v);
+    const keys = arr ? null : Object.keys(v);
+    const count = arr ? v.length : keys.length;
+    const [o, c] = arr ? ['[', ']'] : ['{', '}'];
+    const tog = el('span', 't', open ? '▾' : '▸');
+    const head = el('span');
+    if (keyEl) head.append(...keyEl);
+    head.append(el('span', 'm', o));
+    const sum = el('span', 'm', ' ' + count + (arr ? ' عضو' : ' کلید') + ' ' + c + (isLast ? '' : ','));
+    const body = el('div');
+    let built = false;
+    const fill = () => {
+      if (built) return;
+      built = true;
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < count; i++) {
+        const k = arr ? i : keys[i];
+        frag.appendChild(node(arr ? null : k, v[k], depth < 1, i === count - 1, depth + 1));
+      }
+      body.appendChild(frag);
+      body.appendChild(el('div', 'n m', c + (isLast ? '' : ',')));
+    };
+    const set = (on) => {
+      if (on) fill();
+      body.hidden = !on;
+      sum.hidden = on;
+      tog.textContent = on ? '▾' : '▸';
+    };
+    row.expand = set;
+    tog.addEventListener('click', () => set(body.hidden));
+    row.append(tog, head, sum, body);
+    set(open && count > 0 && nodeCount++ < 3000);
+    if (count === 0) { tog.textContent = ''; sum.textContent = ' ' + c + (isLast ? '' : ','); sum.hidden = false; }
+    return row;
+  }
+  function setAll(on) {
+    // only the already opened branches are walked: opening everything is done level by level
+    const walk = (root, depth) => {
+      for (const t of root.querySelectorAll(':scope > .n > .t')) {
+        const row = t.parentElement;
+        if (row.expand && t.textContent) row.expand(on);
+        if (on && depth < 12) walk(row.querySelector(':scope > div'), depth + 1);
+      }
+    };
+    walk(tree, 0);
+  }
+
+  // ---------------------------------------------------------------- check
+  function check() {
+    const text = src.value;
+    $('#size').textContent = text.length ? text.length.toLocaleString('en') + ' کاراکتر' : '';
+    snip.hidden = true;
+    errPos = -1;
+    $('#pIn').className = 'pane';
+    tree.textContent = '';
+    if (!text.trim()) {
+      status.className = '';
+      status.textContent = '';
+      status.append(el('span', '', 'JSON را در کادر بگذار تا بررسی شود'));
+      tree.appendChild(el('div', 'empty', 'نتیجه اینجا دیده می‌شود'));
+      renderGutter(text, -1);
+      return;
+    }
+    try {
+      const v = JSON.parse(text);
+      status.className = 'ok';
+      status.textContent = '';
+      const kind = Array.isArray(v) ? 'آرایه با ' + v.length + ' عضو' : v !== null && typeof v === 'object' ? 'شیء با ' + Object.keys(v).length + ' کلید' : 'مقدار ساده';
+      status.append(el('b', '', '✔ JSON درست است'), el('span', '', kind));
+      $('#pIn').className = 'pane ok';
+      nodeCount = 0;
+      tree.appendChild(node(null, v, true, true, 0));
+      renderGutter(text, -1);
+    } catch (e) {
+      const info = errorInfo(text, e);
+      errPos = info.pos;
+      status.className = 'bad';
+      status.textContent = '';
+      const go = el('button', 'ghost', 'رفتن به خطا');
+      go.addEventListener('click', goToError);
+      status.append(el('b', '', '✘ خطا در خط ' + info.line + '، ستون ' + info.col), el('span', '', info.fa), el('span', 'raw', info.raw), go);
+      $('#pIn').className = 'pane bad';
+      showSnippet(text, info);
+      renderGutter(text, info.line);
+      tree.appendChild(el('div', 'empty', 'تا وقتی JSON خطا دارد، درخت ساخته نمی‌شود'));
+    }
+  }
+  function goToError() {
+    if (errPos < 0) return;
+    src.focus();
+    src.setSelectionRange(errPos, Math.min(errPos + 1, src.value.length));
+    const lc = lineCol(src.value, errPos);
+    src.scrollTop = Math.max(0, (lc.line - 4) * 20);
+  }
+  const later = () => { clearTimeout(timer); timer = setTimeout(check, 150); };
+  src.addEventListener('input', later);
+  src.addEventListener('scroll', () => { gut.scrollTop = src.scrollTop; });
+  src.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') { e.preventDefault(); document.execCommand('insertText', false, '  '); }
+  });
+
+  // ---------------------------------------------------------------- buttons
+  function replace(t) { src.value = t; check(); }
+  $('#bFmt').addEventListener('click', () => { try { replace(JSON.stringify(JSON.parse(src.value), null, 2)); } catch { goToError(); } });
+  $('#bMin').addEventListener('click', () => { try { replace(JSON.stringify(JSON.parse(src.value))); } catch { goToError(); } });
+  $('#bClear').addEventListener('click', () => { replace(''); src.focus(); });
+  $('#bExp').addEventListener('click', () => setAll(true));
+  $('#bCol').addEventListener('click', () => setAll(false));
+  $('#bCopy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(src.value); }
+    catch { src.select(); document.execCommand('copy'); }
+  });
+  $('#bPaste').addEventListener('click', async () => {
+    try { replace(await navigator.clipboard.readText()); }
+    catch { src.focus(); document.execCommand('paste'); }
+  });
+  check();
+  src.focus();
+})();
+</script>
+</body>
+</html>

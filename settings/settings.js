@@ -268,6 +268,13 @@ async function saveInsta() {
   if (s && s.instaDl) $('#igBot').value = s.instaDl.bot;
 }
 ['#igOn', '#igMode', '#igOpen', '#igBot'].forEach((q) => $(q).addEventListener('change', saveInsta));
+async function savePin() {
+  const ok = await bapi.saveSettings({ pinDl: { enabled: $('#pinOn').checked, mode: $('#pinMode').value, bot: $('#pinBot').value } });
+  flash($('#generalStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
+  const s = await bapi.getSettings();
+  if (s && s.pinDl) $('#pinBot').value = s.pinDl.bot;
+}
+['#pinOn', '#pinMode', '#pinBot'].forEach((q) => $(q).addEventListener('change', savePin));
 async function savePopup() {
   const ok = await bapi.saveSettings({ popup: { width: $('#popW').value, height: $('#popH').value } });
   flash($('#generalStatus'), ok, ok ? 'اندازهٔ پاپ‌آپ ذخیره شد' : 'ذخیره نشد');
@@ -301,6 +308,7 @@ function fill(s) {
   $('#typeToSearch').value = s.general.typeToSearch || 'internal';
   $('#dateConvert').checked = s.general.dateConvert !== false;
   if (s.instaDl) { $('#igOn').checked = s.instaDl.enabled !== false; $('#igMode').value = s.instaDl.mode; $('#igBot').value = s.instaDl.bot; $('#igOpen').value = s.instaDl.open; }
+    if (s.pinDl) { $('#pinOn').checked = s.pinDl.enabled !== false; $('#pinMode').value = s.pinDl.mode; $('#pinBot').value = s.pinDl.bot; }
   if (s.popup) { $('#popW').value = s.popup.width; $('#popH').value = s.popup.height; }
   const p = s.proxy;
   document.querySelector(`input[name="mode"][value="${p.mode}"]`).checked = true;
@@ -1786,7 +1794,7 @@ async function loadApps() {
       top.appendChild(lt);
     }
     if (a.player || a.private) {
-      // v28: the built-in apps (HadiPlayer, Hadista, HadiDoc, HadiEditor) have a fixed title: no text box
+      // v28: the built-in apps have a fixed title: no text box
       const title = mk('strong', null, a.name);
       title.style.flex = '1';
       top.appendChild(title);
@@ -1798,9 +1806,11 @@ async function loadApps() {
       name.addEventListener('change', () => save({ ...a }, { name: name.value }, 'نام ذخیره شد'));
       top.appendChild(name);
     }
-    const where = a.player ? 'داخل خود مرورگر' : a.kind === 'local' ? 'محلی' : a.private ? 'اختصاصی' : 'صفحهٔ وب';
-    top.appendChild(mk('span', 'count', where));
-    // v38: the built-in apps (Player, Hadista, Doc, Editor) have no move / icon / delete controls
+    if (!a.player) {
+      const where = a.kind === 'local' ? 'محلی' : a.private ? 'اختصاصی' : 'صفحهٔ وب';
+      top.appendChild(mk('span', 'count', where));
+    }
+    // v38: the built-in apps have no move / icon / delete controls
     if (!(a.player || a.private)) {
       const up = ibtn('up', 'بالا');
       const dn = ibtn('down', 'پایین');
@@ -1847,15 +1857,15 @@ async function loadApps() {
       l.append(c, ' ' + label);
       return l;
     };
-    // v26: the player is part of the browser (always shown, no "show in the bar" switch); the author's own apps
-    // (Hadista, HadiDoc, HadiEditor) only have "show in the bar" and always open as a web page
+    // built-in apps (player, Downloader, Drive) are always active: no "active" tick and no hint text
     if (a.player) {
       opts.append(
-        chk('پاپ‌آپ', a.mini, (v) => save(a, { mini: v }), true),
-        chk('بزرگ', a.size === 'large', (v) => save(a, { size: v ? 'large' : 'normal' }), !a.mini),
-        chk('سنجاق (نمایش همیشگی)', a.pinned, (v) => save(a, { pinned: v }), !a.mini)
+        chk('بزرگ', a.size === 'large', (v) => save(a, { size: v ? 'large' : 'normal' })),
+        chk('سنجاق (نمایش همیشگی)', a.pinned, (v) => save(a, { pinned: v }))
       );
-      { const h = mk('span', 'hint', (a.builtinId === 'downloader' ? 'Downloader' : 'پلیر') + ' بخشی از مرورگر است و همیشه در نوار فعال است.'); h.style.margin = '0 8px'; opts.appendChild(h); }
+      if (a.builtinId === 'downloader') {
+        for (const t of ['امکان دانلود ویدئو و تصویر از اینستاگرام', 'امکان دانلود ویدئو و تصویر از پینترست']) { const h = mk('span', 'hint', t); h.style.margin = '0 8px'; opts.appendChild(h); }
+      }
     } else if (a.private) {
       opts.append(chk('نمایش در نوار', !a.hidden, (v) => save(a, { hidden: !v })));
       { const h = mk('span', 'hint', 'همیشه به‌صورت صفحهٔ وب در تب باز می‌شود.'); h.style.margin = '0 8px'; opts.appendChild(h); }
