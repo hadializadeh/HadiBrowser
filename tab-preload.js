@@ -144,7 +144,7 @@ if (/^https?:$/.test(location.protocol) && window.top === window) {
     const sh = host.attachShadow({ mode: 'closed' });
     try {
       const css = new CSSStyleSheet();
-      css.replaceSync('.t{box-sizing:border-box;max-width:min(70vw,760px);margin:0 0 8px 8px;padding:5px 11px;border-radius:9px;font:12px/1.5 "Segoe UI",Tahoma,sans-serif;color:#e9f1ef;background:rgba(28,38,36,.94);border:1px solid rgba(255,255,255,.16);box-shadow:0 2px 10px rgba(0,0,0,.35);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:left;opacity:0;transition:opacity .12s}.t.on{opacity:1}');
+      css.replaceSync('.t{box-sizing:border-box;max-width:min(92vw,1100px);margin:0 0 8px 8px;padding:5px 11px;border-radius:9px;font:12px/1.5 "Segoe UI",Tahoma,sans-serif;color:#e9f1ef;background:rgba(28,38,36,.94);border:1px solid rgba(255,255,255,.16);box-shadow:0 2px 10px rgba(0,0,0,.35);white-space:normal;overflow-wrap:anywhere;word-break:break-all;direction:ltr;text-align:left;opacity:0;transition:opacity .12s}.t.on{opacity:1}');
       sh.adoptedStyleSheets = [css];
     } catch {
       /* no style: the bubble is still readable */
@@ -171,7 +171,7 @@ if (/^https?:$/.test(location.protocol) && window.top === window) {
           /* keep the raw address */
         }
       }
-      box.textContent = shown.length > 400 ? shown.slice(0, 400) + '…' : shown;
+      box.textContent = shown.length > 2000 ? shown.slice(0, 2000) + '…' : shown; // v86: the whole address (wraps over lines)
       box.classList.add('on');
     }, 60);
   };
@@ -763,7 +763,265 @@ if (window.top === window && /(^|\.)instagram\.com$/.test(location.hostname)) {
 }
 
 
-// ---------------------------------------------------------------- v24.1: Telegram Web: paste the Instagram link into the bot chat and send it
+// ---------------------------------------------------------------- v86: Pinterest download button
+// On an open pin a small "Download" pill sits on the corner of the picture / video. A click first tries to get the file
+// straight from Pinterest (the page's own login is used); when that is not possible the pin link goes to the Telegram bot
+// chosen in Settings (PinterestDownloaderDevsBot by default). All text is built with createElement.
+if (window.top === window && /(^|\.)pinterest\.[a-z.]{2,}$/.test(location.hostname)) {
+  const T = {
+    fa: { btn: 'دانلود', busy: 'در حال دریافت…', ok: (n) => (n > 1 ? n + ' فایل در حال دانلود است' : 'دانلود شروع شد'), bot: 'لینک کپی شد و ربات تلگرام باز شد؛ لینک را در چت ربات Paste کن', err: 'دانلود نشد' },
+    en: { btn: 'Download', busy: 'Fetching…', ok: (n) => (n > 1 ? n + ' files are downloading' : 'Download started'), bot: 'Link copied and the Telegram bot opened; paste the link in the bot chat', err: 'Download failed' }
+  };
+  const CSS = `
+    .pill { position: fixed; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; box-sizing: border-box; direction: rtl;
+      background: rgba(20,22,28,.82); color: #fff; border: 1px solid rgba(255,255,255,.28); border-radius: 16px; cursor: pointer;
+      font: 600 13px \"Segoe UI\", Tahoma, system-ui, sans-serif; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+      box-shadow: 0 4px 14px rgba(0,0,0,.4); user-select: none; white-space: nowrap; }
+    .pill:hover { background: #0e9488; border-color: #0e9488; }
+    .pill.busy { opacity: .75; pointer-events: none; }
+    .pill svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+    .msg { position: fixed; max-width: 320px; padding: 8px 12px; box-sizing: border-box; direction: rtl; text-align: right; background: #1c1f25; color: #e6e8ee;
+      border: 1px solid #2c3240; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.45); font: 12.5px/1.7 \"Segoe UI\", Tahoma, system-ui, sans-serif; }`;
+  const PIN_RE = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?pin\/(\d{5,25})/i;
+  let cfgOn = true;
+  let lang = 'fa';
+  let host = null;
+  let pill = null;
+  let msg = null;
+  let label = null;
+  let msgTimer = 0;
+  let busy = false;
+  const tr = () => T[lang] || T.fa;
+  const mk = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text) n.textContent = text;
+    return n;
+  };
+  const pinId = () => {
+    const m = PIN_RE.exec(location.pathname);
+    return m ? m[1] : '';
+  };
+  const bigMedia = () => {
+    const root = document.querySelector('[data-test-id="closeup-body"], [data-test-id="pin-closeup-image"], [data-test-id="closeup-image"], main') || document.body;
+    let best = null;
+    let area = 0;
+    for (const el of root.querySelectorAll('video, img')) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 200 || r.height < 200 || r.bottom < 0 || r.top > innerHeight) continue;
+      if (r.width * r.height > area) { area = r.width * r.height; best = el; }
+    }
+    return best;
+  };
+  const place = () => {
+    if (!host || !pill) return;
+    const m = bigMedia();
+    let left = innerWidth / 2 - 50;
+    let top = 14;
+    if (m) {
+      const r = m.getBoundingClientRect();
+      left = r.left + 12;
+      top = Math.max(12, r.top + 12);
+    }
+    left = Math.max(8, Math.min(left, innerWidth - 120));
+    top = Math.max(8, Math.min(top, innerHeight - 48));
+    pill.style.left = left + 'px';
+    pill.style.top = top + 'px';
+    if (msg) {
+      msg.style.left = left + 'px';
+      msg.style.top = Math.min(top + 40, innerHeight - 70) + 'px';
+    }
+  };
+  const showMsg = (text, ms) => {
+    if (!host) return;
+    if (!msg) {
+      msg = mk('div', 'msg');
+      host.shadowRoot_.append(msg);
+    }
+    msg.textContent = text;
+    place();
+    clearTimeout(msgTimer);
+    msgTimer = setTimeout(() => { if (msg) msg.remove(); msg = null; }, ms || 6000);
+  };
+  const setLabel = (t) => { if (label) label.textContent = t; };
+
+  const isPin = (u) => /^https:\/\/[a-z0-9.-]*pinimg\.com\//i.test(u);
+  // the best mp4 of a video_list ({ V_720P: { url, width }, V_HLSV3_MOBILE: { url: ...m3u8 } ... }): HLS playlists can not be saved as one file
+  const bestVideo = (vl) => {
+    let best = '';
+    let w = -1;
+    for (const k of Object.keys(vl || {})) {
+      const v = vl[k];
+      if (!v || typeof v.url !== 'string' || !/\.mp4(\?|$)/i.test(v.url) || !isPin(v.url)) continue;
+      const vw = Number(v.width) || 0;
+      if (vw > w) { w = vw; best = v.url; }
+    }
+    return best;
+  };
+  const origImg = (im) => {
+    if (!im) return '';
+    const o = (im.orig && im.orig.url) || (im.originals && im.originals.url);
+    if (o && isPin(o)) return o;
+    let best = '';
+    let w = -1;
+    for (const k of Object.keys(im)) {
+      const v = im[k];
+      if (v && typeof v.url === 'string' && isPin(v.url) && (Number(v.width) || 0) > w) { w = Number(v.width) || 0; best = v.url; }
+    }
+    return best;
+  };
+  // the files of one pin object (normal pin, video pin, carousel, story pin)
+  const collect = (d) => {
+    const out = [];
+    const add = (u) => { if (u && !out.includes(u)) out.push(u); };
+    if (!d || typeof d !== 'object') return out;
+    const v = bestVideo(d.videos && d.videos.video_list);
+    if (v) add(v);
+    const slots = d.carousel_data && d.carousel_data.carousel_slots;
+    if (Array.isArray(slots)) for (const sl of slots) add(origImg(sl && sl.images));
+    const pages = d.story_pin_data && d.story_pin_data.pages;
+    if (Array.isArray(pages)) {
+      for (const pg of pages) {
+        for (const b of (pg && pg.blocks) || []) {
+          const bv = bestVideo(b && b.video && b.video.video_list);
+          if (bv) add(bv);
+          else if (b && b.image) add(origImg(b.image.images));
+        }
+      }
+    }
+    if (!out.length) add(origImg(d.images));
+    return out;
+  };
+  // 1) Pinterest's own pin API (same address the page itself uses, the login of the page is used)
+  const viaApi = async (id) => {
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 12000);
+    try {
+      const src = '/pin/' + id + '/';
+      const data = JSON.stringify({ options: { id, field_set_key: 'detailed', noCache: true }, context: {} });
+      const r = await fetch(location.origin + '/resource/PinResource/get/?source_url=' + encodeURIComponent(src) + '&data=' + encodeURIComponent(data), {
+        credentials: 'include',
+        signal: ctl.signal,
+        headers: { Accept: 'application/json, text/javascript, */*, q=0.01', 'X-Requested-With': 'XMLHttpRequest', 'X-Pinterest-AppState': 'active', 'X-Pinterest-Source-Url': src, 'X-Pinterest-PWS-Handler': 'www/pin/[id].js' }
+      });
+      if (!r.ok) return [];
+      const j = await r.json();
+      return collect(j && j.resource_response && j.resource_response.data);
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(to);
+    }
+  };
+  // 2) the data the page was delivered with (script tags with JSON)
+  const findPin = (node, id, depth) => {
+    if (!node || typeof node !== 'object' || depth > 12) return null;
+    if (!Array.isArray(node) && String(node.id) === id && (node.images || node.videos || node.story_pin_data || node.carousel_data)) return node;
+    for (const k of Object.keys(node)) {
+      const r = findPin(node[k], id, depth + 1);
+      if (r) return r;
+    }
+    return null;
+  };
+  const viaPage = (id) => {
+    for (const sel of ['script#__PWS_INITIAL_PROPS__', 'script#__PWS_DATA__', 'script[data-relay-response="true"]']) {
+      for (const el of document.querySelectorAll(sel)) {
+        try {
+          const d = findPin(JSON.parse(el.textContent), id, 0);
+          const out = d ? collect(d) : [];
+          if (out.length) return out;
+        } catch {
+          /* not json */
+        }
+      }
+    }
+    return [];
+  };
+  // 3) the picture on screen, in its original size
+  const viaScreen = () => {
+    const m = bigMedia();
+    if (!m) return [];
+    const src = m.currentSrc || m.src || '';
+    if (!/^https:/i.test(src) || !isPin(src)) return []; // a video on screen is a blob: it can not be saved this way
+    return [m.tagName === 'IMG' ? src.replace(/\/(?:\d+x(?:\d+)?|[a-z]+_?\d*x?)\//i, '/originals/') : src];
+  };
+  const run = async () => {
+    if (busy) return;
+    const id = pinId();
+    if (!id) return;
+    busy = true;
+    pill.classList.add('busy');
+    setLabel(tr().busy);
+    try {
+      const r = await ipcRenderer.invoke('pin:state');
+      let urls = [];
+      if (r && r.mode !== 'bot') {
+        urls = await viaApi(id);
+        if (!urls.length) urls = viaPage(id);
+        if (!urls.length) urls = viaScreen();
+      }
+      if (urls.length) {
+        const n = await ipcRenderer.invoke('pin:save', { urls });
+        if (n > 0) return showMsg(tr().ok(n), 4500);
+      }
+      const ok = await ipcRenderer.invoke('pin:bot', id);
+      showMsg(ok ? tr().bot : tr().err, ok ? 9000 : 5000);
+    } catch {
+      showMsg(tr().err, 5000);
+    } finally {
+      busy = false;
+      if (pill) pill.classList.remove('busy');
+      setLabel(tr().btn);
+    }
+  };
+  const build = () => {
+    host = document.createElement('hadi-pindl');
+    for (const [k, v] of [['position', 'fixed'], ['left', '0'], ['top', '0'], ['width', '0'], ['height', '0'], ['z-index', '2147483647']]) host.style.setProperty(k, v, 'important');
+    const root = host.attachShadow({ mode: 'closed' });
+    host.shadowRoot_ = root;
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(CSS);
+      root.adoptedStyleSheets = [sheet];
+    } catch {
+      /* unstyled but still works */
+    }
+    pill = mk('button', 'pill');
+    pill.type = 'button';
+    pill.title = 'Pinterest';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    const p1 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p1.setAttribute('d', 'M12 4v10M7.5 10l4.5 4.5 4.5-4.5M5 19h14');
+    svg.append(p1);
+    label = mk('span', '', tr().btn);
+    pill.append(svg, label);
+    pill.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); run(); });
+    pill.addEventListener('mousedown', (e) => e.stopPropagation());
+    root.append(pill);
+    (document.body || document.documentElement).append(host);
+    place();
+  };
+  const drop = () => {
+    if (host) host.remove();
+    host = pill = msg = label = null;
+  };
+  const tick = () => {
+    if (!cfgOn || !pinId()) return drop();
+    if (host && !host.isConnected) drop();
+    if (!host) build();
+    place();
+  };
+  ipcRenderer.invoke('pin:state').then((r) => {
+    if (r) { cfgOn = r.enabled !== false; lang = r.lang === 'en' ? 'en' : 'fa'; }
+    setInterval(tick, 500);
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+  }).catch(() => {});
+}
+
+
+// ---------------------------------------------------------------- v24.1: Telegram Web: paste the Instagram / Pinterest link into the bot chat and send it
 // Only after the "Download" button of an Instagram post sent the link here (main process holds it for 3 minutes), and only
 // when the open chat really is the chosen bot (the address ends with #@botname); otherwise nothing is sent.
 if (window.top === window && /(^|\.)web\.telegram\.org$/.test(location.hostname)) {

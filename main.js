@@ -104,11 +104,13 @@ const EDITION = (() => {
 // so another program using port 8081 (or any other port) can never be opened instead of it.
 const PLAYER_URL = 'hadiplayer://app/';
 const DOWNLOADER_URL = 'hadidl://app/'; // v46: the Downloader page, also served from inside the browser
+const JSON_URL = 'hadijson://app/'; // v86: Json Parser (checks JSON on this computer only)
 const DRIVE_URL = 'hadidrive://app/'; // v56: the Hadi Drive page (file explorer); the engine is the separate HadiDrive.exe
 protocol.registerSchemesAsPrivileged([
   { scheme: 'hadiplayer', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true, allowServiceWorkers: true } },
   { scheme: 'hadidl', privileges: { standard: true, secure: true, supportFetchAPI: true } },
-  { scheme: 'hadidrive', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }
+  { scheme: 'hadidrive', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: 'hadijson', privileges: { standard: true, secure: true, supportFetchAPI: true } }
 ]);
 
 // v14: the apps that live in the top bar (next to the window buttons). They belong to the general space.
@@ -118,6 +120,7 @@ const DEFAULT_TOP_APPS = [
   { id: 'player', name: 'پلیر', url: PLAYER_URL, icon: 'App/HadiPlayer.png', mini: true },
   { id: 'downloader', name: 'Downloader', url: DOWNLOADER_URL, icon: 'App/Downloader.png', mini: true },
   { id: 'drive', name: 'Hadi Drive', url: DRIVE_URL, icon: 'App/HadiDrive.png', mini: true, size: 'large' }, // v56
+  { id: 'jsonparser', name: 'Json Parser', url: JSON_URL, icon: 'App/JsonParser.png', mini: true, size: 'large' }, // v86
   { id: 'telegram', name: 'تلگرام', url: 'https://web.telegram.org/k/', icon: 'App/Telegram.png', mini: true, size: 'large', notify: true, hidden: EDITION !== 'friend' }
 ];
 
@@ -192,6 +195,8 @@ const DEFAULTS = {
   dateConvert: true, // selecting a Gregorian date shows the Persian date next to it
   // v24: Instagram download button on open posts: mode auto (direct file first, then the Telegram bot) | bot (always the bot)
   instaDl: { enabled: true, mode: 'auto', bot: 'instasavejnbot', open: 'web' }, // open: app (Telegram app) | web (Telegram Web in a tab)
+  // v86: Pinterest download button on open pins: direct file first, then the Telegram bot (it opens the same way as the Instagram one)
+  pinDl: { enabled: true, mode: 'auto', bot: 'PinterestDownloaderDevsBot' },
   typeToSearch: 'internal', // typing without a text field focused goes to the address bar: off | internal (start page + browser pages) | all (every site)
   popup: { width: 520, height: 760 }, // size of the "open in popup" window
   zoom: {}, // page zoom per site: { 'example.com': 1.25 }
@@ -274,6 +279,7 @@ function registerPlayerProtocol(ses) {
   const playerBases = [path.resolve(builtinSrc(b)), path.resolve(builtinRoot(b))];
   const dlBases = [path.resolve(path.join(__dirname, 'downloader'))]; // v46
   const driveBases = [path.resolve(path.join(__dirname, 'drive'))]; // v56
+  const jsonBases = [path.resolve(path.join(__dirname, 'jsonparser'))]; // v86
   const plain = (code, text) => new Response(text, { status: code, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   const makeHandler = (bases) => (request) => {
     try {
@@ -315,6 +321,7 @@ function registerPlayerProtocol(ses) {
   ses.protocol.handle('hadiplayer', makeHandler(playerBases));
   ses.protocol.handle('hadidl', makeHandler(dlBases));
   ses.protocol.handle('hadidrive', makeHandler(driveBases));
+  ses.protocol.handle('hadijson', makeHandler(jsonBases));
 }
 
 function ensureBuiltinServers(c) {
@@ -459,8 +466,8 @@ function mergeCfg(saved) {
     if (!c.topApps.some((a) => a.id === 'telegram')) c.topApps.push(clone(DEFAULT_TOP_APPS.find((a) => a.id === 'telegram')));
     c.migrated170 = true;
   }
-  // v39: no private apps any more (Hadista, Doc, Editor are gone): only the Player is built in; the rest are web pages the user adds
-  c.topApps = c.topApps.filter((a) => !a.private && !['hadista', 'hadinet', 'hadiedit'].includes(a.id));
+  // v39: no private apps any more: only the built-in apps stay; the rest are web pages the user adds
+  c.topApps = c.topApps.filter((a) => !a.private);
   {
     const ids = new Set();
     for (const a of c.topApps) {
@@ -468,16 +475,16 @@ function mergeCfg(saved) {
       ids.add(a.id);
     }
   }
-  // v26: the player is part of the browser (always shown); the author's own apps (Hadista, HadiDoc, HadiEditor) only have
-  // "show in the bar" and always open as a web page in a tab (no popup, no big, no unread dot, no pin)
+  // v26: the built-in apps are part of the browser (always shown)
   for (const a of c.topApps) {
-    // v28: the names of the built-in apps (HadiPlayer, Hadista, HadiDoc, HadiEditor) are fixed
+    // v28: the names of the built-in apps are fixed
     if (a.id === 'player' || a.private) {
       const def = DEFAULT_TOP_APPS.find((d) => d.id === a.id);
       if (def) a.name = def.name;
     }
     if (a.id === 'player') { a.hidden = false; a.url = PLAYER_URL; } // v40: always the built-in address
     if (a.id === 'downloader') { a.hidden = false; a.url = DOWNLOADER_URL; a.name = 'Downloader'; a.mini = true; } // v46
+    if (a.id === 'jsonparser') { a.hidden = false; a.url = JSON_URL; a.name = 'Json Parser'; a.mini = true; a.size = 'large'; a.icon = 'App/JsonParser.png'; } // v86
     if (a.id === 'drive') { a.hidden = false; a.url = DRIVE_URL; a.name = 'Hadi Drive'; a.mini = true; a.size = 'large'; a.icon = 'App/HadiDrive.png'; } // v56
     if (a.private) {
       a.mini = false;
@@ -495,6 +502,11 @@ function mergeCfg(saved) {
     // v56: Hadi Drive is built in: older settings get it right after the Downloader
     const at = Math.max(0, c.topApps.findIndex((a) => a.id === 'downloader') + 1);
     c.topApps.splice(at, 0, clone(DEFAULT_TOP_APPS.find((d) => d.id === 'drive')));
+  }
+  if (!c.topApps.some((a) => a.id === 'jsonparser')) {
+    // v86: Json Parser is built in: older settings get it right after Hadi Drive
+    const at = Math.max(0, c.topApps.findIndex((a) => a.id === 'drive') + 1);
+    c.topApps.splice(at, 0, clone(DEFAULT_TOP_APPS.find((d) => d.id === 'jsonparser')));
   }
   for (const p of c.profiles || []) if (!Array.isArray(p.startUrls)) p.startUrls = [];
   ensureBuiltinServers(c);
@@ -562,10 +574,10 @@ function mergeCfg(saved) {
   }
   if (!['perProfile', 'shared'].includes(c.bookmarkMode)) c.bookmarkMode = 'perProfile';
   if (c.bookmarkShared !== 'general' && !(c.profiles || []).some((p) => p.id === c.bookmarkShared)) c.bookmarkShared = 'general';
-  // v16: take the Hadi apps (Player, Note/Doc, Hadista, Editor) off the start page, once
+  // v16: take the old Hadi apps off the start page, once
   if (!saved.migrated160) {
     const HADI_PORT = /^https?:\/\/(127\.0\.0\.1|localhost):(8081|8080|3000|3100)(\/|$)/i;
-    const HADI_NAME = /هادی\s*(پلیر|نوت|داک|ادیتور)|هادیستا|hadi\s*(player|note|doc|editor)|hadista/i;
+    const HADI_NAME = /هادی\s*(پلیر|نوت)|hadi\s*(player|note)/i;
     if (Array.isArray(c.apps)) c.apps = c.apps.filter((a) => !(a && (HADI_PORT.test(String(a.url || '')) || HADI_NAME.test(String(a.name || '')))));
     c.migrated160 = true;
   }
@@ -694,6 +706,7 @@ function resolveInput(raw) {
   if (t.toLowerCase() === HISTORY_ALIAS) return HISTORY;
   if (t.toLowerCase() === DOWNLOADS_ALIAS) return DOWNLOADS;
   if (t.toLowerCase() === BOOKMARKS_ALIAS) return BOOKMARKS;
+  if (/^view-source:(https?|file):\/\//i.test(t)) return t; // Ctrl+U: "view-source:https://..." is an address, not a search
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return t; // already has a scheme
   if (looksLocalInput(t)) return 'http://' + t;
   if (!/\s/.test(t) && /^[^\s\/]+\.[^\s\/.]{2,}([\/?#].*)?$/.test(t)) return 'https://' + t;
@@ -3036,11 +3049,11 @@ function spaceMenuFor(key) {
   Menu.buildFromTemplate(T).popup({ window: win });
 }
 
-// ---- apps in the top bar (HadiPlayer, Hadista, HadiDoc, HadiEditor)
+// ---- apps in the top bar
 const appKey = (u) => normalizeAppUrl(u).replace(/\/+$/, '').toLowerCase();
 const appTabOf = (a) => [...tabs.values()].find((t) => t.app && t.appKey === appKey(a.url));
 const isPlayer = (a) => !!a && a.id === 'player';
-const isBuiltinApp = (a) => !!a && (a.id === 'player' || a.id === 'downloader' || a.id === 'drive'); // v46: built into the browser: cannot be hidden, renamed, moved or removed
+const isBuiltinApp = (a) => !!a && (a.id === 'player' || a.id === 'downloader' || a.id === 'drive' || a.id === 'jsonparser'); // v46: built into the browser: cannot be hidden, renamed, moved or removed
 const playerApp = () => cfg.topApps.find(isPlayer);
 
 // A popup app (HadiPlayer, Telegram ...) lives in a panel inside the main window (like a Chrome extension popup).
@@ -3250,7 +3263,7 @@ function topAppsState() {
       /* closing */
     }
     out.push({
-      i, name: a.name, icon: a.icon || '', player: isPlayer(a), notify: !!a.notify, kind: cfg.servers.some((x) => x.appId === a.id) ? 'local' : 'page', mini: !!a.mini, pinned: !!a.pinned, custom: !isPlayer(a) && !a.private, // v26: only added apps get the "open" dot
+      i, name: a.name, icon: a.icon || '', player: isPlayer(a), notify: !!a.notify, kind: cfg.servers.some((x) => x.appId === a.id) ? 'local' : 'page', mini: !!a.mini, pinned: !!a.pinned, custom: !isPlayer(a) && !a.private && a.id !== 'jsonparser', // v86.1.2: Json Parser has no blue "open" dot // v26: only added apps get the "open" dot
       // v51: the blue dot of the Downloader icon means "a file is downloading" (for the other apps it still means "open")
       open: a.id === 'downloader' ? !!(hdl && hdl.busyCount() > 0) : a.id === 'drive' ? driveMgr.current() === 'running' : !!(t || mi), // v56: the dot of Hadi Drive = the engine is running
       active: mi ? mi.visible : !!(t && t.id === activeId),
@@ -3951,6 +3964,59 @@ ipcMain.handle('ig:bot', async (e, post) => {
   return true;
 });
 
+// v86: Pinterest download button (tab-preload.js): the picture / video straight from Pinterest first, otherwise the pin link goes to a Telegram bot.
+const pinCfg = () => Object.assign({ enabled: true, mode: 'auto', bot: 'PinterestDownloaderDevsBot' }, cfg.pinDl || {});
+const PIN_PAGE_RE = /^https:\/\/([a-z0-9-]+\.)?pinterest\.[a-z.]{2,}\//i;
+const pinHostOk = (u) => {
+  try {
+    const x = new URL(u);
+    return x.protocol === 'https:' && /(^|\.)pinimg\.com$/i.test(x.hostname);
+  } catch {
+    return false;
+  }
+};
+ipcMain.handle('pin:state', (e) => {
+  if (!tabOfWC(e.sender)) return null;
+  const c = pinCfg();
+  return { enabled: c.enabled, mode: c.mode, lang: cfg.language };
+});
+ipcMain.handle('pin:save', (e, data) => {
+  const tab = tabOfWC(e.sender);
+  if (!tab || !data || !Array.isArray(data.urls) || !PIN_PAGE_RE.test(e.sender.getURL())) return 0;
+  let n = 0;
+  for (const u of data.urls.slice(0, 30)) {
+    if (typeof u !== 'string' || !pinHostOk(u)) continue;
+    try {
+      e.sender.downloadURL(u); // goes through the normal download list
+      n++;
+    } catch (err) {
+      logger.log('warn', 'pinterest download failed', err && err.message);
+    }
+  }
+  return n;
+});
+ipcMain.handle('pin:bot', async (e, pinId) => {
+  if (!tabOfWC(e.sender) || typeof pinId !== 'string' || !/^\d{5,25}$/.test(pinId) || !PIN_PAGE_RE.test(e.sender.getURL())) return false;
+  const link = 'https://www.pinterest.com/pin/' + pinId + '/';
+  const bot = pinCfg().bot;
+  clipboard.writeText(link);
+  if (igCfg().open === 'web') {
+    tgPending = { bot, link, at: Date.now() };
+    createTab('https://web.telegram.org/k/#@' + bot, true);
+    return true;
+  }
+  try {
+    await shell.openExternal('tg://resolve?domain=' + bot);
+  } catch {
+    try {
+      await shell.openExternal('https://t.me/' + bot);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+});
+
 ipcMain.on('ui:settings', (e) => fromUI(e) && openSettings());
 ipcMain.on('ui:history', (e) => fromUI(e) && openLocalPage(HISTORY, HISTORY_ALIAS));
 ipcMain.on('ui:downloads', (e) => fromUI(e) && openLocalPage(DOWNLOADS, DOWNLOADS_ALIAS));
@@ -4286,7 +4352,7 @@ ipcMain.handle('s:get', (e) => {
     translateTo: cfg.translateTo,
     settingsColor: cfg.settingsColor,
     proxy: cfg.proxy,
-    instaDl: cfg.instaDl,
+    instaDl: cfg.instaDl, pinDl: cfg.pinDl,
     general: { startup: cfg.startup, identity: cfg.identity, googleLogin: cfg.googleLogin, typeToSearch: cfg.typeToSearch, dateConvert: cfg.dateConvert },
     popup: { width: cfg.popup.width, height: cfg.popup.height },
     bg: { mode: cfg.newtabBg.mode, hasCustom: !!bgFilePath() },
@@ -4342,6 +4408,15 @@ ipcMain.handle('s:save', async (e, data) => {
       mode: d.mode === 'bot' ? 'bot' : 'auto',
       bot: /^[A-Za-z0-9_]{4,64}$/.test(bot) ? bot : DEFAULTS.instaDl.bot,
       open: d.open === 'web' ? 'web' : 'app'
+    };
+  }
+  if (data.pinDl && typeof data.pinDl === 'object') {
+    const d = data.pinDl;
+    const bot = String(d.bot || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@/, '');
+    cfg.pinDl = {
+      enabled: d.enabled !== false,
+      mode: d.mode === 'bot' ? 'bot' : 'auto',
+      bot: /^[A-Za-z0-9_]{4,64}$/.test(bot) ? bot : DEFAULTS.pinDl.bot
     };
   }
   if (data.popup && typeof data.popup === 'object') {
@@ -5531,7 +5606,7 @@ app.on('before-quit', () => { if (playsTimer) savePlaysNow(); });
 // Every part is described by: get() (what is sent), apply(data) (what is taken), merge(local, remote) (when both computers changed it).
 const SYNC_GENERAL_KEYS = [
   'startup', 'keepSessionCookies', 'identity', 'googleLogin', 'miniOnTop', 'pwOffer', 'pwNever', 'engines', 'defaultEngine', 'history', 'suggest', 'dateConvert',
-  'instaDl', 'typeToSearch', 'popup', 'zoom', 'mediaKeys', 'devDock', 'devSize', 'accent', 'accentCustom', 'tabDensity', 'theme', 'language',
+  'instaDl', 'pinDl', 'typeToSearch', 'popup', 'zoom', 'mediaKeys', 'devDock', 'devSize', 'accent', 'accentCustom', 'tabDensity', 'theme', 'language',
   'contextMenuLang', 'translateTo', 'settingsColor'
 ];
 const sArr = (v) => (Array.isArray(v) ? v : []);
