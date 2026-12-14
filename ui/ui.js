@@ -179,7 +179,11 @@ function renderApps(s) {
   }
   appsSig = sig;
   appsEl.textContent = '';
+  let prevAdded = false;
   for (const a of s.apps || []) {
+    // v87: a thin line before the apps the user added himself (they are not part of HadiBrowser)
+    if (a.added && !prevAdded) appsEl.append(Object.assign(document.createElement('div'), { className: 'appsep', title: 'برنامه‌هایی که خودت اضافه کرده‌ای' }));
+    prevAdded = !!a.added;
     const b = document.createElement('button');
     b.className = 'appbtn' + (a.open ? ' open' : '') + (a.active ? ' active' : '');
     b.title = a.name + (a.mini ? ' (پاپ‌آپ)' : '') + (a.open ? (a.downloader ? ' — در حال دانلود' : ' — باز است') : '');
@@ -282,15 +286,6 @@ api.onState((s) => {
   zb.textContent = Math.round((s.zoom || 1) * 100) + '٪';
   $('#bmbar').hidden = !s.bmBar;
 
-  // downloads: pulsing while something downloads, green with a tick once one has finished and was not looked at yet
-  const dlBtn = $('#downloads');
-  const dl = $('#dlBadge');
-  dlBtn.classList.toggle('busy', !!s.dlActive);
-  dlBtn.classList.toggle('done', !s.dlActive && !!s.dlDone);
-  dl.hidden = !s.dlActive && !s.dlDone;
-  dl.classList.toggle('ok', !s.dlActive && !!s.dlDone);
-  dl.textContent = s.dlActive ? s.dlActive : s.dlDone ? '✓' : '';
-  dlBtn.title = s.dlActive ? 'در حال دانلود (Ctrl+J)' : s.dlDone ? `${s.dlDone} دانلود تمام شد (Ctrl+J)` : 'دانلودها (Ctrl+J)';
   const a = s.tabs.find((t) => t.active);
   // v26: after Enter the bar always gets the address of the page that opened, even if it somehow still has the focus
   const shown = a ? a.url : '';
@@ -415,7 +410,6 @@ $('#net').addEventListener('click', () => {
   const r = $('#net').getBoundingClientRect();
   api.netOpen({ left: Math.round(r.left), right: Math.round(r.right) });
 });
-$('#downloads').addEventListener('click', () => api.openDownloads());
 
 // ---- find in page
 const findBar = $('#findbar');

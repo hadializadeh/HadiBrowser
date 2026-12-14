@@ -76,8 +76,6 @@ textarea:focus, input:focus, select:focus { outline: 2px solid var(--acc); outli
 
   <section class="panel" id="setPanel" hidden>
     <h2>تنظیمات Downloader</h2>
-    <label class="check"><input type="checkbox" id="sTake"> دانلودهای بزرگ مرورگر را خودش بگیرد</label>
-    <div class="row"><label>فقط فایل‌های بزرگ‌تر از <input type="number" id="sMin" class="small" min="0" dir="ltr"> مگابایت</label></div>
     <label class="check"><input type="checkbox" id="sOpen"> با شروع دانلود، همین پنجره باز شود</label>
     <label class="check"><input type="checkbox" id="sAsk"> برای دانلودهای کوچک و عادی مرورگر هر بار محل ذخیره را بپرس</label>
     <div class="row">
@@ -268,10 +266,8 @@ textarea:focus, input:focus, select:focus { outline: 2px solid var(--acc); outli
   }
   function fillSettings() {
     if (!settings) return;
-    $('#sTake').checked = !!settings.takeOver;
     $('#sOpen').checked = !!settings.autoOpen;
     $('#sAsk').checked = !!settings.askNative;
-    $('#sMin').value = settings.minMB;
     $('#sConns').value = settings.connections;
     $('#sMax').value = settings.maxActive;
     $('#sDir').value = settings.dir || '';
@@ -317,7 +313,7 @@ textarea:focus, input:focus, select:focus { outline: 2px solid var(--acc); outli
   });
   $('#sSave').addEventListener('click', async () => {
     const r = await hdl.setSettings({
-      takeOver: $('#sTake').checked, autoOpen: $('#sOpen').checked, askNative: $('#sAsk').checked, minMB: $('#sMin').value, connections: $('#sConns').value,
+      autoOpen: $('#sOpen').checked, askNative: $('#sAsk').checked, connections: $('#sConns').value,
       maxActive: $('#sMax').value, dir: $('#sDir').value, excludeSites: $('#sEx').value.split(/[\n,\s]+/).map((x) => x.trim()).filter(Boolean)
     });
     if (r) {

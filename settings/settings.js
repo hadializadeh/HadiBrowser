@@ -2,7 +2,7 @@ const $ = (s) => document.querySelector(s);
 const radio = (name) => document.querySelector(`input[name="${name}"]:checked`);
 const lines = (el) => el.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
 // v35: real icons everywhere (no text glyphs)
-const ICON_PATHS = {"appearance": "<path d=\"M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.8-.5-1.2-.3-.4-.5-.8-.5-1.3 0-.9.8-1.6 1.7-1.6H17a4 4 0 0 0 4-4c0-4.4-4-8.2-9-8.2Z\"/><circle cx=\"7.5\" cy=\"11\" r=\"1\"/><circle cx=\"10.5\" cy=\"7\" r=\"1\"/><circle cx=\"15.5\" cy=\"7.5\" r=\"1\"/>", "general": "<path d=\"M4 7h9M17 7h3M4 17h3M11 17h9\"/><circle cx=\"15\" cy=\"7\" r=\"2\"/><circle cx=\"9\" cy=\"17\" r=\"2\"/>", "apps": "<rect x=\"4\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"4\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/>", "profiles": "<path d=\"M12 3 3 8l9 5 9-5-9-5Z\"/><path d=\"m3 12.5 9 5 9-5M3 16.5l9 5 9-5\"/>", "bookmarks": "<path d=\"M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1Z\"/>", "permissions": "<path d=\"M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z\"/><path d=\"m9 12 2.2 2.2L15 10.5\"/>", "blocker": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m6 6 12 12\"/>", "servers": "<rect x=\"3.5\" y=\"4\" width=\"17\" height=\"6.5\" rx=\"2\"/><rect x=\"3.5\" y=\"13.5\" width=\"17\" height=\"6.5\" rx=\"2\"/><path d=\"M7 7.2h.01M7 16.7h.01\"/>", "storage": "<rect x=\"3.5\" y=\"4\" width=\"17\" height=\"16\" rx=\"2.4\"/><path d=\"M3.5 9.5h17M7 14.5h4\"/>", "data": "<ellipse cx=\"12\" cy=\"6\" rx=\"7.5\" ry=\"3\"/><path d=\"M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6\"/>", "about": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "passwords": "<circle cx=\"15.5\" cy=\"8.5\" r=\"4.2\"/><path d=\"m12.5 11.5-8 8V22h2.5v-2h2v-2h2l1.2-1.2\"/>", "downloads": "<path d=\"M14.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5Z\"/><path d=\"M14.5 3v4.5H19M12 10.8v5.4m-2.2-2.2 2.2 2.2 2.2-2.2\"/>", "sync": "<path d=\"M20 11a8 8 0 0 0-14.5-3.5M4 5v4h4M4 13a8 8 0 0 0 14.5 3.5M20 19v-4h-4\"/>", "info": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "globe": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z\"/>", "folder": "<path d=\"M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5Z\"/>", "music": "<path d=\"M9 18V6l10-2v12\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/>", "chat": "<path d=\"M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5v-8Z\"/>"};
+const ICON_PATHS = {"appearance": "<path d=\"M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.8-.5-1.2-.3-.4-.5-.8-.5-1.3 0-.9.8-1.6 1.7-1.6H17a4 4 0 0 0 4-4c0-4.4-4-8.2-9-8.2Z\"/><circle cx=\"7.5\" cy=\"11\" r=\"1\"/><circle cx=\"10.5\" cy=\"7\" r=\"1\"/><circle cx=\"15.5\" cy=\"7.5\" r=\"1\"/>", "general": "<path d=\"M4 7h9M17 7h3M4 17h3M11 17h9\"/><circle cx=\"15\" cy=\"7\" r=\"2\"/><circle cx=\"9\" cy=\"17\" r=\"2\"/>", "apps": "<rect x=\"4\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"4\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/><rect x=\"13.5\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1.6\"/>", "profiles": "<path d=\"M12 3 3 8l9 5 9-5-9-5Z\"/><path d=\"m3 12.5 9 5 9-5M3 16.5l9 5 9-5\"/>", "bookmarks": "<path d=\"M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1Z\"/>", "permissions": "<path d=\"M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z\"/><path d=\"m9 12 2.2 2.2L15 10.5\"/>", "blocker": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m6 6 12 12\"/>", "servers": "<rect x=\"3.5\" y=\"4\" width=\"17\" height=\"6.5\" rx=\"2\"/><rect x=\"3.5\" y=\"13.5\" width=\"17\" height=\"6.5\" rx=\"2\"/><path d=\"M7 7.2h.01M7 16.7h.01\"/>", "storage": "<rect x=\"3.5\" y=\"4\" width=\"17\" height=\"16\" rx=\"2.4\"/><path d=\"M3.5 9.5h17M7 14.5h4\"/>", "data": "<ellipse cx=\"12\" cy=\"6\" rx=\"7.5\" ry=\"3\"/><path d=\"M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6\"/>", "about": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "passwords": "<rect x=\"3.5\" y=\"4.5\" width=\"17\" height=\"15\" rx=\"2.4\"/><circle cx=\"12\" cy=\"12\" r=\"3.2\"/><path d=\"M12 8.8v1.2M12 14v1.2M8.8 12H10M14 12h1.2M6.5 19.5v1.2M17.5 19.5v1.2\"/>", "downloads": "<path d=\"M14.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5Z\"/><path d=\"M14.5 3v4.5H19M12 10.8v5.4m-2.2-2.2 2.2 2.2 2.2-2.2\"/>", "sync": "<path d=\"M20 11a8 8 0 0 0-14.5-3.5M4 5v4h4M4 13a8 8 0 0 0 14.5 3.5M20 19v-4h-4\"/>", "info": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5.5M12 7.6h.01\"/>", "globe": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z\"/>", "folder": "<path d=\"M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5Z\"/>", "music": "<path d=\"M9 18V6l10-2v12\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/>", "chat": "<path d=\"M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5v-8Z\"/>"};
 const svgIcon = (name, size) => '<svg viewBox="0 0 24 24" width="' + (size || 16) + '" height="' + (size || 16) + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[name] || ICON_PATHS.globe) + '</svg>';
 // the sidebar tabs
 document.querySelectorAll('#nav button[data-tab]').forEach((b) => {
@@ -268,6 +268,13 @@ async function saveInsta() {
   if (s && s.instaDl) $('#igBot').value = s.instaDl.bot;
 }
 ['#igOn', '#igMode', '#igOpen', '#igBot'].forEach((q) => $(q).addEventListener('change', saveInsta));
+async function savePin() {
+  const ok = await bapi.saveSettings({ pinDl: { enabled: $('#pinOn').checked, mode: $('#pinMode').value, bot: $('#pinBot').value } });
+  flash($('#generalStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
+  const s = await bapi.getSettings();
+  if (s && s.pinDl) $('#pinBot').value = s.pinDl.bot;
+}
+['#pinOn', '#pinMode', '#pinBot'].forEach((q) => $(q).addEventListener('change', savePin));
 async function savePopup() {
   const ok = await bapi.saveSettings({ popup: { width: $('#popW').value, height: $('#popH').value } });
   flash($('#generalStatus'), ok, ok ? 'اندازهٔ پاپ‌آپ ذخیره شد' : 'ذخیره نشد');
@@ -301,6 +308,7 @@ function fill(s) {
   $('#typeToSearch').value = s.general.typeToSearch || 'internal';
   $('#dateConvert').checked = s.general.dateConvert !== false;
   if (s.instaDl) { $('#igOn').checked = s.instaDl.enabled !== false; $('#igMode').value = s.instaDl.mode; $('#igBot').value = s.instaDl.bot; $('#igOpen').value = s.instaDl.open; }
+    if (s.pinDl) { $('#pinOn').checked = s.pinDl.enabled !== false; $('#pinMode').value = s.pinDl.mode; $('#pinBot').value = s.pinDl.bot; }
   if (s.popup) { $('#popW').value = s.popup.width; $('#popH').value = s.popup.height; }
   const p = s.proxy;
   document.querySelector(`input[name="mode"][value="${p.mode}"]`).checked = true;
@@ -1366,7 +1374,7 @@ $('#upAdd').addEventListener('click', () => {
   openModal('پروکسی جدید', (close) => [upCard(upDraft, { done: close, cancel: close })], { wide: true });
 });
 
-// (v49) downloads moved to the Downloader app; history, cookies, session and storage settings live on hadi://history
+// (v49) downloads moved to the Downloader app; history, cookies, session and storage settings live on hadibrowser://history
 
 // ------------------------------------------------------------ bookmarks tab
 let bmMgr = null;
@@ -1614,7 +1622,7 @@ async function loadPasswords() {
   const field = (ph) => Object.assign(mk('input'), { type: 'password', placeholder: ph, autocomplete: 'off' });
 
   // v21.3: a calm centred card for creating / entering the master password (one field, one key icon)
-  const KEY_SVG = '<svg viewBox="0 0 48 48" width="34" height="34" aria-hidden="true"><circle cx="18" cy="24" r="9" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="18" cy="24" r="2.6" fill="currentColor"/><path d="M27 24h16M37 24v7M43 24v5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const KEY_SVG = '<svg viewBox="0 0 48 48" width="34" height="34" aria-hidden="true"><rect x="7" y="9" width="34" height="29" rx="5" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="24" cy="23.5" r="6.5" fill="none" stroke="currentColor" stroke-width="3"/><path d="M24 17v2.5M24 27.5V30M17.5 23.5H20M28 23.5h2.5M14 38v4M34 38v4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
   const lockCard = (title, sub, setup) => {
     const wrap = mk('div', 'lockwrap');
     const card = mk('div', 'lockcard');
@@ -1786,7 +1794,7 @@ async function loadApps() {
       top.appendChild(lt);
     }
     if (a.player || a.private) {
-      // v28: the built-in apps (HadiPlayer, Hadista, HadiDoc, HadiEditor) have a fixed title: no text box
+      // v28: the built-in apps have a fixed title: no text box
       const title = mk('strong', null, a.name);
       title.style.flex = '1';
       top.appendChild(title);
@@ -1798,9 +1806,11 @@ async function loadApps() {
       name.addEventListener('change', () => save({ ...a }, { name: name.value }, 'نام ذخیره شد'));
       top.appendChild(name);
     }
-    const where = a.player ? 'داخل خود مرورگر' : a.kind === 'local' ? 'محلی' : a.private ? 'اختصاصی' : 'صفحهٔ وب';
-    top.appendChild(mk('span', 'count', where));
-    // v38: the built-in apps (Player, Hadista, Doc, Editor) have no move / icon / delete controls
+    if (!a.player) {
+      const where = a.kind === 'local' ? 'محلی' : a.private ? 'اختصاصی' : 'صفحهٔ وب';
+      top.appendChild(mk('span', 'count', where));
+    }
+    // v38: the built-in apps have no move / icon / delete controls
     if (!(a.player || a.private)) {
       const up = ibtn('up', 'بالا');
       const dn = ibtn('down', 'پایین');
@@ -1847,15 +1857,16 @@ async function loadApps() {
       l.append(c, ' ' + label);
       return l;
     };
-    // v26: the player is part of the browser (always shown, no "show in the bar" switch); the author's own apps
-    // (Hadista, HadiDoc, HadiEditor) only have "show in the bar" and always open as a web page
+    // built-in apps (player, Downloader, Drive) are always active: no "active" tick and no hint text
     if (a.player) {
       opts.append(
-        chk('پاپ‌آپ', a.mini, (v) => save(a, { mini: v }), true),
-        chk('بزرگ', a.size === 'large', (v) => save(a, { size: v ? 'large' : 'normal' }), !a.mini),
-        chk('سنجاق (نمایش همیشگی)', a.pinned, (v) => save(a, { pinned: v }), !a.mini)
+        ...(a.toggle ? [chk('نمایش در نوار (فقط روی همین کامپیوتر)', !a.hidden, (v) => save(a, { hidden: !v}))] : []),
+        chk('بزرگ', a.size === 'large', (v) => save(a, { size: v ? 'large' : 'normal' })),
+        chk('سنجاق (نمایش همیشگی)', a.pinned, (v) => save(a, { pinned: v }))
       );
-      { const h = mk('span', 'hint', (a.builtinId === 'downloader' ? 'Downloader' : 'پلیر') + ' بخشی از مرورگر است و همیشه در نوار فعال است.'); h.style.margin = '0 8px'; opts.appendChild(h); }
+      if (a.builtinId === 'downloader') {
+        for (const t of ['امکان دانلود ویدئو و تصویر از اینستاگرام', 'امکان دانلود ویدئو و تصویر از پینترست']) { const h = mk('span', 'hint', t); h.style.margin = '0 8px'; opts.appendChild(h); }
+      }
     } else if (a.private) {
       opts.append(chk('نمایش در نوار', !a.hidden, (v) => save(a, { hidden: !v })));
       { const h = mk('span', 'hint', 'همیشه به‌صورت صفحهٔ وب در تب باز می‌شود.'); h.style.margin = '0 8px'; opts.appendChild(h); }
