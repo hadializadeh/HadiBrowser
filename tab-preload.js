@@ -238,6 +238,8 @@ if (location.protocol === 'hadidl:' && window.top === window) {
 // v81: the Player page (hadiplayer://app/): listening statistics are stored by the main process (and synced between computers)
 if (location.protocol === 'hadiplayer:' && window.top === window) {
   contextBridge.exposeInMainWorld('hplays', { get: call('plays:get'), add: call('plays:add'), addOld: call('plays:addOld') });
+  // v90: likes / dislikes + player settings (stored and synced by the main process)
+  contextBridge.exposeInMainWorld('hprefs', { get: call('prefs:get'), song: call('prefs:song'), set: call('prefs:set'), onChange: (cb) => ipcRenderer.on('prefs:changed', () => cb()) });
 }
 
 // v56: the Hadi Drive page (hadidrive://app/): the engine's address and secret token, file dialogs, the password of this computer.

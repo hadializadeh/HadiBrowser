@@ -2,6 +2,7 @@ const { app, protocol, Notification, Tray, nativeImage, BrowserWindow, WebConten
 const crypto = require('crypto');
 const os = require('os');
 const syncLib = require('./sync'); // v52: sync between computers through a cloud folder
+const spaceKeys = require('./spacekeys'); // v89: Spaces (and their cookies) are matched by name between computers
 const serverSync = require('./serversync'); // v70: sync through your own server (when pCloud / the international internet is not reachable)
 const cloudApps = require('./cloudapps'); // v55: starts the pCloud program when it is not running
 const net = require('net');
@@ -854,8 +855,19 @@ function hookIdentity(ses) {
 }
 
 const APPLE_HOST = /(^|\.)(apple\.com|icloud\.com|icloud-content\.com|cdn-apple\.com|apple-cloudkit\.com)$/i;
+// v89: a login cookie was set / renewed: send the cookies soon (not only every 10 minutes or at exit). A fixed wait, NOT a debounce:
+// a busy page changes cookies all the time and a debounce would never fire.
+let cookieSyncTimer = null;
+function cookieSyncSoon(c) {
+  if (cookieSyncTimer || !syncReady || !cfg.sync.enabled || !c.httpOnly || !c.secure) return; // login cookies are HttpOnly + Secure; trackers mostly are not
+  cookieSyncTimer = setTimeout(() => {
+    cookieSyncTimer = null;
+    syncLib.run('change', { only: ['cookies'] }).catch(() => {});
+  }, 3 * 60 * 1000);
+}
 function hookCookies(ses) {
   ses.cookies.on('changed', (_e, c, _cause, removed) => {
+    if (!removed) cookieSyncSoon(c);
     if (removed || !c.session || !cfg.keepSessionCookies) return;
     if (APPLE_HOST.test(cookieDomain(c))) return; // v23: Apple sign-in cookies are left exactly as Apple set them
     ses.cookies.set(cookieSetDetails(c, true)).catch(() => {});
@@ -5606,15 +5618,15 @@ ipcMain.handle('hdl:openApp', (e) => {
 // Cookies are encrypted by Windows per user account, so copying the raw AppData folder to another PC
 // loses the logins. The backup therefore stores the cookies decrypted (and can be password protected).
 async function collectCookies() {
-  const out = {};
+  const raw = {};
   for (const id of [null, ...cfg.profiles.map((p) => p.id)]) {
     const list = await sessionOf(id).cookies.get({});
-    out[id || 'default'] = list.map((c) => ({
+    raw[id || 'default'] = list.map((c) => ({
       name: c.name, value: c.value, domain: c.domain, hostOnly: c.hostOnly, path: c.path,
       secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite, session: c.session, expirationDate: c.expirationDate
     }));
   }
-  return out;
+  return spaceKeys.canonCookies(raw, cfg.profiles); // v89: keyed by Space NAME, not by this computer's random Space id
 }
 
 // ---------------------------------------------------------------- v81: HadiPlayer listening statistics (per Persian month)
@@ -5693,6 +5705,79 @@ ipcMain.handle('plays:addOld', (e, list) => {
   return true;
 });
 app.on('before-quit', () => { if (playsTimer) savePlaysNow(); });
+
+// ---------------------------------------------------------------- v90: HadiPlayer likes / dislikes + player settings (synced between computers)
+// { v:1, songs: { <id>: { r: 1 like | -1 dislike | 0 removed, t: time of the last change, n: name, a: artist } }, set: { every, order, t } }
+// "r:0" is kept (a removed like/dislike must reach the other computers too); the newest change (t) of a song wins when two computers meet.
+// set.every = after how many songs one of the liked songs is played (0 = off); set.order = the order of the music list when shuffle is off.
+const PREFS_ORDERS = ['folder', 'new', 'title', 'search', 'artist'];
+const prefsFile = () => path.join(app.getPath('userData'), 'player-prefs.json');
+let prefsData = null;
+let prefsTimer = null;
+function normPrefs(d) {
+  const out = { v: 1, songs: {}, set: { every: 10, order: 'folder', t: 0 } };
+  const songs = d && typeof d === 'object' && d.songs && typeof d.songs === 'object' ? d.songs : {};
+  let n = 0;
+  for (const id of Object.keys(songs)) {
+    const x = songs[id];
+    if (!x || typeof x !== 'object' || !id || id.length > 600) continue;
+    out.songs[id] = { r: x.r === 1 ? 1 : x.r === -1 ? -1 : 0, t: Math.max(0, Math.floor(Number(x.t)) || 0), n: String(x.n || '').slice(0, 300), a: String(x.a || '').slice(0, 300) };
+    if (++n >= 50000) break;
+  }
+  const st = d && typeof d === 'object' && d.set && typeof d.set === 'object' ? d.set : {};
+  const every = Math.floor(Number(st.every));
+  out.set = { every: every >= 0 && every <= 100 ? every : 10, order: PREFS_ORDERS.includes(st.order) ? st.order : 'folder', t: Math.max(0, Math.floor(Number(st.t)) || 0) };
+  return out;
+}
+function loadPrefs() {
+  if (prefsData) return prefsData;
+  try { prefsData = normPrefs(JSON.parse(fs.readFileSync(prefsFile(), 'utf8'))); } catch { prefsData = normPrefs(null); }
+  return prefsData;
+}
+function savePrefsNow() {
+  clearTimeout(prefsTimer);
+  prefsTimer = null;
+  try { fs.writeFileSync(prefsFile(), JSON.stringify(loadPrefs())); } catch (err) { logger.log('error', 'player-prefs save', String(err)); }
+}
+const savePrefsSoon = () => { if (!prefsTimer) prefsTimer = setTimeout(savePrefsNow, 800); };
+function mergePrefs(l, r) {
+  const a = normPrefs(l), b = normPrefs(r);
+  for (const id of Object.keys(b.songs)) {
+    const s = b.songs[id], t = a.songs[id];
+    if (!t || s.t > t.t || (s.t === t.t && s.r > t.r)) a.songs[id] = { ...s, n: s.n || (t && t.n) || '', a: s.a || (t && t.a) || '' };
+    else { if (!t.n && s.n) t.n = s.n; if (!t.a && s.a) t.a = s.a; }
+  }
+  if (b.set.t > a.set.t) a.set = b.set;
+  return a;
+}
+// the player pages (this computer) read the new data again after a sync brought something
+function notifyPlayerPrefs() {
+  for (const wc of allWebContents.getAllWebContents()) {
+    try { if (!wc.isDestroyed() && PLAYER_RE.test(wc.getURL())) wc.send('prefs:changed'); } catch { /* a page that is closing */ }
+  }
+}
+ipcMain.handle('prefs:get', (e) => (fromPlayerPage(e) ? loadPrefs() : null));
+ipcMain.handle('prefs:song', (e, p) => {
+  if (!fromPlayerPage(e) || !p || typeof p.id !== 'string' || !p.id || p.id.length > 600 || ![1, -1, 0].includes(p.r)) return null;
+  const d = loadPrefs();
+  const s = d.songs[p.id] || (d.songs[p.id] = { r: 0, t: 0, n: '', a: '' });
+  s.r = p.r;
+  s.t = Math.max(Date.now(), s.t + 1);
+  if (p.name) s.n = String(p.name).slice(0, 300);
+  if (p.artist) s.a = String(p.artist).slice(0, 300);
+  savePrefsSoon();
+  return d;
+});
+ipcMain.handle('prefs:set', (e, p) => {
+  if (!fromPlayerPage(e) || !p || typeof p !== 'object') return null;
+  const d = loadPrefs();
+  if (p.every !== undefined) { const n = Math.floor(Number(p.every)); if (n >= 0 && n <= 100) d.set.every = n; }
+  if (p.order !== undefined && PREFS_ORDERS.includes(p.order)) d.set.order = p.order;
+  d.set.t = Math.max(Date.now(), d.set.t + 1);
+  savePrefsSoon();
+  return d;
+});
+app.on('before-quit', () => { if (prefsTimer) savePrefsNow(); });
 
 // ---------------------------------------------------------------- v52: sync between computers (see sync.js)
 // Every part is described by: get() (what is sent), apply(data) (what is taken), merge(local, remote) (when both computers changed it).
@@ -5827,6 +5912,15 @@ function syncCats() {
     valid: (d) => !!d && typeof d === 'object' && !!d.songs && typeof d.songs === 'object',
     count: (d) => Object.keys((d && d.songs) || {}).length
   };
+  all.playerprefs = {
+    label: 'لایک و دیسلایک پلیر',
+    hint: 'آهنگ‌های لایک و دیسلایک‌شده و تنظیمات پلیر (هر چند آهنگ یک لایک، ترتیب پخش)',
+    get: () => clone(loadPrefs()),
+    apply: async (d) => { prefsData = normPrefs(d); savePrefsNow(); notifyPlayerPrefs(); },
+    merge: (l, r) => mergePrefs(l, r),
+    valid: (d) => !!d && typeof d === 'object' && !!d.songs && typeof d.songs === 'object',
+    count: (d) => Object.values((d && d.songs) || {}).filter((x) => x && x.r).length
+  };
   for (const id of SYNC_REMOVED) delete all[id];
   return all;
 }
@@ -5956,7 +6050,8 @@ function syncCatsAll() {
       label: 'فضاها',
       hint: 'فضاها و قاعده‌های «این سایت در کدام فضا باز شود». حذف یک فضا همگام نمی‌شود.',
       get: () => ({ profiles: clone(cfg.profiles), profileSites: clone(cfg.profileSites), generalFkey: cfg.generalFkey }),
-      apply: async (d) => {
+      apply: async (d0) => {
+        const d = spaceKeys.reidSpaces(d0, cfg.profiles); // v89: a Space with another id but the same name is the same Space
         const rem = sArr(d.profiles).filter((p) => p && /^[\w-]{1,40}$/.test(String(p.id)) && typeof p.name === 'string');
         for (const rp of rem) {
           const c2 = { ...clone(rp), avatar: avatarOk(rp.avatar) ? rp.avatar : AVATARS[0] };
@@ -5971,7 +6066,10 @@ function syncCatsAll() {
         if (typeof d.generalFkey === 'string') cfg.generalFkey = d.generalFkey;
         await syncAfterCfg(false);
       },
-      merge: (l, r) => ({ ...l, profiles: sUnion(l.profiles, r.profiles, (p) => p.id), profileSites: sUnion(l.profileSites, r.profileSites, (x) => x.domain) }),
+      merge: (l, r0) => {
+        const r = spaceKeys.reidSpaces(r0, cfg.profiles);
+        return { ...l, profiles: sUnion(l.profiles, r.profiles, (p) => p.id), profileSites: sUnion(l.profileSites, r.profileSites, (x) => x.domain) };
+      },
       valid: (d) => d && Array.isArray(d.profiles),
       count: (d) => sArr(d.profiles).length
     },
@@ -6094,43 +6192,41 @@ function syncCatsAll() {
       keepCopy: false,
       get: () => collectCookies(),
       // what counts as "changed": the cookie itself, not a prolonged expiry date
-      view: (d) => Object.keys(sObj(d)).sort().map((k) => [k, sArr(d[k]).map((c) => [c.name, c.domain, c.path, c.value].join('|')).sort()]),
+      view: (d) => {
+        const m = spaceKeys.canonCookies(d, cfg.profiles);
+        return Object.keys(m).sort().map((k) => [k, sArr(m[k]).map((c) => [c.name, c.domain, c.path, c.value].join('|')).sort()]);
+      },
       apply: async (d) => {
-        for (const [key, list] of Object.entries(sObj(d))) {
-          const pid = key === 'default' ? null : key;
-          if (pid && !profileById(pid)) continue;
-          const ses = await ensureSession(pid);
-          const want = new Set();
-          for (const c of sArr(list)) {
-            want.add([c.name, cookieDomain(c), c.path || '/'].join('|'));
-            try {
-              await ses.cookies.set(cookieSetDetails(c, true));
-            } catch {
-              /* skip cookies the engine rejects */
+        // v89: a key is 'default', 'n:<Space name>' (every local Space with that name) or an old-style Space id
+        for (const [key, list] of Object.entries(spaceKeys.canonCookies(d, cfg.profiles))) {
+          for (const pid of spaceKeys.targets(key, cfg.profiles)) {
+            const ses = await ensureSession(pid);
+            const want = new Set();
+            for (const c of sArr(list)) {
+              want.add([c.name, cookieDomain(c), c.path || '/'].join('|'));
+              try {
+                await ses.cookies.set(cookieSetDetails(c, true));
+              } catch {
+                /* skip cookies the engine rejects */
+              }
             }
-          }
-          for (const c of await ses.cookies.get({})) {
-            if (want.has([c.name, cookieDomain(c), c.path || '/'].join('|'))) continue;
-            try {
-              await ses.cookies.remove((c.secure ? 'https://' : 'http://') + cookieDomain(c) + (c.path || '/'), c.name);
-            } catch {
-              /* ignore */
+            for (const c of await ses.cookies.get({})) {
+              if (want.has([c.name, cookieDomain(c), c.path || '/'].join('|'))) continue;
+              try {
+                await ses.cookies.remove((c.secure ? 'https://' : 'http://') + cookieDomain(c) + (c.path || '/'), c.name);
+              } catch {
+                /* ignore */
+              }
             }
           }
         }
         await flushAll();
       },
       merge: (l, r) => {
+        const a = spaceKeys.canonCookies(l, cfg.profiles);
+        const b = spaceKeys.canonCookies(r, cfg.profiles);
         const out = {};
-        for (const key of new Set([...Object.keys(sObj(l)), ...Object.keys(sObj(r))])) {
-          const map = new Map();
-          for (const c of [...sArr(r[key]), ...sArr(l[key])]) {
-            const k = [c.name, cookieDomain(c), c.path || '/'].join('|');
-            const o = map.get(k);
-            if (!o || (c.expirationDate || 0) >= (o.expirationDate || 0)) map.set(k, c);
-          }
-          out[key] = [...map.values()];
-        }
+        for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) out[key] = spaceKeys.mergeLists(b[key], a[key]);
         return out;
       },
       valid: (d) => d && typeof d === 'object' && !Array.isArray(d),
