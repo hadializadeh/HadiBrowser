@@ -1,6 +1,11 @@
 // English translations. Keys are the original Persian texts; {0} {1} are placeholders.
 (function (g) {
   const EN = {
+"یک دانلود فعال داری": "You have an active download",
+"دانلودهای فعال داری": "You have active downloads",
+"اگر مرورگر را کامل ببندی دانلودها متوقف می‌شوند.": "If you close the browser completely, the downloads stop.",
+"ادامهٔ دانلود در پس‌زمینه": "Keep downloading in the background",
+"بستن و توقف دانلودها": "Close and stop the downloads",
 "تنظیمات و داده‌ها": "Settings and data",
 "برای دانلودهای کوچک و عادی مرورگر هر بار محل ذخیره را بپرس": "Ask where to save for the browser's own (small) downloads",
 "دانلود با Downloader": "Download with Downloader",

@@ -24,6 +24,9 @@ button.danger { color: var(--bad); }
 .pf { width: 18px; height: 18px; border-radius: 50%; flex: none; }
 .pfspace { width: 18px; flex: none; }
 .txt { flex: 1; min-width: 0; }
+.dev { flex: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; }
+.dev.me { color: var(--text, inherit); }
+.dev.unk { opacity: .6; }
 .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .url { color: var(--muted); font-size: 12px; direction: ltr; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .del { width: 28px; height: 28px; padding: 0; border-radius: 50%; color: var(--muted); }

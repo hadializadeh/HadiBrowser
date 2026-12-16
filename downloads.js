@@ -100,8 +100,16 @@ function attach(ses, profileId) {
     live.set(rec.id, item);
     items.unshift(rec);
 
+    let spT = Date.now();
+    let spB = 0;
     item.on('updated', (_ev, state) => {
       rec.received = item.getReceivedBytes();
+      const nowT = Date.now();
+      if (nowT - spT >= 1000) {
+        rec.speed = Math.max(0, ((rec.received - spB) * 1000) / (nowT - spT));
+        spT = nowT;
+        spB = rec.received;
+      }
       rec.total = item.getTotalBytes();
       rec.state = state === 'interrupted' ? 'interrupted' : item.isPaused() ? 'paused' : 'progressing';
       const sp = item.getSavePath();
@@ -117,6 +125,7 @@ function attach(ses, profileId) {
         rec.filename = path.basename(sp);
       }
       rec.received = item.getReceivedBytes();
+      rec.speed = 0;
       live.delete(rec.id);
       persist();
       ping(true);
@@ -135,6 +144,26 @@ function list() {
   return items.slice(0, 300).map(view);
 }
 const activeCount = () => live.size;
+// v88: the browser's own downloads (blob: links, a link the Downloader gave back ...) in the shape of a Downloader job, so they show in the same list
+// ('downloader' records only point at a Downloader job that is already in that list)
+function jobViews() {
+  const gone = (r) => r.state === 'completed' && !!r.path && !fs.existsSync(r.path);
+  return items
+    .filter((r) => r.state !== 'downloader' && r.state !== 'fdm' && !gone(r))
+    .slice(0, 300)
+    .map((r) => {
+      const st = r.state === 'progressing' ? 'downloading' : r.state === 'completed' || r.state === 'paused' ? r.state : 'error';
+      const total = r.total > 0 ? r.total : 0;
+      return {
+        id: 'n' + r.id, native: true, url: r.url, name: r.filename, path: r.path, dir: r.path ? path.dirname(r.path) : '',
+        size: total, received: r.received || 0, state: st, error: r.state === 'cancelled' ? 'لغو شد' : r.state === 'interrupted' ? 'قطع شد' : '',
+        ranges: true, conns: 1, added: r.start, finished: r.end || 0, speed: st === 'downloading' ? r.speed || 0 : 0,
+        eta: st === 'downloading' && r.speed > 1 && total > r.received ? Math.round((total - r.received) / r.speed) : 0,
+        segs: total ? [{ s: 0, e: total - 1, pos: r.received || 0 }] : [],
+        exists: r.state === 'completed' && !!r.path && fs.existsSync(r.path)
+      };
+    });
+}
 // downloads that finished (or were handed to the Downloader) and that the user has not looked at yet
 const unseenCount = () => items.filter((i) => !i.seen && (i.state === 'completed' || i.state === 'downloader')).length;
 function markSeen() {
@@ -162,8 +191,16 @@ function resume(id) {
   if (it && it.canResume()) it.resume();
   ping(true);
 }
-function remove(id) {
+function remove(id, deleteFile) {
+  const r = find(id);
   cancel(id);
+  if (deleteFile && r && r.state === 'completed' && r.path) {
+    try {
+      fs.unlinkSync(r.path);
+    } catch {
+      /* in use or already gone */
+    }
+  }
   items = items.filter((i) => i.id !== id);
   persist();
   ping(true);
@@ -201,4 +238,4 @@ function openDir() {
   shell.openPath(dir);
 }
 
-module.exports = { init, attach, list, activeCount, unseenCount, markSeen, cancel, pause, resume, remove, clearFinished, open, show, openDir };
+module.exports = { init, attach, find, jobViews, list, activeCount, unseenCount, markSeen, cancel, pause, resume, remove, clearFinished, open, show, openDir };

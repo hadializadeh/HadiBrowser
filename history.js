@@ -8,8 +8,10 @@ let file = '';
 let items = [];
 let nextId = 1;
 let timer = null;
+let device = ''; // v88: id of this computer; every new row remembers which computer made it
 
-function init(dir) {
+function init(dir, dev) {
+  device = String(dev || '');
   file = path.join(dir, 'history.json');
   let plain = false;
   try {
@@ -44,11 +46,11 @@ function add(url, title, profile, max) {
   const now = Date.now();
   const p = profile || null;
   const last = items[items.length - 1];
-  if (last && last.url === url && last.profile === p && now - last.time < 30 * 60 * 1000) {
+  if (last && last.url === url && last.profile === p && (last.dev || '') === device && now - last.time < 30 * 60 * 1000) {
     last.time = now;
     if (title) last.title = title;
   } else {
-    items.push({ id: nextId++, url, title: title || '', time: now, profile: p });
+    items.push({ id: nextId++, url, title: title || '', time: now, profile: p, dev: device || undefined });
     const cap = Math.max(500, max || 20000);
     if (items.length > cap) items.splice(0, items.length - cap);
   }
@@ -115,14 +117,15 @@ function dayCounts(from, to) {
 const count = () => items.length;
 
 // v52: sync between computers: every entry without its local number, and a replacement of the whole list
+const validDev = (d) => (typeof d === 'string' && /^[\w-]{1,40}$/.test(d) ? d : undefined);
 function snapshot() {
-  return items.map((i) => ({ url: i.url, title: i.title || '', time: i.time, profile: i.profile || null }));
+  return items.map((i) => ({ url: i.url, title: i.title || '', time: i.time, profile: i.profile || null, dev: i.dev || undefined }));
 }
 function replaceAll(list, max) {
   if (!Array.isArray(list)) return;
   const sorted = list.filter((i) => i && /^https?:\/\//i.test(i.url) && i.time).sort((a, b) => a.time - b.time);
   const cap = Math.max(500, max || 20000);
-  items = sorted.slice(-cap).map((i, n) => ({ id: n + 1, url: i.url, title: i.title || '', time: i.time, profile: i.profile || null }));
+  items = sorted.slice(-cap).map((i, n) => ({ id: n + 1, url: i.url, title: i.title || '', time: i.time, profile: i.profile || null, dev: validDev(i.dev) }));
   nextId = items.length + 1;
   flush();
 }

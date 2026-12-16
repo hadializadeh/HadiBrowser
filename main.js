@@ -2933,7 +2933,7 @@ function createWindow() {
     // v47: something is downloading: do not quit, go on in the background (tray icon)
     if (!quitting && !forceQuit && !bgMode && win && !win.isDestroyed() && activeDownloads() > 0) {
       e.preventDefault();
-      goBackground();
+      askCloseWithDownloads();
       return;
     }
     saveSession();
@@ -5105,6 +5105,13 @@ const profileBrief = (id) => {
   return p ? { id: p.id, name: p.name, avatar: p.avatar } : null;
 };
 
+// v88: the computer that made a history row: its name (this computer: marked "me"), or an id that is not in the computers list any more
+const devBrief = (id) => {
+  if (!id) return null;
+  if (id === cfg.sync.deviceId) return { name: cfg.sync.deviceName, me: true };
+  const c = sArr(cfg.sync.computers).find((x) => x && x.id === id);
+  return { name: (c && c.name) || id, me: false };
+};
 ipcMain.handle('hs:days', (e, from, to) => {
   if (!fromHistory(e)) return null;
   return history.dayCounts(Number(from) || 0, Number(to) || Date.now());
@@ -5115,7 +5122,7 @@ ipcMain.handle('hs:list', (e, q) => {
   const r = history.list({ q: q.q, profile: q.profile === undefined ? '*' : q.profile, from: Number(q.from) || 0, to: Number(q.to) || 0, limit: 300, offset: parseInt(q.offset, 10) || 0 });
   return {
     total: r.total,
-    items: r.items.map((i) => ({ ...i, profileInfo: profileBrief(i.profile) })),
+    items: r.items.map((i) => ({ ...i, profileInfo: profileBrief(i.profile), devInfo: devBrief(i.dev) })),
     profiles: cfg.profiles.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar }))
   };
 });
@@ -5246,6 +5253,9 @@ function hdlOpen(url, headers, profile) {
   req.end();
   return em;
 }
+// v88: the Downloader's own jobs + the browser's own downloads (blob: links, a link given back to the browser ...), newest first
+const hdlAllJobs = () => [...hdl.list(), ...downloads.jobViews()].sort((a, b) => (b.added || 0) - (a.added || 0));
+const nativeId = (id) => (typeof id === 'string' && /^n\d+$/.test(id) ? parseInt(id.slice(1), 10) : 0);
 const hdlBypass = new Map(); // url -> until: a link the Downloader could not open goes back to the browser's own download once
 let hdlTimer = null;
 function hdlChanged() {
@@ -5253,7 +5263,7 @@ function hdlChanged() {
   hdlTimer = setTimeout(() => {
     hdlTimer = null;
     if (!hdl) return;
-    const data = hdl.list();
+    const data = hdlAllJobs();
     for (const wc of allWebContents.getAllWebContents()) {
       try {
         if (!wc.isDestroyed() && DOWNLOADER_RE.test(wc.getURL())) wc.send('hdl:update', data);
@@ -5400,6 +5410,29 @@ function showFromBackground() {
   trayUpdate();
 }
 const PAUSE_MEDIA_JS = "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})";
+// v88: closing the window while something downloads: tell the user first (keep going in the background / stop and close / stay)
+let closeAsking = false;
+async function askCloseWithDownloads() {
+  if (closeAsking || !win || win.isDestroyed()) return;
+  closeAsking = true;
+  try {
+    const n = activeDownloads();
+    const r = await dialog.showMessageBox(win, {
+      type: 'warning', title: 'HadiBrowser', noLink: true, defaultId: 0, cancelId: 2,
+      message: T(n === 1 ? 'یک دانلود فعال داری' : 'دانلودهای فعال داری') + (n > 1 ? ' (' + n + ')' : ''),
+      detail: T('اگر مرورگر را کامل ببندی دانلودها متوقف می‌شوند.'),
+      buttons: [T('ادامهٔ دانلود در پس‌زمینه'), T('بستن و توقف دانلودها'), T('انصراف')]
+    });
+    if (!win || win.isDestroyed()) return;
+    if (r.response === 0) goBackground();
+    else if (r.response === 1) {
+      forceQuit = true;
+      win.close();
+    }
+  } finally {
+    closeAsking = false;
+  }
+}
 // the user closed the window while something is downloading: hide everything, keep downloading, show the tray icon
 function goBackground() {
   if (!win || win.isDestroyed()) return;
@@ -5469,7 +5502,7 @@ function hdlAddFromTab(tab, url) {
   if (cfg.downloader.autoOpen) hdlOpenApp();
 }
 const hdlGuard = (e) => fromDownloader(e) && !!hdl;
-ipcMain.handle('hdl:list', (e) => (hdlGuard(e) ? { jobs: hdl.list(), settings: { ...cfg.downloader, askNative: !!cfg.downloads.ask }, dir: hdlDir() } : null));
+ipcMain.handle('hdl:list', (e) => (hdlGuard(e) ? { jobs: hdlAllJobs(), settings: { ...cfg.downloader, askNative: !!cfg.downloads.ask }, dir: hdlDir() } : null));
 ipcMain.handle('hdl:add', (e, o) => {
   if (!hdlGuard(e) || !o) return { ok: false };
   const urls = (Array.isArray(o.urls) ? o.urls : []).map((u) => String(u || '').trim()).filter(Boolean);
@@ -5480,12 +5513,37 @@ ipcMain.handle('hdl:add', (e, o) => {
   }
   return { ok: good.length > 0, added: good.length, bad: urls.length - good.length };
 });
-ipcMain.handle('hdl:pause', (e, id) => { if (hdlGuard(e)) hdl.pause(id); });
-ipcMain.handle('hdl:resume', (e, id) => { if (hdlGuard(e)) hdl.resume(id); });
-ipcMain.handle('hdl:remove', (e, id, delFile) => { if (hdlGuard(e)) hdl.remove(id, !!delFile); });
-ipcMain.handle('hdl:clear', (e) => { if (hdlGuard(e)) hdl.clearFinished(); });
+ipcMain.handle('hdl:pause', (e, id) => {
+  if (!hdlGuard(e)) return;
+  if (nativeId(id)) downloads.pause(nativeId(id));
+  else hdl.pause(id);
+});
+ipcMain.handle('hdl:resume', (e, id) => {
+  if (!hdlGuard(e)) return;
+  const n = nativeId(id);
+  if (!n) return hdl.resume(id);
+  const r = downloads.find(n);
+  if (!r) return;
+  if (r.state === 'paused') return downloads.resume(n);
+  // a cancelled / broken browser download of a normal link is tried again by the Downloader
+  if (['cancelled', 'interrupted'].includes(r.state) && /^https?:\/\//i.test(r.url)) {
+    downloads.remove(n);
+    hdl.add({ url: r.url, name: r.filename, profile: r.profile || null, ua: sessionOf(r.profile || null).getUserAgent(), fromBrowser: true });
+  } else downloads.resume(n);
+});
+ipcMain.handle('hdl:remove', (e, id, delFile) => {
+  if (!hdlGuard(e)) return;
+  if (nativeId(id)) downloads.remove(nativeId(id), !!delFile);
+  else hdl.remove(id, !!delFile);
+});
+ipcMain.handle('hdl:clear', (e) => {
+  if (!hdlGuard(e)) return;
+  downloads.clearFinished();
+  hdl.clearFinished();
+});
 ipcMain.handle('hdl:open', (e, id) => {
   if (!hdlGuard(e)) return false;
+  if (nativeId(id)) return downloads.open(nativeId(id));
   const j = hdl.find(id);
   if (!j || j.state !== 'completed' || !j.path || !fs.existsSync(j.path)) return false;
   shell.openPath(j.path);
@@ -5493,6 +5551,12 @@ ipcMain.handle('hdl:open', (e, id) => {
 });
 ipcMain.handle('hdl:show', (e, id) => {
   if (!hdlGuard(e)) return false;
+  if (nativeId(id)) {
+    const r = downloads.find(nativeId(id));
+    if (r && r.path && fs.existsSync(r.path)) shell.showItemInFolder(r.path);
+    else downloads.openDir();
+    return true;
+  }
   const j = hdl.find(id);
   if (!j) return false;
   const f = j.state === 'completed' ? j.path : j.part || j.path;
@@ -5502,6 +5566,11 @@ ipcMain.handle('hdl:show', (e, id) => {
 });
 ipcMain.handle('hdl:copy', (e, id) => {
   if (!hdlGuard(e)) return false;
+  if (nativeId(id)) {
+    const r = downloads.find(nativeId(id));
+    if (r) clipboard.writeText(r.url);
+    return !!r;
+  }
   const j = hdl.find(id);
   if (j) clipboard.writeText(j.url);
   return !!j;
@@ -6075,7 +6144,11 @@ function syncCatsAll() {
       apply: (d) => history.replaceAll(d.items, cfg.history.max),
       merge: (l, r) => {
         const map = new Map();
-        for (const i of [...sArr(r.items), ...sArr(l.items)]) map.set((i.profile || '') + '|' + i.time + '|' + i.url, i);
+        for (const i of [...sArr(r.items), ...sArr(l.items)]) {
+          const k = (i.profile || '') + '|' + i.time + '|' + i.url;
+          const o = map.get(k);
+          map.set(k, o && o.dev && !i.dev ? { ...i, dev: o.dev } : i); // v88: keep the computer that made the row, whichever copy knows it
+        }
         return { items: [...map.values()] };
       },
       valid: (d) => d && Array.isArray(d.items),
@@ -7586,7 +7659,7 @@ app.whenReady().then(async () => {
   updater.init({ win: () => win, log: (lv, m2) => logger.log(lv, m2), lang: () => uiLang, onChange: () => broadcastUpdate() });
   installBuiltinApps();
   registerPlayerProtocol(session.defaultSession); // the Player runs in the general space
-  history.init(app.getPath('userData'));
+  history.init(app.getPath('userData'), cfg.sync.deviceId);
   pwlib.init(app.getPath('userData'), safeStorage); // v27: no master password; the key is protected by Windows
   fs.mkdirSync(syncMirrorDir(), { recursive: true });
   syncLib.init({
@@ -7646,7 +7719,7 @@ app.whenReady().then(async () => {
   syncReady = true;
   uiLang = cfg.language === 'en' ? 'en' : 'fa';
   registerMediaKeys();
-  downloads.init({ cfg: () => cfg, win: () => win, onChange: () => onDownloadsChange(), profileName, takeOver: (o) => hdlTakeOver(o) });
+  downloads.init({ cfg: () => cfg, win: () => win, onChange: () => (hdl ? hdlChanged() : onDownloadsChange()), profileName, takeOver: (o) => hdlTakeOver(o) });
   hdlStart(); // v46: the Downloader
   if (cfg.drive.auto) driveMgr.ensure().catch(() => {}); // v56: Hadi Drive engine together with the browser (if chosen)
   loadSdPics();
