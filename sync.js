@@ -578,7 +578,9 @@ async function runLocked(reason, opts, cfg) {
   let errors = 0;
   const done = { send: 0, receive: 0, merge: 0 };
   try {
-    for (const id of Object.keys(cats)) {
+    // v89: when the browser is closing there are only ~20 seconds: logins first
+    const order = Object.keys(cats).sort((a, b) => (reason === 'quit' ? (b === 'cookies') - (a === 'cookies') : 0));
+    for (const id of order) {
       if (opts.only && !opts.only.includes(id)) continue;
       if (cfg.cats && cfg.cats[id] === false) continue;
       try {

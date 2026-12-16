@@ -2,6 +2,7 @@ const { app, protocol, Notification, Tray, nativeImage, BrowserWindow, WebConten
 const crypto = require('crypto');
 const os = require('os');
 const syncLib = require('./sync'); // v52: sync between computers through a cloud folder
+const spaceKeys = require('./spacekeys'); // v89: Spaces (and their cookies) are matched by name between computers
 const serverSync = require('./serversync'); // v70: sync through your own server (when pCloud / the international internet is not reachable)
 const cloudApps = require('./cloudapps'); // v55: starts the pCloud program when it is not running
 const net = require('net');
@@ -854,8 +855,19 @@ function hookIdentity(ses) {
 }
 
 const APPLE_HOST = /(^|\.)(apple\.com|icloud\.com|icloud-content\.com|cdn-apple\.com|apple-cloudkit\.com)$/i;
+// v89: a login cookie was set / renewed: send the cookies soon (not only every 10 minutes or at exit). A fixed wait, NOT a debounce:
+// a busy page changes cookies all the time and a debounce would never fire.
+let cookieSyncTimer = null;
+function cookieSyncSoon(c) {
+  if (cookieSyncTimer || !syncReady || !cfg.sync.enabled || !c.httpOnly || !c.secure) return; // login cookies are HttpOnly + Secure; trackers mostly are not
+  cookieSyncTimer = setTimeout(() => {
+    cookieSyncTimer = null;
+    syncLib.run('change', { only: ['cookies'] }).catch(() => {});
+  }, 3 * 60 * 1000);
+}
 function hookCookies(ses) {
   ses.cookies.on('changed', (_e, c, _cause, removed) => {
+    if (!removed) cookieSyncSoon(c);
     if (removed || !c.session || !cfg.keepSessionCookies) return;
     if (APPLE_HOST.test(cookieDomain(c))) return; // v23: Apple sign-in cookies are left exactly as Apple set them
     ses.cookies.set(cookieSetDetails(c, true)).catch(() => {});
@@ -5606,15 +5618,15 @@ ipcMain.handle('hdl:openApp', (e) => {
 // Cookies are encrypted by Windows per user account, so copying the raw AppData folder to another PC
 // loses the logins. The backup therefore stores the cookies decrypted (and can be password protected).
 async function collectCookies() {
-  const out = {};
+  const raw = {};
   for (const id of [null, ...cfg.profiles.map((p) => p.id)]) {
     const list = await sessionOf(id).cookies.get({});
-    out[id || 'default'] = list.map((c) => ({
+    raw[id || 'default'] = list.map((c) => ({
       name: c.name, value: c.value, domain: c.domain, hostOnly: c.hostOnly, path: c.path,
       secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite, session: c.session, expirationDate: c.expirationDate
     }));
   }
-  return out;
+  return spaceKeys.canonCookies(raw, cfg.profiles); // v89: keyed by Space NAME, not by this computer's random Space id
 }
 
 // ---------------------------------------------------------------- v81: HadiPlayer listening statistics (per Persian month)
@@ -5956,7 +5968,8 @@ function syncCatsAll() {
       label: 'فضاها',
       hint: 'فضاها و قاعده‌های «این سایت در کدام فضا باز شود». حذف یک فضا همگام نمی‌شود.',
       get: () => ({ profiles: clone(cfg.profiles), profileSites: clone(cfg.profileSites), generalFkey: cfg.generalFkey }),
-      apply: async (d) => {
+      apply: async (d0) => {
+        const d = spaceKeys.reidSpaces(d0, cfg.profiles); // v89: a Space with another id but the same name is the same Space
         const rem = sArr(d.profiles).filter((p) => p && /^[\w-]{1,40}$/.test(String(p.id)) && typeof p.name === 'string');
         for (const rp of rem) {
           const c2 = { ...clone(rp), avatar: avatarOk(rp.avatar) ? rp.avatar : AVATARS[0] };
@@ -5971,7 +5984,10 @@ function syncCatsAll() {
         if (typeof d.generalFkey === 'string') cfg.generalFkey = d.generalFkey;
         await syncAfterCfg(false);
       },
-      merge: (l, r) => ({ ...l, profiles: sUnion(l.profiles, r.profiles, (p) => p.id), profileSites: sUnion(l.profileSites, r.profileSites, (x) => x.domain) }),
+      merge: (l, r0) => {
+        const r = spaceKeys.reidSpaces(r0, cfg.profiles);
+        return { ...l, profiles: sUnion(l.profiles, r.profiles, (p) => p.id), profileSites: sUnion(l.profileSites, r.profileSites, (x) => x.domain) };
+      },
       valid: (d) => d && Array.isArray(d.profiles),
       count: (d) => sArr(d.profiles).length
     },
@@ -6094,43 +6110,41 @@ function syncCatsAll() {
       keepCopy: false,
       get: () => collectCookies(),
       // what counts as "changed": the cookie itself, not a prolonged expiry date
-      view: (d) => Object.keys(sObj(d)).sort().map((k) => [k, sArr(d[k]).map((c) => [c.name, c.domain, c.path, c.value].join('|')).sort()]),
+      view: (d) => {
+        const m = spaceKeys.canonCookies(d, cfg.profiles);
+        return Object.keys(m).sort().map((k) => [k, sArr(m[k]).map((c) => [c.name, c.domain, c.path, c.value].join('|')).sort()]);
+      },
       apply: async (d) => {
-        for (const [key, list] of Object.entries(sObj(d))) {
-          const pid = key === 'default' ? null : key;
-          if (pid && !profileById(pid)) continue;
-          const ses = await ensureSession(pid);
-          const want = new Set();
-          for (const c of sArr(list)) {
-            want.add([c.name, cookieDomain(c), c.path || '/'].join('|'));
-            try {
-              await ses.cookies.set(cookieSetDetails(c, true));
-            } catch {
-              /* skip cookies the engine rejects */
+        // v89: a key is 'default', 'n:<Space name>' (every local Space with that name) or an old-style Space id
+        for (const [key, list] of Object.entries(spaceKeys.canonCookies(d, cfg.profiles))) {
+          for (const pid of spaceKeys.targets(key, cfg.profiles)) {
+            const ses = await ensureSession(pid);
+            const want = new Set();
+            for (const c of sArr(list)) {
+              want.add([c.name, cookieDomain(c), c.path || '/'].join('|'));
+              try {
+                await ses.cookies.set(cookieSetDetails(c, true));
+              } catch {
+                /* skip cookies the engine rejects */
+              }
             }
-          }
-          for (const c of await ses.cookies.get({})) {
-            if (want.has([c.name, cookieDomain(c), c.path || '/'].join('|'))) continue;
-            try {
-              await ses.cookies.remove((c.secure ? 'https://' : 'http://') + cookieDomain(c) + (c.path || '/'), c.name);
-            } catch {
-              /* ignore */
+            for (const c of await ses.cookies.get({})) {
+              if (want.has([c.name, cookieDomain(c), c.path || '/'].join('|'))) continue;
+              try {
+                await ses.cookies.remove((c.secure ? 'https://' : 'http://') + cookieDomain(c) + (c.path || '/'), c.name);
+              } catch {
+                /* ignore */
+              }
             }
           }
         }
         await flushAll();
       },
       merge: (l, r) => {
+        const a = spaceKeys.canonCookies(l, cfg.profiles);
+        const b = spaceKeys.canonCookies(r, cfg.profiles);
         const out = {};
-        for (const key of new Set([...Object.keys(sObj(l)), ...Object.keys(sObj(r))])) {
-          const map = new Map();
-          for (const c of [...sArr(r[key]), ...sArr(l[key])]) {
-            const k = [c.name, cookieDomain(c), c.path || '/'].join('|');
-            const o = map.get(k);
-            if (!o || (c.expirationDate || 0) >= (o.expirationDate || 0)) map.set(k, c);
-          }
-          out[key] = [...map.values()];
-        }
+        for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) out[key] = spaceKeys.mergeLists(b[key], a[key]);
         return out;
       },
       valid: (d) => d && typeof d === 'object' && !Array.isArray(d),
