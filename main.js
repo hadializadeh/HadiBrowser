@@ -6621,6 +6621,36 @@ ipcMain.handle('sy:reset', async (e, d) => {
     return { ok: true, ...r };
   } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
+// v91: the sync report (to send to whoever looks into a problem), saved as a file, and the clean-up of leftovers in the cloud folder
+function syncReportExtra() {
+  let host = '';
+  try { host = new URL(/^https?:/i.test(cfg.sync.server.url) ? cfg.sync.server.url : 'https://' + cfg.sync.server.url).host; } catch { /* none */ }
+  return {
+    system: [
+      'os: ' + os.type() + ' ' + os.release() + ' ' + os.arch() + ', locale ' + app.getLocale(),
+      'electron ' + process.versions.electron + ', chrome ' + process.versions.chrome + ', node ' + process.versions.node + ', packaged ' + app.isPackaged,
+      'userData: ' + app.getPath('userData') + ', running for ' + Math.round(process.uptime() / 60) + ' min',
+      'server host: ' + (host || '-')
+    ],
+    mainLog: logger.tail(60)
+  };
+}
+ipcMain.handle('sy:report', async (e) => {
+  if (!fromSettings(e)) return null;
+  try { return { ok: true, text: await syncLib.report(syncReportExtra()) }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
+});
+ipcMain.handle('sy:reportSave', async (e, text) => {
+  if (!fromSettings(e) || typeof text !== 'string' || text.length > 4e6) return { ok: false, error: 'نامعتبر' };
+  const d = new Date();
+  const stamp = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + '_' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
+  const r = await dialog.showSaveDialog(win, { title: T('ذخیرهٔ گزارش همگام‌سازی'), defaultPath: path.join(app.getPath('documents'), 'HadiBrowser-sync-log-' + stamp + '.txt'), filters: [{ name: 'Text', extensions: ['txt'] }] });
+  if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+  try { fs.writeFileSync(r.filePath, '\ufeff' + text); return { ok: true, path: r.filePath }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
+});
+ipcMain.handle('sy:cleanup', async (e) => {
+  if (!fromSettings(e)) return { ok: false, error: 'نامعتبر' };
+  try { return { ok: true, ...(await syncLib.cleanupNow()) }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
+});
 ipcMain.handle('sy:clearLog', (e) => {
   if (!fromSettings(e)) return false;
   syncLib.clearLog();
@@ -7765,6 +7795,7 @@ app.whenReady().then(async () => {
     pull: () => (cfg.sync.provider === 'server' ? theServer().pull() : undefined),
     push: () => (cfg.sync.provider === 'server' ? theServer().push() : []),
     cats: syncCats(),
+    removedCats: SYNC_REMOVED, // v91: their files in the folder are leftovers
     onChange: () => {},
     // v73: the version + build date of this program go into every file header and every line of the sync history, so a difference between the computers is visible
     app: (() => {

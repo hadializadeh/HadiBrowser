@@ -513,10 +513,30 @@
 
       <div class="box">
         <h3>تاریخچهٔ همگام‌سازی</h3>
+        <label class="check"><input type="checkbox" id="syShowRuns"> هر بار اجرای همگام‌سازی (خودکارها هم، حتی وقتی چیزی عوض نشده) نشان داده شود</label>
         <p class="hint">چه چیزی، چه زمانی و از کجا فرستاده یا گرفته شده. ستون «نسخه» نسخهٔ این کامپیوتر و (هنگام دریافت) نسخهٔ برنامه‌ای را که فایل را نوشته نشان می‌دهد؛ اگر فرق داشته باشند قرمز می‌شود.</p>
         <div class="sylog-wrap"><table class="sylog"><thead><tr><th>تاریخ</th><th>بخش</th><th>کار</th><th>تعداد</th><th>کامپیوتر</th><th>نسخه</th><th>توضیح</th></tr></thead><tbody id="syLog"></tbody></table></div>
         <p class="hint" id="syLogEmpty" hidden>هنوز همگام‌سازی انجام نشده است.</p>
         <div class="actions"><button id="syClear" type="button" class="danger">پاک کردن تاریخچه</button></div>
+      </div>
+
+      <div class="box">
+        <h3>لاگ همگام‌سازی (برای فرستادن به پشتیبان)</h3>
+        <p class="hint">گزارش کامل فنی: نسخه و تنظیمات، فهرست فایل‌های داخل پوشهٔ ابر (اندازه، زمان، نویسنده و نسخهٔ برنامهٔ او، شمارنده)، وضعیت هر بخش، تاریخچه و لاگ مرحله‌به‌مرحلهٔ همگام‌سازی‌های اخیر (خودکارها هم) و آخرین لاگ برنامه. هیچ رمز، کلید یا محتوای داده‌ای در آن نیست. هر کامپیوتر با نسخهٔ ۹۱ به بالا لاگ خودش را هم در pCloud می‌نویسد و در گزارش کامپیوتر دیگر دیده می‌شود. «ساخت گزارش» را بزن، کپی کن یا به‌صورت فایل ذخیره کن و بفرست.</p>
+        <div class="actions wrap">
+          <button id="syRepMake" type="button" class="primary">ساخت گزارش</button>
+          <button id="syRepCopy" type="button">کپی گزارش</button>
+          <button id="syRepSave" type="button">ذخیره به‌صورت فایل</button>
+          <button id="syRepOpen" type="button">باز کردن پوشهٔ لاگ‌ها</button>
+          <span class="status" id="syRepStatus"></span>
+        </div>
+        <pre class="log" id="syRepBox" hidden></pre>
+      </div>
+
+      <div class="box">
+        <h3>پاک‌سازی پوشهٔ ابر</h3>
+        <p class="hint">فایل‌هایی که دیگر کسی نمی‌خواندشان پاک می‌شوند: بخش‌هایی که دیگر همگام نمی‌شوند (تب‌های باز، سرورهای محلی، برنامه‌ها، سایت‌های VPN، تنظیمات عمومی)، نسخه‌های اضافی و تکراری که pCloud هنگام نوشتن هم‌زمان می‌سازد، فایل‌های نیمه‌کار و فایل کامپیوترهایی که ۹۰ روز دیده نشده‌اند. از هر کدام یک نسخهٔ پشتیبان روی این کامپیوتر می‌ماند. روزی یک بار خودکار هم انجام می‌شود (در حالت سرور انجام نمی‌شود).</p>
+        <div class="actions wrap"><button id="syClean" type="button">پاک‌سازی فایل‌های اضافه</button><span class="status" id="syCleanStatus"></span></div>
       </div>
     </section>
 

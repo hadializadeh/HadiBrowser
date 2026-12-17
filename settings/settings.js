@@ -743,7 +743,7 @@ $('#dataDirCopy').addEventListener('click', async () => {
   }
 });
 // ------------------------------------------------------------ v52: sync between computers
-const SY_ACTIONS = { send: 'ارسال به ابر', receive: 'دریافت از ابر', merge: 'ادغام', reset: 'ریست (جایگزین از ابر)', error: 'خطا' };
+const SY_ACTIONS = { run: 'اجرا', cleanup: 'پاک‌سازی ابر', send: 'ارسال به ابر', receive: 'دریافت از ابر', merge: 'ادغام', reset: 'ریست (جایگزین از ابر)', error: 'خطا' };
 const SY_NAMES = { computers: 'فهرست کامپیوترها', speeddial: 'اسپید دیال‌ها', sdpics: 'عکس اسپید دیال‌ها', general: 'تنظیمات عمومی', apps: 'برنامه‌ها', spaces: 'فضاها', passwords: 'رمزها', work: 'مدیریت پروژه‌ها', bookmarks: 'بوکمارک‌ها', permissions: 'مجوز سایت‌ها', blocker: 'مسدودسازی عناصر', vpn: 'سایت‌های VPN', servers: 'سرورهای محلی', cookies: 'کوکی‌ها و ورودها', history: 'تاریخچه', session: 'تب‌های باز', plays: 'آمار پخش پلیر', playerprefs: 'لایک و دیسلایک پلیر' };
 const syDate = (t) => (t ? new Date(t).toLocaleString('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 let syPoll = null;
@@ -849,8 +849,10 @@ function syRender(st) {
   // the history
   const body = $('#syLog');
   body.textContent = '';
-  $('#syLogEmpty').hidden = v.log.length > 0;
-  for (const e of v.log) {
+  const showRuns = $('#syShowRuns').checked;
+  const rows = v.log.filter((e) => showRuns || e.action !== 'run').slice(0, 120);
+  $('#syLogEmpty').hidden = rows.length > 0;
+  for (const e of rows) {
     const tr = mk('tr', 'sy-' + e.action);
     tr.append(mk('td', '', syDate(e.t)), mk('td', '', SY_NAMES[e.cat] || e.cat || '—'), mk('td', '', SY_ACTIONS[e.action] || e.action),
       mk('td', '', e.count !== undefined && e.count !== null ? String(e.count) : ''), mk('td', '', e.device || ''), syVerCell(e), mk('td', '', e.note || ''));
@@ -1117,6 +1119,41 @@ $('#syRun').addEventListener('click', async () => {
   $('#syRun').disabled = false;
 });
 $('#syClear').addEventListener('click', async () => { await bapi.syClearLog(); await syRefresh(); });
+$('#syShowRuns').addEventListener('change', () => syRefresh());
+// v91: the report of the sync (to send), and the clean-up of the folder
+let syRepText = '';
+async function syRepBuild() {
+  flash($('#syRepStatus'), true, 'در حال ساخت…');
+  const r = await bapi.syReport();
+  if (!r || !r.ok) { flash($('#syRepStatus'), false, (r && r.error) || 'ساخته نشد'); return false; }
+  syRepText = r.text;
+  const box = $('#syRepBox');
+  box.textContent = syRepText;
+  box.hidden = false;
+  flash($('#syRepStatus'), true, 'ساخته شد (' + syRepText.split('\n').length + ' خط)');
+  return true;
+}
+$('#syRepMake').addEventListener('click', syRepBuild);
+$('#syRepCopy').addEventListener('click', async () => {
+  if (!syRepText && !(await syRepBuild())) return;
+  try { await navigator.clipboard.writeText(syRepText); flash($('#syRepStatus'), true, 'کپی شد'); } catch { flash($('#syRepStatus'), false, 'کپی نشد؛ متن را دستی انتخاب کن یا فایل ذخیره کن'); }
+});
+$('#syRepSave').addEventListener('click', async () => {
+  if (!(await syRepBuild())) return;
+  const r = await bapi.syReportSave(syRepText);
+  if (r && r.ok) flash($('#syRepStatus'), true, 'ذخیره شد: ' + r.path);
+  else if (!r || !r.canceled) flash($('#syRepStatus'), false, (r && r.error) || 'ذخیره نشد');
+});
+$('#syRepOpen').addEventListener('click', () => bapi.logOpenDir());
+$('#syClean').addEventListener('click', async () => {
+  $('#syClean').disabled = true;
+  const r = await bapi.syCleanup();
+  $('#syClean').disabled = false;
+  if (!r || !r.ok) { flash($('#syCleanStatus'), false, (r && r.error) || 'انجام نشد'); return; }
+  if (r.skipped) flash($('#syCleanStatus'), false, r.skipped);
+  else flash($('#syCleanStatus'), true, r.removed.length ? r.removed.length + ' فایل اضافه پاک شد' : 'فایل اضافه‌ای نبود');
+  await syRefresh();
+});
 
 
 // ------------------------------------------------------------ v66: storage / cache management (like Telegram's "Storage usage")

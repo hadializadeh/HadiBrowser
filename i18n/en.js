@@ -1050,6 +1050,16 @@
   "باز شدن در Chrome سیستم": "Open in the system's Chrome",
   "«داخل همین مرورگر» برای دکمه‌هایی مثل «Continue with Google» در Claude لازم است، چون نتیجهٔ ورود باید به همان صفحه برگردد. حالت Chrome فقط برای وقتی است که خود صفحهٔ accounts.google.com را باز می‌کنی و گوگل پیام «This browser or app may not be secure» می‌دهد؛ در آن حالت ورود فقط در Chrome ثبت می‌شود، نه در HadiBrowser.": "\"Inside this browser\" is needed for buttons like \"Continue with Google\" on Claude, because the result must return to the same page. Chrome mode is only for when you open accounts.google.com yourself and Google says \"This browser or app may not be secure\"; in that mode the sign-in is only recorded in Chrome, not in HadiBrowser.",
   "مشکل": "Problem",
+  "لاگ همگام‌سازی (برای فرستادن به پشتیبان)": "Sync log (to send for support)",
+  "ساخت گزارش": "Build report",
+  "کپی گزارش": "Copy report",
+  "ذخیره به‌صورت فایل": "Save as file",
+  "باز کردن پوشهٔ لاگ‌ها": "Open the logs folder",
+  "پاک‌سازی پوشهٔ ابر": "Clean up the cloud folder",
+  "پاک‌سازی فایل‌های اضافه": "Remove leftover files",
+  "هر بار اجرای همگام‌سازی (خودکارها هم، حتی وقتی چیزی عوض نشده) نشان داده شود": "Show every sync run (automatic ones too, even when nothing changed)",
+  "ذخیرهٔ گزارش همگام‌سازی": "Save the sync report",
+  "پاک‌سازی ابر": "Cloud clean-up",
 };
   if (typeof module !== 'undefined' && module.exports) module.exports = EN;
   else g.HADI_EN = EN;
