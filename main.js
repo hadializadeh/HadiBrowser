@@ -362,6 +362,22 @@ const cleanPath = (p, d) => {
   const t = String(p || '').trim();
   return /^\/[^\s?#]*$/.test(t) && t.length <= 200 ? t : d;
 };
+// v91.1: the list of computers (names). It is made in Spaces -> Computers, travels with the sync part "computers", and this computer's name is picked from it
+// in Sync. An entry is { n: name, t: time of the last change, d: 1 when deleted } (the deleted ones stay so that a deletion reaches the other computers).
+function cleanComputerNames(list) {
+  const by = new Map();
+  for (const e of Array.isArray(list) ? list : []) {
+    if (!e || typeof e !== 'object') continue;
+    const n = String(e.n || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!n) continue;
+    const k = n.toLowerCase();
+    const x = { n, t: Number(e.t) || 0, d: e.d ? 1 : 0 };
+    const o = by.get(k);
+    if (!o || x.t >= o.t) by.set(k, o && x.t === o.t && o.d !== x.d ? { ...x, d: 0 } : x);
+  }
+  return [...by.values()].sort((a, b) => a.n.localeCompare(b.n)).slice(0, 60);
+}
+const visibleComputerNames = () => cleanComputerNames(cfg.computerNames).filter((e) => !e.d).map((e) => e.n);
 function sanitizeWork(w) {
   w = w && typeof w === 'object' ? w : {};
   const sites = [];
@@ -423,7 +439,7 @@ function mergeCfg(saved) {
   // v58: the sync folder is a pCloud folder; a sync that was set up with another service is switched off until the pCloud folder is chosen
   if (!c.sync.server || typeof c.sync.server !== 'object') c.sync.server = { url: '', tokenEnc: '' };
   c.sync.server = { url: String(c.sync.server.url || '').slice(0, 300), tokenEnc: String(c.sync.server.tokenEnc || '').slice(0, 2000) };
-  if (c.sync.provider !== 'pcloud' && c.sync.provider !== 'server' && c.sync.provider !== 'usb') {
+  if (c.sync.provider !== 'pcloud') { // v91.1: pCloud is the only way to sync (the server and flash-drive ways are gone)
     c.sync.provider = 'pcloud';
     if (c.sync.enabled || c.sync.dir) c.sync.moved = true;
     c.sync.enabled = false;
@@ -435,6 +451,11 @@ function mergeCfg(saved) {
   if (!Array.isArray(c.sync.computers)) c.sync.computers = [];
   if (!c.sync.deviceId) c.sync.deviceId = crypto.randomBytes(4).toString('hex');
   if (!c.sync.deviceName) c.sync.deviceName = String(os.hostname() || 'PC').slice(0, 40);
+  // v91.1: the first time, the list of computers starts with this computer and the ones already known
+  c.computerNames = cleanComputerNames(c.computerNames);
+  if (!Array.isArray(saved.computerNames)) {
+    c.computerNames = cleanComputerNames([c.sync.deviceName, ...c.sync.computers.map((x) => x && x.name)].map((n) => ({ n, t: 1 })));
+  }
   if (c.newtabBg.mode === 'default2') c.newtabBg.mode = 'default'; // v37: only one default picture remains
   if (!['default', 'custom', 'none'].includes(c.newtabBg.mode)) c.newtabBg.mode = 'default';
   if (!BG_FILE_RE.test(String(c.newtabBg.file || ''))) c.newtabBg = { mode: c.newtabBg.mode === 'none' ? 'none' : 'default', file: '' };
@@ -4282,6 +4303,149 @@ ipcMain.handle('net:historyClear', (e) => {
   return { ok: true };
 });
 
+// ---------------------------------------------------------------- v91.1: the broom (next to the star)
+// A popup with what the open site keeps in this browser (history, cookies - names only, Storage, session) and one button that removes all of it.
+// Saved passwords are NOT shown and NOT touched.
+let sweepView = null;
+let sweepOpen = false;
+let sweepH = 420;
+let sweepAnchor = null;
+let sweepClosedAt = 0;
+const SWEEP_W = 400;
+function ensureSweepView() {
+  if (!sweepView || sweepView.webContents.isDestroyed()) {
+    sweepView = new WebContentsView({
+      webPreferences: { preload: path.join(__dirname, 'sweep-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
+    });
+    sweepView.webContents.loadFile(path.join(__dirname, 'sweep', 'sweep.html'));
+    sweepView.setBackgroundColor('#00000000');
+    sweepView.webContents.on('blur', () => setTimeout(() => { if (sweepOpen && sweepView && !sweepView.webContents.isDestroyed() && !sweepView.webContents.isFocused()) sweepHide(); }, 120));
+  }
+  return sweepView;
+}
+function sweepPlace() {
+  if (!sweepView || !win || win.isDestroyed()) return;
+  const [w, h] = win.getContentSize();
+  const width = Math.min(SWEEP_W, w - 16);
+  const right = sweepAnchor && typeof sweepAnchor.right === 'number' ? sweepAnchor.right : w - 14;
+  sweepView.setBounds({ x: Math.round(Math.max(8, Math.min(right - width + 8, w - width - 8))), y: CHROME_H + 2, width, height: Math.min(sweepH, h - CHROME_H - 10) });
+}
+function sweepHide() {
+  if (!sweepOpen) return;
+  sweepOpen = false;
+  sweepClosedAt = Date.now();
+  if (sweepView && win && !win.isDestroyed()) {
+    try { win.contentView.removeChildView(sweepView); } catch { /* already removed */ }
+    const wc = activeWC();
+    if (wc && !wc.isDestroyed()) wc.focus();
+  }
+}
+// the site of the active tab: { tab, wc, ses, url, host, profile } or null
+function sweepSite() {
+  const t = tabs.get(activeId);
+  if (!t) return null;
+  const wc = t.view.webContents;
+  let u = wc.getURL();
+  if (isNetErrUrl(u)) u = netErrTarget(u);
+  if (!/^https?:/i.test(u) || isNewtabUrl(u) || localPage(u)) return null;
+  const host = hostOf(u);
+  if (!host) return null;
+  return { tab: t, wc, ses: wc.session, url: u, host, profile: t.profile || null };
+}
+// a cookie belongs to the site when the host is the cookie's domain (a ".domain" cookie also matches the sub-domains)
+const sweepCookieHit = (c, host) => {
+  const d = cookieDomain(c);
+  return host === d || (String(c.domain || '').startsWith('.') && host.endsWith('.' + d));
+};
+const SWEEP_PAGE_SCRIPT = `(async () => {
+  const o = {};
+  const cut = (x) => String(x).slice(0, 60);
+  try { o.lsCount = localStorage.length; o.lsKeys = Object.keys(localStorage).slice(0, 40).map(cut); } catch (e) { /* blocked */ }
+  try { o.ssCount = sessionStorage.length; o.ssKeys = Object.keys(sessionStorage).slice(0, 40).map(cut); } catch (e) { /* blocked */ }
+  try { if (indexedDB.databases) o.idb = (await indexedDB.databases()).map((d) => cut(d.name)).slice(0, 40); } catch (e) { /* none */ }
+  try { o.caches = (await caches.keys()).slice(0, 40).map(cut); } catch (e) { /* none */ }
+  try { o.sw = (await navigator.serviceWorker.getRegistrations()).length; } catch (e) { /* none */ }
+  try { const q = await navigator.storage.estimate(); o.usage = q.usage || 0; } catch (e) { /* none */ }
+  return o;
+})()`;
+async function sweepInfo() {
+  const site = sweepSite();
+  if (!site) return { ok: false, reason: 'nosite' };
+  const { host, ses, profile } = site;
+  const out = { ok: true, host, url: site.url, space: spaceName(profile) };
+  // history of this site in this Space
+  const rows = history.forHost(history.hostKey(site.url), profile);
+  out.history = { count: rows.length, last: rows.slice(0, 5).map((r) => ({ title: r.title || '', url: r.url, time: r.time })) };
+  // cookies: names and flags only, never the values
+  const cookies = (await ses.cookies.get({})).filter((c) => sweepCookieHit(c, host));
+  out.cookies = {
+    count: cookies.length,
+    session: cookies.filter((c) => c.session).length,
+    list: cookies.slice(0, 80).map((c) => ({ name: String(c.name).slice(0, 60), domain: c.domain, session: !!c.session, secure: !!c.secure, httpOnly: !!c.httpOnly, expires: c.expirationDate ? Math.round(c.expirationDate * 1000) : 0 }))
+  };
+  // the page's own Storage (names and counts, no values)
+  try {
+    out.storage = await Promise.race([site.wc.executeJavaScript(SWEEP_PAGE_SCRIPT, true), new Promise((_r, rej) => setTimeout(() => rej(new Error('timeout')), 2500))]);
+  } catch {
+    out.storage = null;
+  }
+  return out;
+}
+async function sweepShow(rect) {
+  if (!win || win.isDestroyed()) return;
+  if (sweepOpen) return sweepHide();
+  if (Date.now() - sweepClosedAt < 300) return;
+  sweepAnchor = rect && typeof rect.right === 'number' ? { right: rect.right } : null;
+  const v = ensureSweepView();
+  sweepPlace();
+  win.contentView.addChildView(v);
+  sweepOpen = true;
+  v.webContents.focus();
+  const send = async () => {
+    const info = await sweepInfo().catch((err) => ({ ok: false, reason: 'error', error: String((err && err.message) || err) }));
+    if (sweepOpen && v && !v.webContents.isDestroyed()) v.webContents.send('sweep-info', info);
+  };
+  if (v.webContents.isLoading()) v.webContents.once('did-finish-load', send);
+  else send();
+}
+const fromSweepPop = (e) => sweepView && !sweepView.webContents.isDestroyed() && e.sender === sweepView.webContents;
+ipcMain.on('ui:sweepOpen', (e, rect) => fromUI(e) && sweepShow(rect));
+ipcMain.on('sweep:close', (e) => fromSweepPop(e) && sweepHide());
+ipcMain.on('sweep:resize', (e, h) => {
+  if (!fromSweepPop(e)) return;
+  sweepH = Math.max(160, Math.min(720, parseInt(h, 10) || 420));
+  sweepPlace();
+});
+ipcMain.handle('sweep:info', (e) => (fromSweepPop(e) ? sweepInfo() : null));
+// remove everything of the site: its history rows (this Space), cookies, Storage (Local / Session / IndexedDB / Service Workers / Cache Storage) and its files in the browser cache
+ipcMain.handle('sweep:clear', async (e) => {
+  if (!fromSweepPop(e)) return { ok: false };
+  const site = sweepSite();
+  if (!site) return { ok: false, error: 'سایتی باز نیست' };
+  const { host, ses, wc } = site;
+  const res = { ok: true, history: 0, cookies: 0 };
+  try {
+    for (const c of await ses.cookies.get({})) {
+      if (!sweepCookieHit(c, host)) continue;
+      try { await ses.cookies.remove((c.secure ? 'https://' : 'http://') + cookieDomain(c) + (c.path || '/'), c.name); res.cookies++; } catch { /* already gone */ }
+    }
+    const origins = [...new Set([new URL(site.url).origin, 'https://' + host, 'http://' + host])];
+    try { await wc.executeJavaScript('try{sessionStorage.clear()}catch(e){}', true); } catch { /* page closed */ }
+    let done = false;
+    if (typeof ses.clearData === 'function') {
+      try { await ses.clearData({ origins, dataTypes: ['cookies', 'cache', 'indexedDB', 'localStorage', 'serviceWorkers', 'fileSystems', 'webSQL', 'backgroundFetch'] }); done = true; } catch (err) { logger.log('warn', 'sweep: clearData failed, using clearStorageData', String((err && err.message) || err)); }
+    }
+    if (!done) for (const origin of origins) await ses.clearStorageData({ origin, storages: ['localstorage', 'indexdb', 'websql', 'serviceworkers', 'cachestorage', 'filesystem'] });
+    res.history = history.removeHost(history.hostKey(site.url), site.profile);
+    broadcast();
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+  logger.log('info', 'sweep: site data removed', { host, cookies: res.cookies, history: res.history });
+  setTimeout(() => { try { if (!wc.isDestroyed()) wc.reloadIgnoringCache(); } catch { /* tab closed */ } }, 150);
+  return res;
+});
+
 ipcMain.on('ui:upstreamMenu', (e) => fromUI(e) && showUpstreamMenu());
 // v18: the page search is case-insensitive (Chromium's default) and highlights every match; when nothing is found the
 // same word is tried with the other spelling of ی/ي, ک/ك, Persian/Arabic/Latin digits and the half-space
@@ -5953,7 +6117,7 @@ function syncCatsAll() {
         const me = cfg.sync.deviceId;
         const day = Math.floor(Date.now() / 86400000) * 86400000; // "seen" changes at most once a day, so it does not cause a send every time
         const others = sArr(cfg.sync.computers).filter((x) => x && x.id !== me);
-        return { list: [...others, { id: me, name: cfg.sync.deviceName, seen: day }] };
+        return { list: [...others, { id: me, name: cfg.sync.deviceName, seen: day }], names: cleanComputerNames(cfg.computerNames) };
       },
       apply: async (d) => {
         const map = new Map(sArr(cfg.sync.computers).filter((x) => x && x.id).map((x) => [x.id, x]));
@@ -5963,6 +6127,7 @@ function syncCatsAll() {
           if (!o || (e.seen || 0) >= (o.seen || 0)) map.set(e.id, { id: e.id, name: String(e.name || '').slice(0, 40), seen: e.seen || 0, ver: o && o.ver, build: o && o.build }); // v73: ver/build come from the heartbeat files (sync.js)
         }
         cfg.sync.computers = [...map.values()].filter((x) => x.id !== cfg.sync.deviceId);
+        cfg.computerNames = cleanComputerNames([...sArr(cfg.computerNames), ...sArr(d.names)]); // v91.1: the list of names is merged (the newest change of a name wins)
         await syncAfterCfg(false);
       },
       merge: (l, r) => {
@@ -5971,10 +6136,10 @@ function syncCatsAll() {
           const o = map.get(e.id);
           if (!o || (e.seen || 0) >= (o.seen || 0)) map.set(e.id, e);
         }
-        return { list: [...map.values()] };
+        return { list: [...map.values()], names: cleanComputerNames([...sArr(l.names), ...sArr(r.names)]) };
       },
       // v73: only the names decide whether this part changed; the "seen" times now come from the heartbeat files, so they must not cause a send every run
-      view: (d) => ({ list: sArr(d && d.list).map((x) => ({ id: x && x.id, name: x && x.name })).sort((a, b) => String(a.id).localeCompare(String(b.id))) }),
+      view: (d) => ({ list: sArr(d && d.list).map((x) => ({ id: x && x.id, name: x && x.name })).sort((a, b) => String(a.id).localeCompare(String(b.id))), names: cleanComputerNames(d && d.names).map((x) => ({ n: x.n, d: x.d })) }),
       valid: (d) => d && Array.isArray(d.list),
       count: (d) => sArr(d.list).length
     },
@@ -6497,10 +6662,36 @@ ipcMain.handle('dr:action', async (e, action) => {
   return { ok: false };
 });
 
+// v91.1: the list of computers (Spaces -> Computers)
+const computersView = () => ({ names: visibleComputerNames(), me: cfg.sync.deviceName });
+const computersChanged = () => {
+  writeCfg();
+  broadcast();
+  if (cfg.sync.enabled) syncLib.schedule(4000); // the part "computers" carries the list to the other computers
+};
+ipcMain.handle('cn:list', (e) => (fromSettings(e) ? computersView() : null));
+ipcMain.handle('cn:add', (e, name) => {
+  if (!fromSettings(e)) return { ok: false };
+  const n = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!n) return { ok: false, error: 'نام کامپیوتر را بنویس' };
+  if (visibleComputerNames().some((x) => x.toLowerCase() === n.toLowerCase())) return { ok: false, error: 'این نام از قبل هست' };
+  cfg.computerNames = cleanComputerNames([...cfg.computerNames.filter((x) => x.n.toLowerCase() !== n.toLowerCase()), { n, t: Date.now(), d: 0 }]);
+  computersChanged();
+  return { ok: true, ...computersView() };
+});
+ipcMain.handle('cn:remove', (e, name) => {
+  if (!fromSettings(e)) return { ok: false };
+  const n = String(name || '');
+  if (n === cfg.sync.deviceName) return { ok: false, error: 'این نام برای همین کامپیوتر انتخاب شده؛ اول در همگام‌سازی نام دیگری انتخاب کن' };
+  if (!visibleComputerNames().includes(n)) return { ok: false, error: 'پیدا نشد' };
+  cfg.computerNames = cleanComputerNames(cfg.computerNames.map((x) => (x.n === n ? { ...x, t: Date.now(), d: 1 } : x)));
+  computersChanged();
+  return { ok: true, ...computersView() };
+});
 ipcMain.handle('sy:state', async (e) => {
   if (!fromSettings(e)) return null;
   try { await syncLib.autoUnlock(); } catch { /* shown as locked */ }
-  return { cfg: { ...cfg.sync, server: { url: cfg.sync.server.url, hasToken: !!cfg.sync.server.tokenEnc } }, view: syncLib.view(), candidates: syncCandidates(), master: !!masterLoad(), now: Date.now() };
+  return { cfg: { ...cfg.sync, computerNames: visibleComputerNames(), server: { url: cfg.sync.server.url, hasToken: !!cfg.sync.server.tokenEnc } }, view: syncLib.view(), candidates: syncCandidates(), master: !!masterLoad(), now: Date.now() };
 });
 ipcMain.handle('sy:pickDir', async (e) => {
   if (!fromSettings(e)) return null;
@@ -6511,7 +6702,6 @@ ipcMain.handle('sy:save', (e, d) => {
   if (!fromSettings(e) || !d || typeof d !== 'object') return { ok: false, error: 'نامعتبر' };
   const s = cfg.sync;
   if (d.dir !== undefined) { s.dir = String(d.dir || '').trim().slice(0, 500); if (s.dir) delete s.moved; }
-  if (d.provider === 'pcloud' || d.provider === 'server' || d.provider === 'usb') { s.provider = d.provider; if (s.enabled && d.enabled === undefined) s.enabled = false; }
   if (d.server && typeof d.server === 'object') {
     if (d.server.url !== undefined) s.server.url = String(d.server.url || '').trim().slice(0, 300);
     if (d.server.token) {
@@ -6519,15 +6709,19 @@ ipcMain.handle('sy:save', (e, d) => {
       s.server.tokenEnc = safeStorage.encryptString(String(d.server.token).trim().slice(0, 300)).toString('base64');
     }
   }
-  if (d.deviceName !== undefined) s.deviceName = String(d.deviceName || '').trim().slice(0, 40) || String(os.hostname() || 'PC').slice(0, 40);
+  if (d.deviceName !== undefined) {
+    // v91.1: the name of this computer is one of the list made in Spaces -> Computers
+    const want = String(d.deviceName || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (want && want !== s.deviceName && !visibleComputerNames().includes(want)) return { ok: false, error: 'این نام در فهرست کامپیوترها نیست؛ اول آن را در فضاها ← کامپیوترها بساز' };
+    s.deviceName = want || s.deviceName || String(os.hostname() || 'PC').slice(0, 40);
+  }
   if (d.interval !== undefined) s.interval = Math.max(1, Math.min(240, parseInt(d.interval, 10) || 10));
   if (d.cats && typeof d.cats === 'object') {
     for (const id of Object.keys(syncCats())) if (d.cats[id] !== undefined) s.cats[id] = !!d.cats[id];
   }
   if (d.enabled !== undefined) {
     const on = !!d.enabled;
-    if (on && s.provider === 'server' && (!s.server.url || !s.server.tokenEnc)) return { ok: false, error: 'اول آدرس و توکن سرور را وارد کن' };
-    if (on && s.provider !== 'server' && (!s.dir || !fs.existsSync(s.dir))) return { ok: false, error: s.provider === 'usb' ? 'اول فلش را وصل کن و یک پوشه از آن را انتخاب کن' : 'اول پوشهٔ pCloud را انتخاب کن (پوشه باید روی این کامپیوتر وجود داشته باشد)' };
+    if (on && (!s.dir || !fs.existsSync(s.dir))) return { ok: false, error: 'اول پوشهٔ pCloud را انتخاب کن (پوشه باید روی این کامپیوتر وجود داشته باشد)' };
     s.enabled = on;
     if (on) delete s.moved;
   }
@@ -6621,6 +6815,36 @@ ipcMain.handle('sy:reset', async (e, d) => {
     return { ok: true, ...r };
   } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
+// v91: the sync report (to send to whoever looks into a problem), saved as a file, and the clean-up of leftovers in the cloud folder
+function syncReportExtra() {
+  let host = '';
+  try { host = new URL(/^https?:/i.test(cfg.sync.server.url) ? cfg.sync.server.url : 'https://' + cfg.sync.server.url).host; } catch { /* none */ }
+  return {
+    system: [
+      'os: ' + os.type() + ' ' + os.release() + ' ' + os.arch() + ', locale ' + app.getLocale(),
+      'electron ' + process.versions.electron + ', chrome ' + process.versions.chrome + ', node ' + process.versions.node + ', packaged ' + app.isPackaged,
+      'userData: ' + app.getPath('userData') + ', running for ' + Math.round(process.uptime() / 60) + ' min',
+      'server host: ' + (host || '-')
+    ],
+    mainLog: logger.tail(60)
+  };
+}
+ipcMain.handle('sy:report', async (e) => {
+  if (!fromSettings(e)) return null;
+  try { return { ok: true, text: await syncLib.report(syncReportExtra()) }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
+});
+ipcMain.handle('sy:reportSave', async (e, text) => {
+  if (!fromSettings(e) || typeof text !== 'string' || text.length > 4e6) return { ok: false, error: 'نامعتبر' };
+  const d = new Date();
+  const stamp = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + '_' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
+  const r = await dialog.showSaveDialog(win, { title: T('ذخیرهٔ گزارش همگام‌سازی'), defaultPath: path.join(app.getPath('documents'), 'HadiBrowser-sync-log-' + stamp + '.txt'), filters: [{ name: 'Text', extensions: ['txt'] }] });
+  if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+  try { fs.writeFileSync(r.filePath, '\ufeff' + text); return { ok: true, path: r.filePath }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
+});
+ipcMain.handle('sy:cleanup', async (e) => {
+  if (!fromSettings(e)) return { ok: false, error: 'نامعتبر' };
+  try { return { ok: true, ...(await syncLib.cleanupNow()) }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
+});
 ipcMain.handle('sy:clearLog', (e) => {
   if (!fromSettings(e)) return false;
   syncLib.clearLog();
@@ -6628,6 +6852,24 @@ ipcMain.handle('sy:clearLog', (e) => {
 });
 
 ipcMain.handle('s:dataDir', (e) => (fromSettings(e) ? app.getPath('userData') : ''));
+// v91.1: how much space the whole data folder takes, and which items take most of it
+ipcMain.handle('s:dataSize', async (e) => {
+  if (!fromSettings(e)) return null;
+  const root = app.getPath('userData');
+  let list = [];
+  try { list = await fs.promises.readdir(root, { withFileTypes: true }); } catch { /* the folder is not readable */ }
+  let total = 0;
+  const parts = [];
+  for (const en of list) {
+    const p = path.join(root, en.name);
+    let size = 0;
+    try { size = en.isDirectory() ? await dirSize(p) : (await fs.promises.stat(p)).size; } catch { /* vanished */ }
+    total += size;
+    parts.push({ name: en.name, size, dir: en.isDirectory() });
+  }
+  parts.sort((a, b) => b.size - a.size);
+  return { total, parts: parts.slice(0, 8) };
+});
 ipcMain.handle('bk:openFolder', (e) => {
   if (!fromSettings(e)) return false;
   shell.openPath(app.getPath('userData'));
@@ -6687,6 +6929,51 @@ ipcMain.handle('pw:add', (e, d) => {
   if (!/^https?:/i.test(origin)) return { ok: false, error: 'آدرس سایت درست نیست' };
   const sp = d.space === 'general' || profileById(d.space) ? d.space : 'general';
   const r = pwlib.save({ space: sp, origin, user: d.user, pass: d.pass });
+  broadcast();
+  return r;
+});
+// v16: get the password file (to move it to another computer) / bring one in
+ipcMain.handle('pw:exportFile', async (e) => {
+  if (!fromSettings(e)) return { ok: false };
+  if (!pwlib.isUnlocked()) return { ok: false, error: 'هنوز رمزی ذخیره نشده است' };
+  const stamp = new Date().toISOString().slice(0, 10);
+  const r = await dialog.showSaveDialog(win, {
+    title: 'دریافت فایل رمزها',
+    defaultPath: path.join(app.getPath('documents'), `HadiBrowser-passwords-${stamp}.hbpw`),
+    filters: [{ name: 'HadiBrowser passwords', extensions: ['hbpw'] }]
+  });
+  if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+  const x = pwlib.exportCopy(r.filePath); // v28: no password; the file is AES-256 encrypted
+  return x.ok ? { ok: true, path: r.filePath } : x;
+});
+ipcMain.handle('pw:pickImport', async (e) => {
+  if (!fromSettings(e)) return null;
+  const r = await dialog.showOpenDialog(win, {
+    title: 'انتخاب فایل رمزها',
+    properties: ['openFile'],
+    filters: [
+      { name: 'HadiBrowser / Bitwarden / CSV', extensions: ['hbpw', 'csv', 'json'] },
+      { name: 'HadiBrowser passwords', extensions: ['hbpw'] },
+      { name: 'Bitwarden / CSV / JSON', extensions: ['csv', 'json'] }
+    ]
+  });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+// v21: what an import would do (nothing is changed): how many logins are new and how many are already there
+// v28: also files from other password managers (Bitwarden .json / .csv, Chrome / Edge / Firefox / LastPass .csv)
+const isForeignPw = (p) => /\.(csv|json)$/i.test(String(p));
+ipcMain.handle('pw:importPreview', (e, p, master, space) => {
+  if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
+  const ok = (id) => id === 'general' || !!profileById(id);
+  if (!pwlib.isUnlocked()) return { ok: false, error: 'رمزها هنوز باز نشده‌اند' };
+  if (isForeignPw(p)) return pwlib.importForeign(p, ok(space) ? space : 'general', true);
+  return pwlib.importFrom(p, String(master || ''), ok, true);
+});
+ipcMain.handle('pw:importFile', (e, p, master, space) => {
+  if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
+  const ok = (id) => id === 'general' || !!profileById(id);
+  const r = isForeignPw(p) ? pwlib.importForeign(p, ok(space) ? space : 'general', false) : pwlib.importFrom(p, String(master || ''), ok);
+  if (r.ok) for (const t of tabs.values()) t.view.webContents.send('pw-retry');
   broadcast();
   return r;
 });
@@ -7765,6 +8052,7 @@ app.whenReady().then(async () => {
     pull: () => (cfg.sync.provider === 'server' ? theServer().pull() : undefined),
     push: () => (cfg.sync.provider === 'server' ? theServer().push() : []),
     cats: syncCats(),
+    removedCats: SYNC_REMOVED, // v91: their files in the folder are leftovers
     onChange: () => {},
     // v73: the version + build date of this program go into every file header and every line of the sync history, so a difference between the computers is visible
     app: (() => {

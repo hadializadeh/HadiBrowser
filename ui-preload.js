@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('api', {
   openDownloads: () => ipcRenderer.send('ui:downloads'),
   upstreamMenu: () => ipcRenderer.send('ui:upstreamMenu'),
   netOpen: (rect) => ipcRenderer.send('ui:netOpen', rect),
+  sweepOpen: (rect) => ipcRenderer.send('ui:sweepOpen', rect),
   find: (text, forward, next) => ipcRenderer.send('ui:find', text, forward, next),
   cycleTab: (dir) => ipcRenderer.send('ui:cycleTab', dir),
   tabList: () => ipcRenderer.send('ui:tabList'),

@@ -114,6 +114,20 @@ function dayCounts(from, to) {
   return out;
 }
 
+// v91.1: the rows of one site (the broom popup): same host (www. does not matter) in the same Space
+const hostKey = (u) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
+const ofHost = (host, profile) => items.filter((i) => hostKey(i.url) === host && (i.profile || null) === (profile || null));
+function forHost(host, profile) {
+  return ofHost(host, profile).sort((a, b) => b.time - a.time);
+}
+function removeHost(host, profile) {
+  const gone = new Set(ofHost(host, profile));
+  if (!gone.size) return 0;
+  items = items.filter((i) => !gone.has(i));
+  flush();
+  return gone.size;
+}
+
 const count = () => items.length;
 
 // v52: sync between computers: every entry without its local number, and a replacement of the whole list
@@ -130,4 +144,4 @@ function replaceAll(list, max) {
   flush();
 }
 
-module.exports = { snapshot, replaceAll, init, add, setTitle, list, remove, clear, count, dayCounts, flush };
+module.exports = { forHost, removeHost, hostKey, snapshot, replaceAll, init, add, setTitle, list, remove, clear, count, dayCounts, flush };

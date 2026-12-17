@@ -322,10 +322,13 @@ body[data-density="comfortable"] .tab { flex-basis: 230px; max-width: 290px; pad
 /* the address bar: one wide pill with the star inside it */
 #toolbar { height: 46px; gap: 8px; padding: 0 12px; }
 #addrwrap { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
-#addrwrap #addr { width: 100%; height: 36px; border-radius: 18px; padding: 0 46px 0 16px; background: var(--addr-focus); border: 1px solid var(--x-hover); }
-#addrwrap:has(#zoom:not([hidden])) #addr { padding-right: 104px; }
+#addrwrap #addr { width: 100%; height: 36px; border-radius: 18px; padding: 0 76px 0 16px; background: var(--addr-focus); border: 1px solid var(--x-hover); }
+#addrwrap:has(#zoom:not([hidden])) #addr { padding-right: 134px; }
 #addrwrap #star { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; border-radius: 14px; }
-#addrwrap #zoom { position: absolute; right: 38px; top: 50%; transform: translateY(-50%); height: 24px; min-width: 44px; }
+#addrwrap #sweep { position: absolute; right: 36px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; border-radius: 14px; display: flex; align-items: center; justify-content: center; }
+#sweep .ico { fill: none; stroke: currentColor; }
+#sweep:disabled { opacity: .35; }
+#addrwrap #zoom { position: absolute; right: 68px; top: 50%; transform: translateY(-50%); height: 24px; min-width: 44px; }
 #toolbar #addr:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 #toolbar button { color: var(--muted); }
 #toolbar button:hover:not(:disabled) { color: var(--text); }
@@ -342,7 +345,7 @@ body[data-density="comfortable"] .tab { flex-basis: 230px; max-width: 290px; pad
 /* the address bar: a full pill, thin border, blue ring on focus */
 #addrwrap #addr { border-radius: 999px; height: 36px; background: var(--addr-focus); border: 1px solid var(--x-hover); }
 #toolbar #addr:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-#addrwrap #star, #addrwrap #zoom { border-radius: 999px; }
+#addrwrap #star, #addrwrap #sweep, #addrwrap #zoom { border-radius: 999px; }
 /* every toolbar icon is a round hover target */
 #toolbar button:not(.route):not(.zoombtn) { border-radius: 50%; }
 #navgrp button, #newtab { border-radius: 50%; }

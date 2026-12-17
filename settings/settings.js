@@ -382,7 +382,42 @@ let pf = { profiles: [], sites: [], avatars: [] };
 async function loadProfiles() {
   pf = await bapi.pfList();
   renderProfiles();
+  loadComputers();
 }
+
+// v91.1: the list of computers (names). It is saved in the sync part "computers"; Sync picks this computer's name from it.
+async function loadComputers() {
+  const r = await bapi.cnList();
+  const box = $('#cnList');
+  if (!r || !box) return;
+  box.textContent = '';
+  for (const n of r.names) {
+    const t = mk('span', 'tg' + (n === r.me ? ' on' : ''));
+    t.append(mk('span', '', n));
+    if (n === r.me) t.append(mk('small', '', '(این کامپیوتر)'));
+    const x = mk('button', 'x', '×');
+    x.type = 'button';
+    x.title = 'حذف از فهرست';
+    x.addEventListener('click', async () => {
+      if (!confirm(`«${n}» از فهرست کامپیوترها حذف شود؟`)) return;
+      const d = await bapi.cnRemove(n);
+      flash($('#cnStatus'), !!(d && d.ok), d && d.ok ? 'حذف شد' : (d && d.error) || 'حذف نشد');
+      loadComputers();
+    });
+    t.append(x);
+    box.append(t);
+  }
+  if (!r.names.length) box.append(mk('span', 'hint', 'هنوز کامپیوتری در فهرست نیست.'));
+}
+async function addComputer() {
+  const inp = $('#cnName');
+  const d = await bapi.cnAdd(inp.value);
+  flash($('#cnStatus'), !!(d && d.ok), d && d.ok ? 'اضافه شد' : (d && d.error) || 'اضافه نشد');
+  if (d && d.ok) inp.value = '';
+  loadComputers();
+}
+$('#cnAdd').addEventListener('click', addComputer);
+$('#cnName').addEventListener('keydown', (e) => { if (e.key === 'Enter') addComputer(); });
 
 // v16.2: «کلید میانبر» of a space (F5 / F12 are not offered)
 function fkeySelect(current, onChange) {
@@ -698,8 +733,20 @@ async function loadHistoryBox() {
   $('#hsOn').checked = !!s.history.enabled;
   $('#hsCount').textContent = `${s.history.count} صفحه در تاریخچه ثبت شده است.`;
 }
+async function loadDataSize() {
+  const el = $('#dataDirSize');
+  const parts = $('#dataDirParts');
+  el.textContent = '…';
+  parts.textContent = '';
+  const r = await bapi.dataSize();
+  if (!r) { el.textContent = '—'; return; }
+  el.textContent = fmtSize(r.total);
+  parts.textContent = r.parts.filter((x) => x.size > 0).map((x) => x.name + (x.dir ? '/' : '') + ' — ' + fmtSize(x.size)).join('   |   ');
+}
+$('#dataDirSizeBtn').addEventListener('click', loadDataSize);
 async function loadDataTab() {
   loadHistoryBox();
+  loadDataSize();
   $('#dataDirPath').value = (await bapi.dataDir()) || '';
   await loadProfilesForData();
   loadData();
@@ -743,7 +790,7 @@ $('#dataDirCopy').addEventListener('click', async () => {
   }
 });
 // ------------------------------------------------------------ v52: sync between computers
-const SY_ACTIONS = { send: 'ارسال به ابر', receive: 'دریافت از ابر', merge: 'ادغام', reset: 'ریست (جایگزین از ابر)', error: 'خطا' };
+const SY_ACTIONS = { run: 'اجرا', cleanup: 'پاک‌سازی ابر', send: 'ارسال به ابر', receive: 'دریافت از ابر', merge: 'ادغام', reset: 'ریست (جایگزین از ابر)', error: 'خطا' };
 const SY_NAMES = { computers: 'فهرست کامپیوترها', speeddial: 'اسپید دیال‌ها', sdpics: 'عکس اسپید دیال‌ها', general: 'تنظیمات عمومی', apps: 'برنامه‌ها', spaces: 'فضاها', passwords: 'رمزها', work: 'مدیریت پروژه‌ها', bookmarks: 'بوکمارک‌ها', permissions: 'مجوز سایت‌ها', blocker: 'مسدودسازی عناصر', vpn: 'سایت‌های VPN', servers: 'سرورهای محلی', cookies: 'کوکی‌ها و ورودها', history: 'تاریخچه', session: 'تب‌های باز', plays: 'آمار پخش پلیر', playerprefs: 'لایک و دیسلایک پلیر' };
 const syDate = (t) => (t ? new Date(t).toLocaleString('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 let syPoll = null;
@@ -781,29 +828,37 @@ function syVerCell(e) {
   if (diff || unknown) td.classList.add('bad');
   return td;
 }
+// v91.1: the name of this computer is chosen (tag select) from the list made in Spaces -> Computers
+function syRenderDevTags(c) {
+  const box = $('#syDev');
+  if (!box) return;
+  const names = c.computerNames || [];
+  const key = JSON.stringify([names, c.deviceName]);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.textContent = '';
+  const all = names.includes(c.deviceName) ? names : [c.deviceName, ...names];
+  for (const n of all) {
+    const b = mk('button', 'tg' + (n === c.deviceName ? ' on' : ''), n);
+    b.type = 'button';
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', n === c.deviceName ? 'true' : 'false');
+    b.addEventListener('click', async () => {
+      if (n === c.deviceName) return;
+      await syPersist({ deviceName: n });
+    });
+    box.append(b);
+  }
+}
 function syRender(st) {
   const c = st.cfg;
   myApp = (st.view && st.view.app) || myApp;
   syRenderComputers(c);
   $('#syOn').checked = !!c.enabled;
   $('#syMoved').hidden = !c.moved;
-  const srv = c.provider === 'server';
-  const usb = c.provider === 'usb';
-  $('#syProv').value = srv ? 'server' : usb ? 'usb' : 'pcloud';
-  $('#syServerBox').hidden = !srv;
-  $('#syPcBox').hidden = srv;
-  // v85: the third way: a flash drive (any folder on it); no pCloud program, no list of pCloud folders
-  $('#syDirH').textContent = usb ? 'پوشهٔ روی فلش‌درایو' : 'پوشهٔ pCloud';
-  $('#syUsbHint').hidden = !usb;
-  $('#syPcHint').hidden = usb;
-  $('#syCands').hidden = usb;
-  $('#syCaH').hidden = usb;
-  $('#caRows').hidden = usb;
-  $('#syDir').placeholder = usb ? 'مثلاً E:\\' : 'مثلاً P:\\ یا C:\\Users\\...\\pCloudDrive';
-  if (document.activeElement !== $('#syUrl')) $('#syUrl').value = (c.server && c.server.url) || '';
-  $('#syTok').placeholder = c.server && c.server.hasToken ? '•••••••• (ذخیره شده؛ برای تغییر، توکن جدید را بزن)' : '';
+  $('#syDir').placeholder = 'مثلاً P:\\ یا C:\\Users\\...\\pCloudDrive';
   if (document.activeElement !== $('#syDir')) $('#syDir').value = c.dir || '';
-  if (document.activeElement !== $('#syDev')) $('#syDev').value = c.deviceName || '';
+  syRenderDevTags(c);
   $('#syInt').value = String(c.interval || 10);
   if (![...$('#syInt').options].some((o) => o.value === String(c.interval))) {
     const o = mk('option', '', c.interval + ' دقیقه'); o.value = String(c.interval); $('#syInt').append(o); $('#syInt').value = String(c.interval);
@@ -849,8 +904,10 @@ function syRender(st) {
   // the history
   const body = $('#syLog');
   body.textContent = '';
-  $('#syLogEmpty').hidden = v.log.length > 0;
-  for (const e of v.log) {
+  const showRuns = $('#syShowRuns').checked;
+  const rows = v.log.filter((e) => showRuns || e.action !== 'run').slice(0, 120);
+  $('#syLogEmpty').hidden = rows.length > 0;
+  for (const e of rows) {
     const tr = mk('tr', 'sy-' + e.action);
     tr.append(mk('td', '', syDate(e.t)), mk('td', '', SY_NAMES[e.cat] || e.cat || '—'), mk('td', '', SY_ACTIONS[e.action] || e.action),
       mk('td', '', e.count !== undefined && e.count !== null ? String(e.count) : ''), mk('td', '', e.device || ''), syVerCell(e), mk('td', '', e.note || ''));
@@ -1074,7 +1131,7 @@ $('#syOn').addEventListener('change', async () => {
   if (on && r && r.ok) toast(true, 'همگام‌سازی روشن شد');
 });
 $('#syDir').addEventListener('change', () => syPersist({ dir: $('#syDir').value }));
-$('#syDev').addEventListener('change', () => syPersist({ deviceName: $('#syDev').value }));
+$('#syGoComputers').addEventListener('click', (e) => { e.preventDefault(); const b = document.querySelector('#nav button[data-tab="profiles"]'); if (b) b.click(); });
 $('#syResetSeen').addEventListener('click', async () => { await bapi.syResetSeen(); toast(true, 'انجام شد'); });
 // v74: reset this computer from the cloud (password + Secret Key; only when this program is the newest on GitHub)
 $('#rsGo').addEventListener('click', async () => {
@@ -1089,16 +1146,6 @@ $('#rsGo').addEventListener('click', async () => {
   msg.textContent = r.applied + ' بخش از ابر جایگزین شد' + (r.kept ? '، ' + r.kept + ' بخش در ابر نبود و ماند' : '') + (r.errors ? '، ' + r.errors + ' بخش خطا داد (تاریخچه را ببین)' : '') + '.';
   toast(!r.errors, r.errors ? 'ریست با خطا' : 'ریست انجام شد');
   syRefresh();
-});
-$('#syProv').addEventListener('change', () => syPersist({ provider: $('#syProv').value }));
-$('#sySrvSave').addEventListener('click', async () => {
-  const r = await syPersist({ server: { url: $('#syUrl').value, token: $('#syTok').value } });
-  if (r && r.ok) { $('#syTok').value = ''; toast(true, 'ذخیره شد'); }
-});
-$('#sySrvTest').addEventListener('click', async () => {
-  const m = $('#sySrvMsg'); m.textContent = 'در حال آزمایش…';
-  const r = await bapi.syServerTest({ url: $('#syUrl').value, token: $('#syTok').value });
-  m.textContent = r && r.ok ? 'اتصال برقرار است.' : 'اتصال نشد: ' + ((r && r.error) || '');
 });
 $('#syInt').addEventListener('change', () => syPersist({ interval: $('#syInt').value }));
 $('#syPick').addEventListener('click', async () => {
@@ -1117,6 +1164,41 @@ $('#syRun').addEventListener('click', async () => {
   $('#syRun').disabled = false;
 });
 $('#syClear').addEventListener('click', async () => { await bapi.syClearLog(); await syRefresh(); });
+$('#syShowRuns').addEventListener('change', () => syRefresh());
+// v91: the report of the sync (to send), and the clean-up of the folder
+let syRepText = '';
+async function syRepBuild() {
+  flash($('#syRepStatus'), true, 'در حال ساخت…');
+  const r = await bapi.syReport();
+  if (!r || !r.ok) { flash($('#syRepStatus'), false, (r && r.error) || 'ساخته نشد'); return false; }
+  syRepText = r.text;
+  const box = $('#syRepBox');
+  box.textContent = syRepText;
+  box.hidden = false;
+  flash($('#syRepStatus'), true, 'ساخته شد (' + syRepText.split('\n').length + ' خط)');
+  return true;
+}
+$('#syRepMake').addEventListener('click', syRepBuild);
+$('#syRepCopy').addEventListener('click', async () => {
+  if (!syRepText && !(await syRepBuild())) return;
+  try { await navigator.clipboard.writeText(syRepText); flash($('#syRepStatus'), true, 'کپی شد'); } catch { flash($('#syRepStatus'), false, 'کپی نشد؛ متن را دستی انتخاب کن یا فایل ذخیره کن'); }
+});
+$('#syRepSave').addEventListener('click', async () => {
+  if (!(await syRepBuild())) return;
+  const r = await bapi.syReportSave(syRepText);
+  if (r && r.ok) flash($('#syRepStatus'), true, 'ذخیره شد: ' + r.path);
+  else if (!r || !r.canceled) flash($('#syRepStatus'), false, (r && r.error) || 'ذخیره نشد');
+});
+$('#syRepOpen').addEventListener('click', () => bapi.logOpenDir());
+$('#syClean').addEventListener('click', async () => {
+  $('#syClean').disabled = true;
+  const r = await bapi.syCleanup();
+  $('#syClean').disabled = false;
+  if (!r || !r.ok) { flash($('#syCleanStatus'), false, (r && r.error) || 'انجام نشد'); return; }
+  if (r.skipped) flash($('#syCleanStatus'), false, r.skipped);
+  else flash($('#syCleanStatus'), true, r.removed.length ? r.removed.length + ' فایل اضافه پاک شد' : 'فایل اضافه‌ای نبود');
+  await syRefresh();
+});
 
 
 // ------------------------------------------------------------ v66: storage / cache management (like Telegram's "Storage usage")
@@ -1621,6 +1703,133 @@ async function loadPasswords() {
   const msg = (ok, t) => flash($('#pwStatusMsg'), ok, t);
   const field = (ph) => Object.assign(mk('input'), { type: 'password', placeholder: ph, autocomplete: 'off' });
 
+  // v21: pop-up before an import: new logins (will be imported) / duplicates (already saved)
+  const importPopup = (pv) =>
+    new Promise((resolve) => {
+      const back = mk('div', 'modal-back');
+      const dlg = mk('div', 'modal');
+      const line = (label, n, cls) => {
+        const r = mk('div', 'mrow ' + (cls || ''));
+        r.append(mk('span', null, label), mk('b', null, String(n)));
+        return r;
+      };
+      dlg.append(
+        mk('h3', null, 'وارد کردن رمزها'),
+        mk('p', 'hint', pv.first ? 'این فایل روی این کامپیوتر نصب می‌شود و به قفل اصلی تبدیل می‌شود.' : 'نتیجهٔ بررسی فایل (هنوز چیزی تغییر نکرده):'),
+        line('کل رمزهای داخل فایل', pv.total),
+        line('جدید — وارد می‌شود', pv.added, 'new'),
+        line('تکراری — از قبل هست (وارد نمی‌شود)', pv.duplicate, 'dup')
+      );
+      const btns = mk('div', 'row fields');
+      const ok = mk('button', 'primary', pv.added ? `وارد کن (${pv.added} رمز)` : 'بستن');
+      ok.type = 'button';
+      const no = mk('button', null, 'انصراف');
+      no.type = 'button';
+      const done = (v) => { back.remove(); resolve(v); };
+      ok.addEventListener('click', () => done(pv.added > 0 || !!pv.first));
+      no.addEventListener('click', () => done(false));
+      btns.append(ok);
+      if (pv.added) btns.append(no);
+      dlg.appendChild(btns);
+      back.appendChild(dlg);
+      document.body.appendChild(back);
+      ok.focus();
+    });
+
+  const resultPopup = (r) =>
+    new Promise((resolve) => {
+      const back = mk('div', 'modal-back');
+      const dlg = mk('div', 'modal');
+      const line = (label, n, cls) => {
+        const x = mk('div', 'mrow ' + (cls || ''));
+        x.append(mk('span', null, label), mk('b', null, String(n)));
+        return x;
+      };
+      const same = Math.max(0, (r.duplicate || 0) - (r.updated || 0));
+      dlg.append(
+        mk('h3', null, 'رمزها وارد شد'),
+        line('رمز جدید', r.added || 0, 'new'),
+        line('جایگزین شده (رمز تازه‌تر از فایل)', r.updated || 0, 'upd'),
+        line('تکراری بدون تغییر', same, 'dup'),
+        line('کل رمزهای فایل', r.total || 0),
+        ...(r.skipped ? [line('بدون آدرس وب (ردّ شد)', r.skipped, 'dup')] : [])
+      );
+      const btns = mk('div', 'row fields');
+      const ok = mk('button', 'primary', 'باشه');
+      ok.type = 'button';
+      ok.addEventListener('click', () => { back.remove(); resolve(); });
+      btns.appendChild(ok);
+      dlg.appendChild(btns);
+      back.appendChild(dlg);
+      document.body.appendChild(back);
+      ok.focus();
+    });
+
+  // v16: «دریافت فایل» — take the password file with you / bring one from another computer
+  // v28: no password: the file is AES-256 encrypted; also files of other password managers (Bitwarden .json/.csv, Chrome/Edge/Firefox CSV)
+  const transferBox = (canExport) => {
+    const box = mk('div', 'box');
+    box.append(
+      mk('h3', null, 'خروجی رمزها و ورود از مدیریت رمزهای دیگر'),
+      mk('p', 'hint', 'برای بردن رمزها به کامپیوتر دیگر «دریافت فایل رمزها» را بزن؛ نیازی به رمز نیست، فایل با AES-256 رمزنگاری می‌شود و برنامه‌های دیگر نمی‌توانند آن را بخوانند. فایل را فقط خودت نگه دار. برای وارد کردن از Bitwarden (یا Chrome، Edge، Firefox، LastPass، 1Password) در آن برنامه خروجی «.csv» یا «.json (Unencrypted)» بگیر و اینجا انتخاب کن؛ بعد از وارد کردن، آن فایل را پاک کن چون رمزها در آن خوانا هستند.')
+    );
+    const row = mk('div', 'row fields');
+    if (canExport) {
+      const ex = mk('button', 'primary', 'دریافت فایل رمزها');
+      ex.type = 'button';
+      ex.addEventListener('click', async () => {
+        const r = await bapi.pwExportFile();
+        if (r && r.canceled) return;
+        msg(!!(r && r.ok), r && r.ok ? 'فایل ذخیره شد: ' + r.path : (r && r.error) || 'ذخیره نشد');
+      });
+      row.appendChild(ex);
+    }
+    const imp = mk('button', null, 'وارد کردن رمزها (فایل HadiBrowser / Bitwarden / CSV)');
+    imp.type = 'button';
+    const spSel = mk('select');
+    for (const sp of st.spaces) spSel.append(Object.assign(mk('option'), { value: sp.id, textContent: 'فضا: ' + sp.name }));
+    spSel.hidden = true;
+    const pass = field('رمز این فایل (فایل قدیمی)');
+    pass.hidden = true;
+    const go = mk('button', 'primary', 'وارد کن');
+    go.type = 'button';
+    go.hidden = true;
+    let picked = '';
+    const foreign = () => /\.(csv|json)$/i.test(picked);
+    const run = async () => {
+      if (!picked) return;
+      // first a pop-up tells how many logins are new (will be imported) and how many are duplicates
+      const pv = await bapi.pwImportPreview(picked, pass.value, spSel.value);
+      if (!pv || !pv.ok) {
+        if (pv && pv.needPassword) { pass.hidden = false; pass.focus(); }
+        return msg(false, (pv && pv.error) || 'خواندن فایل ممکن نشد');
+      }
+      if (!(await importPopup(pv))) return msg(true, 'وارد کردن لغو شد');
+      const r = await bapi.pwImportFile(picked, pass.value, spSel.value);
+      if (!r || !r.ok) return msg(false, (r && r.error) || 'وارد نشد');
+      pass.value = '';
+      picked = '';
+      pass.hidden = go.hidden = spSel.hidden = true;
+      await resultPopup(r); // how many were new and how many replaced an existing login
+      msg(true, `وارد شد: ${r.added} رمز تازه` + (r.updated ? `، ${r.updated} به‌روز شد` : '') + (r.skipped ? ` (${r.skipped} مورد بدون آدرس وب ردّ شد)` : '') + '.');
+      loadPasswords();
+    };
+    imp.addEventListener('click', async () => {
+      const p = await bapi.pwPickImport();
+      if (!p) return;
+      picked = p;
+      go.hidden = false;
+      spSel.hidden = !foreign();
+      pass.hidden = true;
+      msg(true, foreign() ? 'فایل انتخاب شد؛ فضای مقصد را بگو و «وارد کن» را بزن.' : 'فایل انتخاب شد؛ «وارد کن» را بزن.');
+    });
+    go.addEventListener('click', run);
+    pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });
+    row.append(imp, spSel, pass, go);
+    box.appendChild(row);
+    return box;
+  };
+
   // v21.3: a calm centred card for creating / entering the master password (one field, one key icon)
   const KEY_SVG = '<svg viewBox="0 0 48 48" width="34" height="34" aria-hidden="true"><rect x="7" y="9" width="34" height="29" rx="5" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="24" cy="23.5" r="6.5" fill="none" stroke="currentColor" stroke-width="3"/><path d="M24 17v2.5M24 27.5V30M17.5 23.5H20M28 23.5h2.5M14 38v4M34 38v4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
   const lockCard = (title, sub, setup) => {
@@ -1677,6 +1886,8 @@ async function loadPasswords() {
   for (const sp of st.spaces) filter.append(Object.assign(mk('option'), { value: sp.id, textContent: sp.name }));
   bar.append(filter);
   body.appendChild(bar);
+
+  body.appendChild(transferBox(true));
 
   const countEl = mk('p', 'pwcount');
   body.appendChild(countEl);
@@ -1965,6 +2176,17 @@ async function saveWork(msgOk) {
   loadWork();
 }
 $('#workSave').addEventListener('click', () => saveWork());
+$('#workExport').addEventListener('click', async () => {
+  const r = await bapi.workExport();
+  if (!r || r.canceled) return;
+  flash($('#workIoStatus'), !!r.ok, r.ok ? `ذخیره شد (${r.count} سایت): ${r.path}` : r.error || 'ذخیره نشد');
+});
+$('#workImport').addEventListener('click', async () => {
+  const r = await bapi.workImport();
+  if (!r || r.canceled) return;
+  flash($('#workIoStatus'), !!r.ok, r.ok ? `وارد شد: ${r.added} سایت تازه (کل: ${r.total})` : r.error || 'وارد نشد');
+  if (r.ok) loadWork();
+});
 
 // ------------------------------------------------------------ v34: add a password (pop-up)
 $('#addPw').addEventListener('click', async () => {

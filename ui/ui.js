@@ -280,6 +280,7 @@ api.onState((s) => {
   $('#work').title = s.work ? 'سایت کاری است — کلیک: برداشتن از فهرست · راست‌کلیک: وظایف همه' : 'افزودن به سایت‌های کاری (راست‌کلیک: وظایف همه) — ' + (s.workCount || 0) + ' سایت کاری';
   $('#star').classList.toggle('on', !!s.bookmarked);
   $('#star').disabled = !s.bookmarkable;
+  $('#sweep').disabled = !s.bookmarkable;
   $('#star').title = s.bookmarked ? 'ویرایش بوکمارک (Ctrl+D)' : 'افزودن به بوکمارک‌ها (Ctrl+D)';
   const zb = $('#zoom');
   zb.hidden = !s.zoom || Math.abs(s.zoom - 1) < 0.005;
@@ -406,6 +407,10 @@ $('#fwd').addEventListener('click', () => api.forward());
 $('#reload').addEventListener('click', () => api.reload());
 $('#settings').addEventListener('click', () => api.openSettings());
 $('#upstream').addEventListener('click', () => api.upstreamMenu());
+$('#sweep').addEventListener('click', () => {
+  const r = $('#sweep').getBoundingClientRect();
+  api.sweepOpen({ left: Math.round(r.left), right: Math.round(r.right) });
+});
 $('#net').addEventListener('click', () => {
   const r = $('#net').getBoundingClientRect();
   api.netOpen({ left: Math.round(r.left), right: Math.round(r.right) });

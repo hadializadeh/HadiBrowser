@@ -4,19 +4,21 @@
 
 ## قرارداد کار با کاربر (هادی)
 - فارسی جواب بده. کاربر پروژه را به‌صورت zip (با پوشهٔ .git) می‌فرستد؛ zip کامل را برگردان.
-- هر ویژگی/اصلاح = نسخهٔ جدید: `package.json` version (X.0.0) + `buildinfo.json` buildDate (تاریخ روز) + یک بند **۱ تا ۲ خطی** بالای `release-notes.md`. README را بزرگ نکن (فقط خط اول).
+- هر ویژگی/اصلاح = نسخهٔ جدید: `package.json` version؛ از v91.1 هر ویرایش **۰٫۱** زیاد می‌شود (91.1.0، 91.2.0 … 91.9.0) و هر ده ویرایش نسخهٔ اصلی جدید (91.9.0 → 92.0.0). قبلاً X.0.0 بود + `buildinfo.json` buildDate (تاریخ روز) + یک بند **۱ تا ۲ خطی** بالای `release-notes.md`. README را بزرگ نکن (فقط خط اول).
 - نسخه باید حتماً عوض شود: workflow گیت‌هاب (`.github/workflows/release.yml`) فقط وقتی نسخهٔ package.json جدید باشد Release می‌سازد. Release با تگ `v<version>` در `hadializadeh/HadiBrowser`. مرجع «آخرین نسخه» همین GitHub است.
 - بعد از تغییر: `node --check` فایل‌های عوض‌شده + تست‌ها: `node tools/test-sync.js`, `tools/test-server-sync.js`, `tools/test-sync-version.js`, `tools/test-sync-reset.js`, `tools/test-netcheck.js`؛ Hadi Drive: `cd hadidrive && node test/test.js && node test/test-delete.js`.
 - خروجی فایل‌های متنی را با `cut`/`head -c` نخوان (UTF-8 فارسی می‌شکند)؛ با python بخوان.
 
 ## همگام‌سازی (sync.js، main.js بخش `syncCats`, settings/settings.js)
-- pCloud (پوشه) یا سرور خودش (serversync.js + server/HadiSyncServer). هر «بخش» یک فایل `HadiBrowser-Sync/<id>.hsync` است: gzip(JSON) → AES-256-GCM با کلیدی از پسورد + Secret Key (scrypt). بدون پسورد هیچ چیز ارسال/دریافت نمی‌شود. `key.json` نمک و مقدار بررسی کلید است.
+- فقط pCloud (پوشه) از v91.1 (سرور/فلش در UI و تنظیمات برداشته شد؛ serversync.js فقط برای تست‌ها مانده). هر «بخش» یک فایل `HadiBrowser-Sync/<id>.hsync` است: gzip(JSON) → AES-256-GCM با کلیدی از پسورد + Secret Key (scrypt). بدون پسورد هیچ چیز ارسال/دریافت نمی‌شود. `key.json` نمک و مقدار بررسی کلید است.
 - سه‌طرفه: hash محلی/ابری در `<userData>/sync-state.json`؛ فقط محلی→ارسال، فقط ابر→دریافت، هر دو→ادغام (`merge`) یا جدیدتر می‌ماند. شمارندهٔ `c` داخل مهر؛ فایل با شمارندهٔ کمتر از دیده‌شده «قدیمی» است و نادیده گرفته و نسخهٔ این کامپیوتر دوباره نوشته می‌شود (v72، خطا نیست).
 - هر بخش: `get/apply/merge/valid/count/view/keepCopy/startOnly`. `apply` همه‌جا یعنی «این را بگذار جای فعلی» (کوکی‌ها/رمزها/تاریخچه جایگزین می‌شوند). `view(data)` تعیین می‌کند چه چیزی در hash حساب شود.
 - v73: هدر فایل `app:{v,b}` (نسخه+تاریخ ساخت، بیرون از مهر، فقط برای نمایش). هر خط تاریخچه `ver/build` (این کامپیوتر) و `rver/rbuild` (نویسندهٔ فایل) دارد؛ ستون «نسخه» در تنظیمات، قرمز اگر فرق کنند. پیام «برنامهٔ نسخهٔ ... نوشته» (`oldapp`) وقتی فایل enc 2 بعد از دیدن enc 3 بیاید.
 - v73: «آخرین بار دیده شد» از فایل ضربان `dev-<id>.json` (رمزشده، هر اجرا حداکثر هر ۴ دقیقه) می‌آید، نه از بخش `computers` (آن فقط نام‌ها را همگام می‌کند و seen در hash نیست). `onDevices` در main.js فهرست را در `cfg.sync.computers` می‌گذارد.
 - v74: `resetFromCloud(password, secretKey, checkLatest)`: ابتدا `checkLatestOnGitHub` (main.js؛ API `releases/latest` مخزن؛ اگر نسخهٔ برنامه کمتر باشد یا GitHub جواب ندهد ریست انجام نمی‌شود)، بعد پسورد+Secret Key، بعد همهٔ بخش‌هایی که در ابر هستند جایگزین می‌شوند (۳ نسخهٔ پشتیبان در `sync-backup`)، بخشی که در ابر نیست دست نمی‌خورد، حافظهٔ hash/شمارنده از صفر. UI: تنظیمات ← همگام‌سازی ← «ریست این کامپیوتر از ابر» (`sy:reset`).
 - اپ نصب‌شدهٔ مستقل (portable) خودکار به‌روز نمی‌شود (`updater.js` فقط برای نسخهٔ نصب‌شده)؛ برای ریست باید دستی آخرین نسخه نصب شود.
+
+- v91: لاگ فنی هر اجرا در `<userData>/logs/sync-debug.log` (`dlog` در sync.js؛ بدون داده/کلید) و خط «اجرا» (`action:'run'`، حداکثر ۶۰) برای هر اجرای خودکار/دستی در تاریخچه؛ UI پیش‌فرض آن‌ها را پنهان می‌کند. `report(extra)` گزارش متنی می‌سازد (`sy:report`، `sy:reportSave`)؛ لاگ هر کامپیوتر رمزشده در `log-<id>.json` (حداکثر هر ۱۰ دقیقه) نوشته و در گزارش کامپیوتر دیگر خوانده می‌شود. `writeRemote` بعد از نوشتن فایل را می‌خواند (قالب/hash باید همان باشد). `noteLegacy`: اگر فایل قدیمی (enc 2) ظرف ۳۰ دقیقه ۳ بار برگشت، نام و شناسهٔ نویسنده در خطا می‌آید (علت معمول: کامپیوتر با برنامهٔ قدیمی‌تر از ۷۳ مثل «Home» که بدون heartbeat است؛ باید آن برنامه به‌روز شود). `cleanupCloud` فایل‌های `SYNC_REMOVED`، نسخه‌های تکراری `.hsync`، `.tmp` قدیمی و dev/log کامپیوترهای ۹۰ روز ندیده را پاک می‌کند (پشتیبان در `sync-backup/cloud-removed`؛ نه در حالت سرور). تست: `tools/test-sync-v91.js`؛ تست‌هایی که فایل‌ها را می‌شمارند باید `dev-` و `log-` را نادیده بگیرند.
 
 ## گرفتاری‌های شناخته‌شده
 - فایل‌های `dev-*.json` هم روی pCloud/سرور آپلود می‌شوند (NAME_RE در serversync.js اجازه می‌دهد). تست‌هایی که تعداد فایل را می‌شمارند باید `dev-` را نادیده بگیرند.
@@ -47,3 +49,10 @@
 - دیسلایک: `load_track` / `play` / `toggle` / `goBack` / `go` / `restoreLast` همه رد می‌کنند. لایک: شمارندهٔ `sinceLike` (هر بار آهنگ موزیک خودکار بارگذاری شود +۱، لایک‌شده → ۰)؛ در `go(1)` اگر `sinceLike>=every-1` یکی از لایک‌های همان استخر (scope خواننده/جستجو) انتخاب می‌شود (`injected`). بعد از آن «بعدی» از جای قبلی لیست (`anchorId`) ادامه می‌دهد.
 - ترتیب (شافل خاموش): `PR.set.order` = folder (پیش‌فرض قبلی) / new (تاریخ فایل، `mtc`) / title / search (رتبهٔ ارتباط با متن جستجو؛ بدون جستجو الفبایی) / artist. فقط موزیک؛ پادکست مثل قبل (دکمهٔ «جدید به قدیم» فقط در تب پادکست ماند). `sortMusic` هم برای لیست و هم برای `pool_` (پخش بعدی/قبلی) استفاده می‌شود. پیش‌فرض `every`=۱۰ (۰ = خاموش).
 
+
+## v91.1 (فقط pCloud، کامپیوترها، جارو)
+- همگام‌سازی فقط `provider:'pcloud'` است: `mergeCfg` هر مقدار دیگر را به pcloud برمی‌گرداند (همگام‌سازی خاموش + پیام «پوشه معتبر نیست»)؛ `sy:save` دیگر provider/server نمی‌پذیرد. کدهای server/usb (serversync.js، شاخه‌های `provider==='server'` در main/sync) فقط برای تست‌ها مانده و مرده‌اند.
+- فهرست کامپیوترها: `cfg.computerNames = [{n,t,d}]` (d=حذف‌شده؛ تازه‌ترین `t` برنده). UI: فضاها ← «کامپیوترها» (`cn:list/add/remove`)، بخش sync `computers` فیلد `names` هم دارد (union)، و `deviceName` در `sy:save` فقط از همین فهرست پذیرفته می‌شود. بار اول از نام این کامپیوتر + کامپیوترهای شناخته‌شده پر می‌شود (t=1).
+- جارو: `ui:sweepOpen` → پاپ‌آپ `sweep/` (مثل netpop؛ `sweep-preload.js`). `sweepInfo` فقط نام کوکی‌ها، تعداد/نام کلیدهای Storage و حجم (`navigator.storage.estimate`) را از تب فعال می‌خواند و هیچ مقدار و رمزی نشان نمی‌دهد. `sweep:clear`: کوکی‌های سایت (دامنهٔ دقیق یا `.domain` برای زیردامنه)، `ses.clearData({origins})` (در نبودش `clearStorageData`)، ردیف‌های تاریخچهٔ همان هاست در همان فضا (`history.forHost/removeHost`)، سپس بارگذاری دوبارهٔ تب. رمزهای ذخیره‌شده دست نمی‌خورد. پاک‌کردن تاریخچه همگام نمی‌شود (مثل `hs:delete`): کامپیوتر دیگر می‌تواند آن را برگرداند.
+- رمزها: `pw:exportFile/pickImport/importPreview/importFile` از v59 برگردانده شد (فایل `.hbpw` بدون رمز؛ ورود از Bitwarden/Chrome CSV). مدیریت پروژه: دکمه‌های `work:export/import` در UI. حجم پوشهٔ داده: `s:dataSize`.
+- Json Parser (`jsonparser/index.html`) کاملاً انگلیسی و LTR است؛ ترجمه نمی‌شود.

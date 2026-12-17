@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fa" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
 <title>Json Parser</title>
@@ -29,8 +29,7 @@ button.ghost:hover { background: var(--line); }
 #snip .ln { color: var(--muted); }
 main { flex: 1; display: flex; direction: ltr; gap: 10px; padding: 8px 12px 12px; min-height: 0; }
 .pane { flex: 0 0 calc(50% - 5px); width: calc(50% - 5px); max-width: calc(50% - 5px); min-width: 0; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-/* the headings and messages stay right-to-left */
-.pane h2 { direction: rtl; font-size: 12px; margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--line); color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.pane h2 { font-size: 12px; margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--line); color: var(--muted); display: flex; align-items: center; gap: 6px; }
 .pane h2 .sp { flex: 1; }
 .pane.bad { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad); }
 .pane.ok { border-color: var(--ok); }
@@ -38,7 +37,7 @@ main { flex: 1; display: flex; direction: ltr; gap: 10px; padding: 8px 12px 12px
 #src { flex: 1; min-width: 0; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: 12.5px/1.6 Consolas, "Courier New", monospace; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; overflow-x: hidden; overflow-y: auto; direction: ltr; text-align: left; tab-size: 2; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 #src:focus, #src:focus-visible { outline: 0; box-shadow: none; }
 #tree { flex: 1; overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; word-break: break-all; scrollbar-width: thin; scrollbar-color: var(--line) transparent; padding: 8px 10px; direction: ltr; text-align: left; font: 12.5px/1.6 Consolas, "Courier New", monospace; }
-#tree .empty { color: var(--muted); font-family: inherit; direction: rtl; text-align: center; padding: 30px 6px; }
+#tree .empty { color: var(--muted); font-family: inherit; text-align: center; padding: 30px 6px; }
 .n { padding-left: 16px; }
 .t { cursor: pointer; display: inline-block; width: 14px; margin-left: -16px; color: var(--muted); user-select: none; }
 .k { color: var(--key); } .s { color: var(--str); word-break: break-all; } .u { color: var(--num); } .b { color: var(--bool); } .z { color: var(--null); } .m { color: var(--muted); }
@@ -49,16 +48,16 @@ main { flex: 1; display: flex; direction: ltr; gap: 10px; padding: 8px 12px 12px
 <body>
 <header>
   <h1>Json Parser</h1>
-  <button id="bFmt" title="مرتب‌سازی با فاصله‌گذاری (فقط وقتی JSON درست باشد)">مرتب کردن</button>
-  <button id="bMin" class="ghost" title="فشرده کردن در یک خط">فشرده</button>
-  <button id="bCopy" class="ghost">کپی</button>
+  <button id="bFmt" title="Pretty-print with indentation (only when the JSON is valid)">Format</button>
+  <button id="bMin" class="ghost" title="Compact into a single line">Minify</button>
+  <button id="bCopy" class="ghost">Copy</button>
   <button id="bPaste" class="ghost">Paste</button>
-  <button id="bClear" class="ghost">پاک کردن</button>
+  <button id="bClear" class="ghost">Clear</button>
   <span class="sp"></span>
-  <button id="bExp" class="ghost">باز کردن همه</button>
-  <button id="bCol" class="ghost">بستن همه</button>
+  <button id="bExp" class="ghost">Expand all</button>
+  <button id="bCol" class="ghost">Collapse all</button>
 </header>
-<div id="status"><span>JSON را در کادر بگذار تا بررسی شود</span></div>
+<div id="status"><span>Paste JSON in the box to validate it</span></div>
 <pre id="snip" hidden></pre>
 <main>
   <section class="pane" id="pIn">
@@ -66,11 +65,11 @@ main { flex: 1; display: flex; direction: ltr; gap: 10px; padding: 8px 12px 12px
     <div class="ed"><textarea id="src" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder='{ "name": "value" }'></textarea></div>
   </section>
   <section class="pane" id="pTree">
-    <h2>نمایش درختی</h2>
-    <div id="tree"><div class="empty">نتیجه اینجا دیده می‌شود</div></div>
+    <h2>Tree view</h2>
+    <div id="tree"><div class="empty">The result appears here</div></div>
   </section>
 </main>
-<div class="hint">همه‌چیز روی همین کامپیوتر بررسی می‌شود؛ هیچ داده‌ای به اینترنت فرستاده نمی‌شود.</div>
+<div class="hint">Everything is checked on this computer; no data is sent to the internet.</div>
 <script>
 (function () {
   'use strict';
@@ -159,21 +158,21 @@ main { flex: 1; display: flex; direction: ltr; gap: 10px; padding: 8px 12px 12px
     if (pos < 0) pos = 0;
     pos = Math.min(pos, text.length);
     const lc = lineCol(text, pos);
-    return { pos, line: lc.line, col: lc.col, raw: msg, fa: persian(msg, text, pos) };
+    return { pos, line: lc.line, col: lc.col, raw: msg, text: explain(msg, text, pos) };
   }
-  function persian(msg, text, pos) {
+  function explain(msg, text, pos) {
     const ch = pos < text.length ? text[pos] : '';
-    const shown = ch === '\n' ? '(خط جدید)' : ch === ' ' ? '(فاصله)' : '«' + ch + '»';
-    if (/end of (json|data)|unexpected end/i.test(msg) || pos >= text.length) return 'JSON ناقص است؛ پایان متن زود رسید (احتمالاً ] یا } یا " بسته نشده)';
-    if (/after property value|expected ',' or/i.test(msg)) return 'بعد از یک مقدار باید «,» یا بستن } / ] بیاید، ولی ' + shown + ' آمده است';
-    if (/after array element/i.test(msg)) return 'بعد از عضو آرایه باید «,» یا ] بیاید، ولی ' + shown + ' آمده است';
-    if (/expected property name|property name/i.test(msg)) return 'نام کلید باید داخل "" باشد (یا ویرگول اضافه قبل از } است)؛ در این نقطه ' + shown + ' آمده است';
-    if (/after property name|expected ':'/i.test(msg)) return 'بعد از نام کلید باید «:» بیاید، ولی ' + shown + ' آمده است';
-    if (/non-whitespace|after json/i.test(msg)) return 'بعد از پایان JSON چیز اضافه‌ای هست: ' + shown;
-    if (/unterminated string|bad control|control character/i.test(msg)) return 'رشته درست بسته نشده یا کاراکتر کنترلی داخل آن است';
-    if (/bad escaped|escape/i.test(msg)) return 'در رشته، \\ درست استفاده نشده';
-    if (/number/i.test(msg)) return 'عدد درست نیست: ' + shown;
-    return 'کاراکتر نامعتبر ' + shown;
+    const shown = ch === '\n' ? '(new line)' : ch === ' ' ? '(space)' : '«' + ch + '»';
+    if (/end of (json|data)|unexpected end/i.test(msg) || pos >= text.length) return 'The JSON is incomplete: the text ended too early (a ] or } or " is probably not closed)';
+    if (/after property value|expected ',' or/i.test(msg)) return 'After a value there must be "," or a closing } / ], but ' + shown + ' was found';
+    if (/after array element/i.test(msg)) return 'After an array element there must be "," or ], but ' + shown + ' was found';
+    if (/expected property name|property name/i.test(msg)) return 'A key name must be inside "" (or there is an extra comma before }); at this point ' + shown + ' was found';
+    if (/after property name|expected ':'/i.test(msg)) return 'After a key name there must be ":", but ' + shown + ' was found';
+    if (/non-whitespace|after json/i.test(msg)) return 'There is extra content after the end of the JSON: ' + shown;
+    if (/unterminated string|bad control|control character/i.test(msg)) return 'The string is not closed properly, or it contains a control character';
+    if (/bad escaped|escape/i.test(msg)) return 'Invalid use of \\ inside a string';
+    if (/number/i.test(msg)) return 'Invalid number: ' + shown;
+    return 'Invalid character ' + shown;
   }
 
   function showSnippet(text, info) {
@@ -184,7 +183,7 @@ main { flex: 1; display: flex; direction: ltr; gap: 10px; padding: 8px 12px 12px
     const line = lines[li] || '';
     const c = Math.max(0, info.col - 1);
     const from = Math.max(0, c - 60), to = Math.min(line.length, c + 60);
-    snip.append(el('span', 'ln', 'خط ' + info.line + ' ستون ' + info.col + ':  '),
+    snip.append(el('span', 'ln', 'Line ' + info.line + ', column ' + info.col + ':  '),
       (from > 0 ? '…' : '') + line.slice(from, c));
     const bad = line.slice(c, c + 1) || '⏎';
     snip.appendChild(el('mark', '', bad));
@@ -217,7 +216,7 @@ main { flex: 1; display: flex; direction: ltr; gap: 10px; padding: 8px 12px 12px
     const head = el('span');
     if (keyEl) head.append(...keyEl);
     head.append(el('span', 'm', o));
-    const sum = el('span', 'm', ' ' + count + (arr ? ' عضو' : ' کلید') + ' ' + c + (isLast ? '' : ','));
+    const sum = el('span', 'm', ' ' + count + (arr ? (count === 1 ? ' item' : ' items') : (count === 1 ? ' key' : ' keys')) + ' ' + c + (isLast ? '' : ','));
     const body = el('div');
     let built = false;
     const fill = () => {
@@ -259,7 +258,7 @@ main { flex: 1; display: flex; direction: ltr; gap: 10px; padding: 8px 12px 12px
   // ---------------------------------------------------------------- check
   function check() {
     const text = src.value;
-    $('#size').textContent = text.length ? text.length.toLocaleString('en') + ' کاراکتر' : '';
+    $('#size').textContent = text.length ? text.length.toLocaleString('en') + ' characters' : '';
     snip.hidden = true;
     errPos = -1;
     $('#pIn').className = 'pane';
@@ -267,16 +266,16 @@ main { flex: 1; display: flex; direction: ltr; gap: 10px; padding: 8px 12px 12px
     if (!text.trim()) {
       status.className = '';
       status.textContent = '';
-      status.append(el('span', '', 'JSON را در کادر بگذار تا بررسی شود'));
-      tree.appendChild(el('div', 'empty', 'نتیجه اینجا دیده می‌شود'));
+      status.append(el('span', '', 'Paste JSON in the box to validate it'));
+      tree.appendChild(el('div', 'empty', 'The result appears here'));
       return;
     }
     try {
       const v = JSON.parse(text);
       status.className = 'ok';
       status.textContent = '';
-      const kind = Array.isArray(v) ? 'آرایه با ' + v.length + ' عضو' : v !== null && typeof v === 'object' ? 'شیء با ' + Object.keys(v).length + ' کلید' : 'مقدار ساده';
-      status.append(el('b', '', '✔ JSON درست است'), el('span', '', kind));
+      const kind = Array.isArray(v) ? 'Array with ' + v.length + ' items' : v !== null && typeof v === 'object' ? 'Object with ' + Object.keys(v).length + ' keys' : 'Simple value';
+      status.append(el('b', '', '✔ Valid JSON'), el('span', '', kind));
       $('#pIn').className = 'pane ok';
       nodeCount = 0;
       tree.appendChild(node(null, v, true, true, 0));
@@ -285,12 +284,12 @@ main { flex: 1; display: flex; direction: ltr; gap: 10px; padding: 8px 12px 12px
       errPos = info.pos;
       status.className = 'bad';
       status.textContent = '';
-      const go = el('button', 'ghost', 'رفتن به خطا');
+      const go = el('button', 'ghost', 'Go to error');
       go.addEventListener('click', goToError);
-      status.append(el('b', '', '✘ خطا در خط ' + info.line + '، ستون ' + info.col), el('span', '', info.fa), el('span', 'raw', info.raw), go);
+      status.append(el('b', '', '✘ Error at line ' + info.line + ', column ' + info.col), el('span', '', info.text), el('span', 'raw', info.raw), go);
       $('#pIn').className = 'pane bad';
       showSnippet(text, info);
-      tree.appendChild(el('div', 'empty', 'تا وقتی JSON خطا دارد، درخت ساخته نمی‌شود'));
+      tree.appendChild(el('div', 'empty', 'The tree is not built while the JSON has an error'));
     }
   }
   function goToError() {

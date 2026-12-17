@@ -290,6 +290,9 @@ if (location.protocol === 'file:') {
     getAbout: call('s:about'),
     // v52: sync between computers
     syState: call('sy:state'),
+    cnList: call('cn:list'),
+    cnAdd: call('cn:add'),
+    cnRemove: call('cn:remove'),
     sySave: call('sy:save'),
     syPickDir: call('sy:pickDir'),
     syServerTest: call('sy:serverTest'),
@@ -301,6 +304,9 @@ if (location.protocol === 'file:') {
     netHistoryClear: call('net:historyClear'),
     syRun: call('sy:run'),
     syClearLog: call('sy:clearLog'),
+    syReport: call('sy:report'),
+    syReportSave: call('sy:reportSave'),
+    syCleanup: call('sy:cleanup'),
     syProtSet: call('sy:protSet'),
     syProtJoin: call('sy:protJoin'),
     syProtForget: call('sy:protForget'),
@@ -351,6 +357,7 @@ if (location.protocol === 'file:') {
     // settings: data folder
     bkOpenFolder: call('bk:openFolder'),
     dataDir: call('s:dataDir'),
+    dataSize: call('s:dataSize'),
     // settings: password manager
     pwStatus: call('pw:status'),
     pwSetup: call('pw:setup'),
@@ -362,6 +369,10 @@ if (location.protocol === 'file:') {
     pwCopy: call('pw:copy'),
     pwDelete: call('pw:delete'),
     pwAdd: call('pw:add'),
+    pwExportFile: call('pw:exportFile'),
+    pwPickImport: call('pw:pickImport'),
+    pwImportFile: call('pw:importFile'),
+    pwImportPreview: call('pw:importPreview'),
     pwSetOffer: call('pw:setOffer'),
     pwClearNever: call('pw:clearNever'),
     // settings: servers (log), proxy servers, permissions, downloads, Downloader

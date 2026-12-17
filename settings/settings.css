@@ -954,3 +954,13 @@ details.adv > summary { cursor: pointer; color: var(--muted); font-size: 12.5px;
 #ncLog td.nc-warn { color: #b7791f; font-weight: 600; }
 #ncLog td.nc-bad { color: #cf4338; font-weight: 600; }
 #ncSites { min-height: 110px; }
+
+/* v91.1: tag select (the computer list; this computer's name in Sync) */
+.tagsel { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; align-items: center; }
+.tagsel .tg { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; background: var(--card); color: inherit; font: inherit; cursor: default; }
+.tagsel button.tg { cursor: pointer; }
+.tagsel button.tg:hover { border-color: var(--accent); }
+.tagsel .tg.on { border-color: var(--accent); background: var(--accent); color: #fff; }
+.tagsel .tg .x { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; opacity: .7; }
+.tagsel .tg .x:hover { opacity: 1; }
+.tagsel .tg small { opacity: .8; font-size: 11px; }
