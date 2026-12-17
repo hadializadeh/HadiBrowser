@@ -802,7 +802,16 @@ function syRenderComputers(c) {
   const box = $('#syComputers');
   if (!box) return;
   box.textContent = '';
-  const rows = [{ id: c.deviceId, name: c.deviceName, me: true, seen: 0 }, ...(c.computers || []).map((x) => ({ ...x, me: false }))];
+  // one row per computer: an entry with this computer's name (an old id of it) is not another computer; the same name twice = one
+  const norm = (n) => String(n || '').trim().toLowerCase();
+  const others = new Map();
+  for (const x of c.computers || []) {
+    const k = norm(x.name) || x.id;
+    if (!k || (c.deviceName && k === norm(c.deviceName))) continue;
+    const ex = others.get(k);
+    if (!ex || (x.seen || 0) > (ex.seen || 0)) others.set(k, x);
+  }
+  const rows = [{ id: c.deviceId, name: c.deviceName, me: true, seen: 0 }, ...[...others.values()].map((x) => ({ ...x, me: false }))];
   for (const r of rows) {
     const d = mk('div', 'syc' + (r.me ? ' me' : ''));
     const vr = r.me ? { v: myApp.v, b: myApp.b } : { v: r.ver || '', b: r.build || '' };
@@ -1133,20 +1142,6 @@ $('#syOn').addEventListener('change', async () => {
 $('#syDir').addEventListener('change', () => syPersist({ dir: $('#syDir').value }));
 $('#syGoComputers').addEventListener('click', (e) => { e.preventDefault(); const b = document.querySelector('#nav button[data-tab="profiles"]'); if (b) b.click(); });
 $('#syResetSeen').addEventListener('click', async () => { await bapi.syResetSeen(); toast(true, 'انجام شد'); });
-// v74: reset this computer from the cloud (password + Secret Key; only when this program is the newest on GitHub)
-$('#rsGo').addEventListener('click', async () => {
-  const msg = $('#rsMsg'); const btn = $('#rsGo');
-  if (!$('#rsPw').value || !$('#rsSk').value.trim()) { msg.textContent = 'پسورد و Secret Key را بزن'; return; }
-  if (!confirm('اطلاعات همگام‌شدهٔ این کامپیوتر با نسخهٔ ابر جایگزین می‌شود و هرچه فقط اینجا بوده از بین می‌رود. ادامه بدهم؟')) return;
-  btn.disabled = true; msg.textContent = 'در حال بررسی نسخه و خواندن از ابر…';
-  let r;
-  try { r = await bapi.syReset({ password: $('#rsPw').value, secretKey: $('#rsSk').value }); } finally { btn.disabled = false; }
-  if (!r || !r.ok) { msg.textContent = (r && r.error) || 'انجام نشد'; toast(false, 'ریست انجام نشد'); return; }
-  $('#rsPw').value = ''; $('#rsSk').value = '';
-  msg.textContent = r.applied + ' بخش از ابر جایگزین شد' + (r.kept ? '، ' + r.kept + ' بخش در ابر نبود و ماند' : '') + (r.errors ? '، ' + r.errors + ' بخش خطا داد (تاریخچه را ببین)' : '') + '.';
-  toast(!r.errors, r.errors ? 'ریست با خطا' : 'ریست انجام شد');
-  syRefresh();
-});
 $('#syInt').addEventListener('change', () => syPersist({ interval: $('#syInt').value }));
 $('#syPick').addEventListener('click', async () => {
   const p = await bapi.syPickDir();
@@ -1366,6 +1361,18 @@ async function loadPermissions() {
     out.appendChild(row);
   }
 }
+$('#permExport').addEventListener('click', async () => {
+  const r = await bapi.pmExport();
+  if (!r || r.canceled) return;
+  flash($('#permStatus'), !!r.ok, r.ok ? `${r.count} پاسخ ذخیره شد` : (r.error || 'ذخیره نشد'));
+});
+$('#permImport').addEventListener('click', async () => {
+  const r = await bapi.pmImport();
+  if (!r || r.canceled) return;
+  if (!r.ok) return flash($('#permStatus'), false, r.error || 'ورود نشد');
+  flash($('#permStatus'), true, `${r.added} جدید، ${r.updated} به‌روز` + (r.general ? `، ${r.general} فضای ناموجود → عمومی` : '') + (r.skipped ? `، ${r.skipped} نامعتبر` : ''));
+  loadPermissions();
+});
 $('#permClear').addEventListener('click', async () => {
   if (!confirm('همهٔ پاسخ‌های ذخیره‌شده پاک شوند؟')) return;
   await bapi.pmClear();
@@ -1935,7 +1942,17 @@ async function loadPasswords() {
         await bapi.pwDelete(e.id);
         renderList();
       });
-      top.append(site, user, sp, pass, show, copy, del);
+      const mv = mk('select', 'pwmove');
+      mv.title = 'جابه‌جایی به فضای دیگر';
+      mv.append(Object.assign(mk('option'), { value: '', textContent: 'جابه‌جایی…' }));
+      for (const x of st.spaces) if (x.id !== e.space) mv.append(Object.assign(mk('option'), { value: x.id, textContent: '← ' + x.name }));
+      mv.addEventListener('change', async () => {
+        if (!mv.value) return;
+        const r = await bapi.pwMove(e.id, mv.value);
+        msg(!!(r && r.ok), r && r.ok ? (r.merged ? 'در آن فضا همین رمز بود؛ تازه‌تر نگه داشته شد' : 'جابه‌جا شد') : (r && r.error) || 'جابه‌جا نشد');
+        renderList();
+      });
+      top.append(site, user, sp, pass, show, copy, mv, del);
       row.appendChild(top);
       listBox.appendChild(row);
     }

@@ -267,13 +267,6 @@
     </section>
 
     <section id="tab-profiles" class="panel" hidden>
-      <div class="panel-actions"><button id="addPf" type="button" class="primary">+ فضای جدید</button></div>
-      <h2>فضاها</h2>
-      <p class="hint">هر فضا یک محیط جدا با کوکی، نشست، Storage و رمزهای خودش است و تب‌های خودش را دارد؛ مثلاً برای یک سایت می‌توانی سه فضا بسازی: «مدیریت»، «ادمین» و «کاربر» و هر کدام را همزمان با اکانت خودش باز داشته باشی. فضای «عمومی» همیشه هست و بقیهٔ سایت‌ها و برنامه‌های بالای صفحه در آن‌اند. در ستون سمت چپ مرورگر روی هر فضا کلیک کن تا تب‌هایش باز شوند؛ راست‌کلیک منوی بیشتری دارد.</p>
-
-      <div id="pfList"></div>
-      <div class="status" id="pfStatus"></div>
-
       <div class="box" id="cnBox">
         <h3>کامپیوترها</h3>
         <p class="hint">فهرست کامپیوترهایی که مرورگر را رویشان داری (مثلاً «خانه»، «محل کار»). فهرست همراه همگام‌سازی به همهٔ کامپیوترها می‌رسد. در بخش همگام‌سازی، نام هر کامپیوتر از همین فهرست انتخاب می‌شود.</p>
@@ -284,6 +277,13 @@
         </div>
         <div class="status" id="cnStatus"></div>
       </div>
+
+      <div class="panel-actions"><button id="addPf" type="button" class="primary">+ فضای جدید</button></div>
+      <h2>فضاها</h2>
+      <p class="hint">هر فضا یک محیط جدا با کوکی، نشست، Storage و رمزهای خودش است و تب‌های خودش را دارد؛ مثلاً برای یک سایت می‌توانی سه فضا بسازی: «مدیریت»، «ادمین» و «کاربر» و هر کدام را همزمان با اکانت خودش باز داشته باشی. فضای «عمومی» همیشه هست و بقیهٔ سایت‌ها و برنامه‌های بالای صفحه در آن‌اند. در ستون سمت چپ مرورگر روی هر فضا کلیک کن تا تب‌هایش باز شوند؛ راست‌کلیک منوی بیشتری دارد.</p>
+
+      <div id="pfList"></div>
+      <div class="status" id="pfStatus"></div>
     </section>
 
     <section id="tab-passwords" class="panel wide" hidden>
@@ -327,6 +327,8 @@
       <h3>پاسخ‌های ذخیره‌شده</h3>
       <div id="permList"></div>
       <div class="actions">
+        <button id="permExport" type="button">خروجی گرفتن</button>
+        <button id="permImport" type="button">ورود از فایل</button>
         <button id="permClear" type="button" class="danger">پاک کردن همهٔ پاسخ‌ها</button>
       </div>
       <p class="hint">دوربین و میکروفون روی ویندوز باید در Settings > Privacy هم برای برنامه‌های دسکتاپ روشن باشند. موقعیت مکانی در Electron به سرویس Location ویندوز وابسته است و ممکن است در بعضی سایت‌ها کار نکند. اشتراک‌گذاری صفحه (Screen share) هنوز پشتیبانی نمی‌شود.</p>
@@ -478,17 +480,6 @@
         <h3>رمز و Secret Key (برای همگام‌سازی و Hadi Drive)</h3>
         <p class="hint">فایل‌های ابری با کلیدی رمز می‌شوند که از <b>پسورد خودت</b> و یک <b>Secret Key</b> ساخته می‌شود (AES-256-GCM با scrypt). بدون این دو، فایل‌های داخل pCloud و تلگرام بی‌معنی‌اند. <b>همین یک پسورد و Secret Key، هم همگام‌سازی و هم Hadi Drive را باز می‌کند.</b> روی هر کامپیوتر یک بار می‌زنی و روی همان کامپیوتر (رمزشده با ویندوز) ذخیره می‌شود؛ بعد از آن دوباره نمی‌پرسد. همهٔ کامپیوترها باید به نسخهٔ ۵۸ یا بالاتر به‌روز باشند.</p>
         <div id="spRow"></div>
-      </div>
-
-      <div class="box">
-        <h3>ریست این کامپیوتر از ابر</h3>
-        <p class="hint">برای کامپیوتری که همگام‌سازی‌اش خراب شده: اطلاعات همگام‌شدهٔ این کامپیوتر (تنظیمات، رمزها، بوکمارک‌ها، کوکی‌ها، تاریخچه، تب‌ها و ...) با آنچه در pCloud / سرور هست <b>جایگزین</b> می‌شود و همگام‌سازی از صفر شروع می‌کند. هرچه فقط روی این کامپیوتر بوده و در ابر نیست از بین می‌رود (از هر بخش ۳ نسخهٔ پشتیبان در <span dir="ltr">sync-backup</span> می‌ماند). بخشی که در ابر نباشد دست نمی‌خورد. فقط وقتی انجام می‌شود که این برنامه آخرین نسخهٔ GitHub باشد، و پسورد و Secret Key را بزنی.</p>
-        <div class="kvrow">
-          <input id="rsPw" type="password" placeholder="پسورد" autocomplete="off">
-          <input id="rsSk" type="text" dir="ltr" placeholder="Secret Key" autocomplete="off" spellcheck="false">
-          <button id="rsGo" type="button" class="danger">ریست و خواندن از صفر</button>
-        </div>
-        <div class="hint" id="rsMsg"></div>
       </div>
 
       <div class="box">

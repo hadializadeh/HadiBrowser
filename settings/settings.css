@@ -964,3 +964,8 @@ details.adv > summary { cursor: pointer; color: var(--muted); font-size: 12.5px;
 .tagsel .tg .x { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; opacity: .7; }
 .tagsel .tg .x:hover { opacity: 1; }
 .tagsel .tg small { opacity: .8; font-size: 11px; }
+
+/* v91.2: the computers box sits above the Spaces */
+#cnBox { margin: 0 0 22px; }
+#cnBox h3 { margin-top: 0; }
+.pwmove { max-width: 130px; }

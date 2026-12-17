@@ -247,6 +247,41 @@ function remove(id) {
   if (entries.length !== n) persist();
   return entries.length !== n;
 }
+// v91.2: move one login to another Space. If the target Space already has the same site + user, the newer password stays and the moved one is dropped.
+function move(id, space) {
+  if (!key) return { ok: false, error: 'locked' };
+  const e = get(id);
+  if (!e) return { ok: false, error: 'not-found' };
+  const sp = spaceKey(space);
+  if (e.space === sp) return { ok: true, same: true };
+  const ex = entries.find((x) => x !== e && x.space === sp && x.origin === e.origin && x.user === e.user);
+  if (ex) {
+    if ((e.updated || 0) > (ex.updated || 0)) { ex.pass = e.pass; ex.updated = e.updated; }
+    ex.used = Math.max(ex.used || 0, e.used || 0);
+    entries = entries.filter((x) => x !== e);
+    persist();
+    return { ok: true, merged: true };
+  }
+  e.space = sp;
+  persist();
+  return { ok: true };
+}
+// v91.2: logins of a Space that does not exist on this computer go to the general Space (same site + user there: the newer one stays)
+function adoptOrphans(spaceExists) {
+  if (!key) return 0;
+  let n = 0;
+  for (const e of [...entries]) {
+    if (e.space === 'general' || spaceExists(e.space)) continue;
+    const ex = entries.find((x) => x !== e && x.space === 'general' && x.origin === e.origin && x.user === e.user);
+    if (ex) {
+      if ((e.updated || 0) > (ex.updated || 0)) { ex.pass = e.pass; ex.updated = e.updated; }
+      entries = entries.filter((x) => x !== e);
+    } else e.space = 'general';
+    n++;
+  }
+  if (n) persist();
+  return n;
+}
 // when a Space is deleted its logins go with it
 function removeSpace(space) {
   if (!key) return;
@@ -258,10 +293,10 @@ function removeSpace(space) {
 
 // ---- moving the passwords to another computer
 // v28: no password: the file is AES-256 encrypted (see buildPortable)
-function exportCopy(dest) {
+function exportCopy(dest, nameOf) {
   if (!key) return { ok: false, error: 'رمزها هنوز باز نشده‌اند' };
   try {
-    fs.writeFileSync(dest, buildPortable(entries));
+    fs.writeFileSync(dest, buildPortable(nameOf ? entries.map((e) => ({ ...e, spaceName: e.space === 'general' ? '' : String(nameOf(e.space) || '') })) : entries));
     return { ok: true };
   } catch (e) {
     return { ok: false, error: 'نوشتن فایل ممکن نشد: ' + e.message };
@@ -303,7 +338,7 @@ function adopt() {
 }
 
 // merge the logins of another file into the unlocked one (same Space + site + user = the newer one wins)
-function importFrom(p, master, spaceOk, dry) {
+function importFrom(p, master, spaceOk, dry, byName) {
   if (!key) return { ok: false, error: 'اول قفل را باز کن' };
   const r = readExternal(p, master);
   if (!r.ok) return r;
@@ -313,7 +348,13 @@ function importFrom(p, master, spaceOk, dry) {
   const seen = new Set();
   for (const e of r.entries) {
     if (!e || !e.origin || !e.pass) continue;
-    const sp = spaceOk(e.space) ? spaceKey(e.space) : 'general';
+    // v91.2: Space ids are random on every computer, so the file also carries the Space name; a Space that does not exist here -> general
+    let sp = 'general';
+    if (e.space && e.space !== 'general') {
+      const n = typeof e.spaceName === 'string' && e.spaceName && byName ? byName(e.spaceName) : null;
+      if (n) sp = spaceKey(n);
+      else if (spaceOk(e.space)) sp = spaceKey(e.space);
+    }
     const user = clip(e.user, 300);
     const ex = entries.find((x) => x.space === sp && x.origin === e.origin && x.user === user);
     const k = sp + '|' + e.origin + '|' + user;
@@ -495,4 +536,4 @@ function replaceAll(list) {
   return true;
 }
 
-module.exports = { snapshot, replaceAll, exportCopy, readExternal, adopt, importFrom, importForeign, parseForeign, init, exists, isUnlocked, needsMaster, lock, setup, unlock, save, forSite, find, list, get, touch, remove, removeSpace, spaceKey };
+module.exports = { snapshot, replaceAll, exportCopy, readExternal, adopt, importFrom, importForeign, parseForeign, init, exists, isUnlocked, needsMaster, lock, setup, unlock, save, forSite, find, list, get, touch, remove, move, adoptOrphans, removeSpace, spaceKey };

@@ -5274,6 +5274,60 @@ ipcMain.handle('pm:clear', (e) => {
   return true;
 });
 
+// v91.2: export / import of the remembered site answers. A Space id is random on every computer, so the file carries the Space NAME
+// ("" = general); on import a name that does not exist here goes to the general Space.
+ipcMain.handle('pm:export', async (e) => {
+  if (!fromSettings(e)) return null;
+  const stamp = new Date().toISOString().slice(0, 10);
+  const r = await dialog.showSaveDialog(win, {
+    title: 'ذخیرهٔ مجوز سایت‌ها',
+    defaultPath: path.join(app.getPath('documents'), `HadiBrowser-permissions-${stamp}.json`),
+    filters: [{ name: 'JSON', extensions: ['json'] }]
+  });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  const payload = {
+    app: 'HadiBrowser',
+    kind: 'site-permissions',
+    version: app.getVersion(),
+    date: new Date().toISOString(),
+    policy: { ...cfg.permPolicy },
+    permissions: cfg.permissions.map((p) => ({ space: profileById(p.profile) ? profileById(p.profile).name : '', origin: p.origin, kind: p.kind, decision: p.decision }))
+  };
+  try {
+    fs.writeFileSync(r.filePath, JSON.stringify(payload, null, 2), 'utf8');
+  } catch (err) {
+    return { error: String(err.message) };
+  }
+  return { ok: true, path: r.filePath, count: payload.permissions.length };
+});
+ipcMain.handle('pm:import', async (e) => {
+  if (!fromSettings(e)) return null;
+  const r = await dialog.showOpenDialog(win, { title: 'انتخاب فایل مجوز سایت‌ها', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8').replace(/^\uFEFF/, ''));
+  } catch (err) {
+    return { error: 'فایل خوانده نشد' };
+  }
+  if (!data || typeof data !== 'object' || data.kind !== 'site-permissions' || !Array.isArray(data.permissions)) return { error: 'این فایل مجوز سایت‌ها نیست' };
+  let added = 0, updated = 0, general = 0, skipped = 0;
+  for (const x of data.permissions.slice(0, 5000)) {
+    if (!x || typeof x.origin !== 'string' || !permissions.KINDS.includes(x.kind) || !['allow', 'deny'].includes(x.decision) || !/^(https?:\/\/[^\s/]+|file:\/\/)$/.test(x.origin)) { skipped++; continue; }
+    const name = typeof x.space === 'string' ? x.space.trim() : '';
+    const prof = name ? cfg.profiles.find((p) => p.name === name) : null;
+    if (name && !prof) general++;
+    const profile = prof ? prof.id : null;
+    const ex = cfg.permissions.find((p) => p.profile === profile && p.origin === x.origin && p.kind === x.kind);
+    if (ex) { if (ex.decision !== x.decision) { ex.decision = x.decision; updated++; } } else { cfg.permissions.push({ profile, origin: x.origin, kind: x.kind, decision: x.decision }); added++; }
+  }
+  if (data.policy && typeof data.policy === 'object') {
+    for (const k of permissions.KINDS) if (['ask', 'block', 'allow'].includes(data.policy[k])) cfg.permPolicy[k] = data.policy[k];
+  }
+  writeCfg();
+  return { ok: true, added, updated, general, skipped };
+});
+
 // ---- history (history page + settings)
 const fromHistory = (e) => isHistoryUrl(e.sender.getURL()) || isSettingsUrl(e.sender.getURL());
 const profileBrief = (id) => {
@@ -6242,14 +6296,23 @@ function syncCatsAll() {
       label: 'رمزها',
       hint: 'رمزهای ذخیره‌شده (در فایل ابری رمز می‌شوند)',
       keepCopy: true,
-      get: () => pwlib.snapshot(),
+      // v91.2: a Space id is random on every computer, so a login also travels with the Space NAME; here the name finds the local Space
+      // (same name = same Space), and a Space that does not exist on this computer -> the general Space
+      get: () => { const l = pwlib.snapshot(); return l && l.map((e) => ({ ...e, spaceName: e.space === 'general' ? '' : (profileById(e.space) ? profileById(e.space).name : '') })); },
       apply: (list) => {
-        pwlib.replaceAll(list);
+        const local = (e) => {
+          if (!e || !e.space || e.space === 'general') return 'general';
+          const byN = typeof e.spaceName === 'string' && e.spaceName ? cfg.profiles.find((p) => p.name === e.spaceName) : null;
+          if (byN) return byN.id;
+          return profileById(e.space) ? e.space : 'general';
+        };
+        pwlib.replaceAll(sArr(list).map((e) => ({ ...e, space: local(e) })));
       },
       merge: (l, r) => {
         const map = new Map();
+        const sk = (e) => (e.spaceName ? 'n:' + String(e.spaceName).trim().toLowerCase() : pwlib.spaceKey(e.space));
         for (const e of [...sArr(l), ...sArr(r)]) {
-          const k = pwlib.spaceKey(e.space) + '|' + e.origin + '|' + e.user;
+          const k = sk(e) + '|' + e.origin + '|' + e.user;
           const o = map.get(k);
           if (!o || (e.updated || 0) > (o.updated || 0)) map.set(k, e);
         }
@@ -6783,38 +6846,7 @@ ipcMain.handle('sy:masterShow', (e) => {
 });
 // v74: the reset of this computer from the cloud needs the newest program (the one on GitHub is the reference): old code is exactly what makes a
 // computer wrong. Nothing is reset when GitHub can not be asked.
-const GH_REPO = 'hadializadeh/HadiBrowser';
-const verParts = (v) => String(v || '').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
-function verCmp(a, b) {
-  const x = verParts(a); const y = verParts(b);
-  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0 ? -1 : 1; }
-  return 0;
-}
-async function checkLatestOnGitHub() {
-  let tag = '';
-  try {
-    const f = electronNet && electronNet.fetch ? electronNet.fetch.bind(electronNet) : fetch;
-    const res = await f('https://api.github.com/repos/' + GH_REPO + '/releases/latest', { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HadiBrowser' }, signal: AbortSignal.timeout(12000) });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    tag = String(((await res.json()) || {}).tag_name || '');
-    if (!tag) throw new Error('no release');
-  } catch (err) {
-    throw new Error('آخرین نسخهٔ برنامه از GitHub پرسیده نشد (' + String((err && err.message) || err).slice(0, 80) + ')؛ بدون این بررسی ریست انجام نمی‌شود. اینترنت (یا فیلترشکن) را بررسی کن');
-  }
-  const latest = tag.replace(/^v/i, '').replace(/(\.0)+$/, '');
-  const mine = String(app.getVersion()).replace(/(\.0)+$/, '');
-  if (verCmp(mine, latest) < 0) throw new Error('نسخهٔ این برنامه ' + mine + ' است ولی آخرین نسخه در GitHub ' + latest + ' است؛ اول برنامه را به‌روز کن (تنظیمات ← درباره)، بعد ریست را بزن');
-}
-ipcMain.handle('sy:reset', async (e, d) => {
-  if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
-  try {
-    const pw = String(d.password || '');
-    const sk = String(d.secretKey || '').trim();
-    const r = await syncLib.resetFromCloud(pw, sk, checkLatestOnGitHub);
-    masterSave(pw, sk);
-    return { ok: true, ...r };
-  } catch (err) { return { ok: false, error: err.message || String(err) }; }
-});
+// v91.2: «reset this computer from the cloud» was removed (UI and IPC)
 // v91: the sync report (to send to whoever looks into a problem), saved as a file, and the clean-up of leftovers in the cloud folder
 function syncReportExtra() {
   let host = '';
@@ -6918,6 +6950,13 @@ ipcMain.handle('pw:delete', (e, id) => {
   broadcast();
   return r;
 });
+ipcMain.handle('pw:move', (e, id, space) => { // v91.2: move a login to another Space
+  if (!fromSettings(e) || !pwlib.isUnlocked()) return { ok: false, error: 'قفل رمزها بسته است' };
+  if (space !== 'general' && !profileById(space)) return { ok: false, error: 'فضا پیدا نشد' };
+  const r = pwlib.move(String(id), space);
+  broadcast();
+  return r;
+});
 ipcMain.handle('pw:add', (e, d) => {
   if (!fromSettings(e) || !d || !pwlib.isUnlocked()) return { ok: false, error: 'قفل رمزها بسته است' };
   let origin = '';
@@ -6943,7 +6982,7 @@ ipcMain.handle('pw:exportFile', async (e) => {
     filters: [{ name: 'HadiBrowser passwords', extensions: ['hbpw'] }]
   });
   if (r.canceled || !r.filePath) return { ok: false, canceled: true };
-  const x = pwlib.exportCopy(r.filePath); // v28: no password; the file is AES-256 encrypted
+  const x = pwlib.exportCopy(r.filePath, (id) => (profileById(id) ? profileById(id).name : '')); // v28: no password; the file is AES-256 encrypted
   return x.ok ? { ok: true, path: r.filePath } : x;
 });
 ipcMain.handle('pw:pickImport', async (e) => {
@@ -6962,17 +7001,18 @@ ipcMain.handle('pw:pickImport', async (e) => {
 // v21: what an import would do (nothing is changed): how many logins are new and how many are already there
 // v28: also files from other password managers (Bitwarden .json / .csv, Chrome / Edge / Firefox / LastPass .csv)
 const isForeignPw = (p) => /\.(csv|json)$/i.test(String(p));
+const byName = (n) => { const p = cfg.profiles.find((x) => x.name === n); return p ? p.id : null; }; // v91.2: a Space of that name on this computer
 ipcMain.handle('pw:importPreview', (e, p, master, space) => {
   if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
   const ok = (id) => id === 'general' || !!profileById(id);
   if (!pwlib.isUnlocked()) return { ok: false, error: 'رمزها هنوز باز نشده‌اند' };
   if (isForeignPw(p)) return pwlib.importForeign(p, ok(space) ? space : 'general', true);
-  return pwlib.importFrom(p, String(master || ''), ok, true);
+  return pwlib.importFrom(p, String(master || ''), ok, true, byName);
 });
 ipcMain.handle('pw:importFile', (e, p, master, space) => {
   if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
   const ok = (id) => id === 'general' || !!profileById(id);
-  const r = isForeignPw(p) ? pwlib.importForeign(p, ok(space) ? space : 'general', false) : pwlib.importFrom(p, String(master || ''), ok);
+  const r = isForeignPw(p) ? pwlib.importForeign(p, ok(space) ? space : 'general', false) : pwlib.importFrom(p, String(master || ''), ok, false, byName);
   if (r.ok) for (const t of tabs.values()) t.view.webContents.send('pw-retry');
   broadcast();
   return r;
@@ -8044,6 +8084,7 @@ app.whenReady().then(async () => {
   registerPlayerProtocol(session.defaultSession); // the Player runs in the general space
   history.init(app.getPath('userData'), cfg.sync.deviceId);
   pwlib.init(app.getPath('userData'), safeStorage); // v27: no master password; the key is protected by Windows
+  try { pwlib.adoptOrphans((id) => !!profileById(id)); } catch { /* the next start tries again */ } // v91.2
   fs.mkdirSync(syncMirrorDir(), { recursive: true });
   syncLib.init({
     userData: app.getPath('userData'),
