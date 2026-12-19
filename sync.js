@@ -176,7 +176,7 @@ function readRemote(id) {
     throw new Error('فایل همگام‌سازی خوانده نشد (شاید هنوز کامل دانلود نشده)');
   }
   if (!j || j.format !== FORMAT || j.cat !== id) throw new Error('فایل همگام‌سازی معتبر نیست');
-  return { hash: j.hash, updated: j.updated || 0, device: j.device || {}, app: cleanApp(j.app), raw: j };
+  return { hash: j.hash, updated: j.updated || 0, app: cleanApp(j.app), raw: j };
 }
 function writeRemote(id, data, hash) {
   const c = getCfg();
@@ -189,7 +189,7 @@ function writeRemote(id, data, hash) {
   } catch { /* no file / not readable: the counter of this computer is used */ }
   const cnt = seen + 1;
   const now = Date.now();
-  const body = JSON.stringify({ format: FORMAT, v: 1, cat: id, hash, updated: Date.now(), device: { id: c.deviceId, name: c.deviceName }, app: appInfo, ...seal(data, id, { c: cnt, t: now, h: hash }) });
+  const body = JSON.stringify({ format: FORMAT, v: 1, cat: id, hash, updated: Date.now(), app: appInfo, ...seal(data, id, { c: cnt, t: now, h: hash }) });
   fs.mkdirSync(remoteDir(), { recursive: true });
   const f = remoteFile(id);
   try {
@@ -373,12 +373,12 @@ function loadBase(id) {
 function log(cat, action, note, extra) {
   const c = getCfg();
   // ver = this computer's program; rver = the program that wrote the file that was read (receive / merge / errors about a file)
-  state.log.push({ t: Date.now(), cat, action, note: note || '', device: (extra && extra.device) || c.deviceName || '', devId: extra && extra.devId ? String(extra.devId).slice(0, 40) : undefined, count: extra && extra.count !== undefined ? extra.count : undefined, ver: appInfo.v, build: appInfo.b, rver: extra && extra.rapp ? extra.rapp.v : undefined, rbuild: extra && extra.rapp ? extra.rapp.b : undefined });
+  state.log.push({ t: Date.now(), cat, action, note: note || '', count: extra && extra.count !== undefined ? extra.count : undefined, ver: appInfo.v, build: appInfo.b, rver: extra && extra.rapp ? extra.rapp.v : undefined, rbuild: extra && extra.rapp ? extra.rapp.b : undefined });
   if (action === 'run') {
     let n = 0;
     for (let i = state.log.length - 1; i >= 0; i--) if (state.log[i].action === 'run' && ++n > RUN_LINES_MAX) state.log.splice(i, 1);
   }
-  dlog(action === 'error' ? 'error' : 'info', 'history ' + action + (cat ? ' ' + cat : ''), { note: note || '', count: extra && extra.count, device: extra && extra.device, devId: extra && extra.devId, rver: extra && extra.rapp ? extra.rapp.v : undefined });
+  dlog(action === 'error' ? 'error' : 'info', 'history ' + action + (cat ? ' ' + cat : ''), { note: note || '', count: extra && extra.count, rver: extra && extra.rapp ? extra.rapp.v : undefined });
 }
 
 // v91: an old-format file that keeps coming back right after this computer converted it = another computer (an old program) or the cloud drive
@@ -387,13 +387,8 @@ function noteLegacy(id, remote) {
   const now = Date.now();
   const arr = (legacyHits[id] = (legacyHits[id] || []).filter((t) => now - t < 30 * 60 * 1000));
   arr.push(now);
-  const me = getCfg().deviceId;
-  const wid = remote.device && remote.device.id;
-  const wname = (remote.device && remote.device.name) || '؟';
   if (arr.length < 3) return;
-  loopWarn[id] = wid && wid === me
-    ? 'فایل «' + id + '» با قالب قدیمی و با شناسهٔ همین کامپیوتر بارها برگشت؛ یعنی pCloud (یا پوشه) نسخهٔ قدیمی را دوباره می‌آورد. pCloud را ببند و باز کن و فایل‌های قدیمی/نسخه‌های اضافی را از پوشه پاک کن (دکمهٔ «پاک‌سازی فایل‌های اضافه»)'
-    : 'فایل «' + id + '» را کامپیوتر «' + wname + '» (شناسه ' + (wid || '؟') + '، نسخهٔ ' + verText(remote.app) + ') با قالب قدیمی بارها دوباره می‌نویسد. برنامه را روی آن کامپیوتر به آخرین نسخه به‌روز کن؛ تا آن موقع این پیام تکرار می‌شود';
+  loopWarn[id] = 'فایل «' + id + '» با قالب قدیمی بارها دوباره نوشته می‌شود (نسخهٔ برنامهٔ نویسنده: ' + verText(remote.app) + '). یا pCloud (یا پوشه) نسخهٔ قدیمی را برمی‌گرداند، یا برنامه روی جای دیگری قدیمی است؛ pCloud را ببند و باز کن، فایل‌های قدیمی/نسخه‌های اضافی را از پوشه پاک کن و برنامه را همه‌جا به آخرین نسخه به‌روز کن';
 }
 
 // ---- one part
@@ -405,7 +400,7 @@ async function syncCat(id, phase) {
   const lh = hashOf(id, local);
   const remote = readRemote(id);
   detail = { lh: h8(lh), st: h8(st.local) + '/' + h8(st.remote), maxC: st.maxC || 0, pending: !!st.pending };
-  if (remote) Object.assign(detail, { rh: h8(remote.hash), enc: remote.raw.enc || 1, wdev: remote.device && remote.device.name, wid: remote.device && remote.device.id, wver: (remote.app && remote.app.v) || '', wbuild: (remote.app && remote.app.b) || '', upd: fmtT(remote.updated) });
+  if (remote) Object.assign(detail, { rh: h8(remote.hash), enc: remote.raw.enc || 1, wver: (remote.app && remote.app.v) || '', wbuild: (remote.app && remote.app.b) || '', upd: fmtT(remote.updated) });
   const info = (d) => (c.count ? c.count(d) : undefined);
   const settle = (l, r, data) => {
     st.local = l;
@@ -444,7 +439,7 @@ async function syncCat(id, phase) {
     log(id, 'send', '', { count: info(local) });
     return 'send';
   }
-  const dev = { device: remote.device && remote.device.name, devId: remote.device && remote.device.id, rapp: remote.app };
+  const dev = { rapp: remote.app };
   if (localChanged && !remoteChanged) {
     writeRemote(id, local, lh);
     settle(lh, lh, local);
@@ -679,7 +674,7 @@ function writeRunLog(force) {
   if (!(prot.mode === 'protected' && keyV2)) return;
   const now = Date.now();
   if (!force && now - lastRunLogAt < 10 * 60 * 1000) return;
-  const lines = state.log.slice(-150).map((e) => ({ t: e.t, cat: e.cat, a: e.action, n: String(e.note || '').slice(0, 300), c: e.count, d: e.device, dv: e.devId, v: e.ver, rv: e.rver }));
+  const lines = state.log.slice(-150).map((e) => ({ t: e.t, cat: e.cat, a: e.action, n: String(e.note || '').slice(0, 300), c: e.count, v: e.ver, rv: e.rver }));
   const cat = 'log-' + c.deviceId;
   const payload = { id: c.deviceId, name: c.deviceName, t: now, ver: appInfo.v, build: appInfo.b, lastRun: state.lastRun, lastOk: state.lastOk, lastError: state.lastError, lines, debug: debugTail(60).map((l) => l.slice(0, 400)) };
   const body = JSON.stringify({ format: FORMAT, v: 1, cat, updated: now, app: appInfo, ...seal(payload, cat, { c: 0, t: now, h: '' }) });
@@ -766,24 +761,21 @@ async function report(extra) {
         let counter = '-';
         if (keyV2) { try { const o = open(j, cat); counter = o.c; opens = 'ok'; } catch (e) { opens = 'FAIL ' + String((e && e.message) || e).slice(0, 50); } }
         const a = cleanApp(j.app);
-        row = row.concat(['enc ' + (j.enc || 1), ((j.device && j.device.name) || '-') + ' / ' + ((j.device && j.device.id) || '-'), a.v ? a.v + ' (' + a.b + ')' : '?', counter, opens]);
+        row = row.concat(['enc ' + (j.enc || 1), a.v ? a.v + ' (' + a.b + ')' : '?', counter, opens]);
       } catch (e) { row.push('NOT JSON: ' + String((e && e.message) || e).slice(0, 50)); }
     }
     add(row.join(' | '));
   }
   add('');
-  add('--- computers (as this computer knows them) ---');
-  for (const x of c.computers || []) add((x.name || '?') + ' / ' + x.id + ' | program ' + (x.ver || '? (older than 73, or no heartbeat file)') + (x.build ? ' (' + x.build + ')' : '') + ' | last seen ' + fmtT(x.seen));
-  add('');
   add('--- history (last 80 lines, newest last) ---');
-  for (const e of state.log.slice(-80)) add(fmtT(e.t), '|', e.cat || '-', '|', e.action, '|', e.count !== undefined ? e.count : '', '|', e.device || '', e.devId ? '/' + e.devId : '', '| writer program', e.rver === undefined ? '-' : e.rver || '?', '-> this', e.ver || '?', '|', e.note || '');
+  for (const e of state.log.slice(-80)) add(fmtT(e.t), '|', e.cat || '-', '|', e.action, '|', e.count !== undefined ? e.count : '', '| writer program', e.rver === undefined ? '-' : e.rver || '?', '-> this', e.ver || '?', '|', e.note || '');
   for (const o of readOtherLogs()) {
     add('');
     if (o.error) { add('--- log of computer ' + o.id + ': not readable: ' + o.error + ' ---'); continue; }
     const d = o.data;
     add('--- log of computer "' + (d.name || '?') + '" (' + o.id + ') program ' + (d.ver || '?') + ' written ' + fmtT(d.t) + '; lastRun ' + fmtT(d.lastRun) + ' lastOk ' + fmtT(d.lastOk) + ' ---');
     add('lastError:', d.lastError || '-');
-    for (const e of (d.lines || []).slice(-60)) add(fmtT(e.t), '|', e.cat || '-', '|', e.a, '|', e.c !== undefined ? e.c : '', '|', e.d || '', e.dv ? '/' + e.dv : '', '| writer program', e.rv === undefined ? '-' : e.rv || '?', '|', e.n || '');
+    for (const e of (d.lines || []).slice(-60)) add(fmtT(e.t), '|', e.cat || '-', '|', e.a, '|', e.c !== undefined ? e.c : '', '| writer program', e.rv === undefined ? '-' : e.rv || '?', '|', e.n || '');
     add('debug lines of that computer:');
     for (const l of d.debug || []) add('  ' + l);
   }
@@ -995,7 +987,7 @@ async function resetFromCloud(password, secretKey, checkLatest) {
         st.remote = remote.hash;
         st.maxC = o.c || 0;
         out.applied++;
-        log(id, 'reset', 'نسخهٔ ابر جای اطلاعات این کامپیوتر آمد', { device: remote.device && remote.device.name, rapp: remote.app, count: c.count ? c.count(o.data) : undefined });
+        log(id, 'reset', 'نسخهٔ ابر جای اطلاعات این کامپیوتر آمد', { rapp: remote.app, count: c.count ? c.count(o.data) : undefined });
       } catch (e) {
         out.errors++;
         delete state.cats[id];

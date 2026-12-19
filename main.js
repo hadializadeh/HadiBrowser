@@ -28,7 +28,6 @@ const blocker = require('./blocker');
 const vault = require('./vault');
 const datejalali = require('./datejalali');
 const pwlib = require('./passwords');
-const cookieport = require('./cookieport'); // v91.3: manual cookie export/import (per Space, chosen sites only)
 const translateEn = require('./i18n/core').make(require('./i18n/en.js'));
 let uiLang = 'fa'; // 'fa' (default) | 'en'; mirrors cfg.language
 const T = (s) => (uiLang === 'en' ? translateEn(s) : s);
@@ -4800,104 +4799,6 @@ ipcMain.handle('d:clear', async (e, kind, profileId) => {
   return true;
 });
 
-// ---- v91.3: manual cookie export/import ("دریافت فایل کوکی‌ها" next to d:overview's site list in the data tab).
-// Separate from the automatic pCloud cookie sync (main.js's "cookies" syncCat): a one-off, on-demand copy of the
-// chosen sites' cookies from one Space, for the times the automatic sync is slow or did not land. No password:
-// AES-256 file like the portable passwords copy (passwords.js) — only HadiBrowser can open it; the file itself is a
-// live login session, so it is told apart from a plain settings file (never auto-uploaded, never put in the cloud).
-// v91.5: the site checklist, grouped by registrable domain (not by each exact cookie domain — Google alone sets
-// cookies on several, and ticking only one of them used to leave the real sign-in cookie behind on export).
-ipcMain.handle('ck:listSites', async (e, profileId) => {
-  if (!fromSettings(e)) return null;
-  if (profileId && !profileById(profileId)) return { ok: false, error: 'فضا پیدا نشد' };
-  const all = await sesArg(profileId).cookies.get({});
-  const map = new Map();
-  for (const c of all) {
-    const site = cookieport.registrableDomain(cookieDomain(c));
-    if (!site) continue;
-    let g = map.get(site);
-    if (!g) map.set(site, (g = { site, count: 0 }));
-    g.count++;
-  }
-  return { ok: true, sites: [...map.values()].sort((a, b) => b.count - a.count || a.site.localeCompare(b.site)) };
-});
-ipcMain.handle('ck:exportFile', async (e, profileId, sites) => {
-  if (!fromSettings(e)) return null;
-  const list = [...new Set(sArr(sites).map((s) => cookieport.siteOf(s)).filter(Boolean))];
-  if (!list.length) return { ok: false, error: 'هیچ سایتی انتخاب نشده' };
-  if (profileId && !profileById(profileId)) return { ok: false, error: 'فضا پیدا نشد' };
-  const ses = sesArg(profileId);
-  const all = await ses.cookies.get({});
-  const cookies = cookieport.pick(all, list);
-  if (!cookies.length) return { ok: false, error: 'برای این سایت‌ها در این فضا کوکی‌ای پیدا نشد (وارد سایت شده‌ای؟)' };
-  const spaceName = profileId ? (profileById(profileId) ? profileById(profileId).name : '') : 'پیش‌فرض';
-  const stamp = new Date().toISOString().slice(0, 10);
-  const r = await dialog.showSaveDialog(win, {
-    title: 'دریافت فایل کوکی‌ها',
-    defaultPath: path.join(app.getPath('documents'), `HadiBrowser-cookies-${stamp}.hbck`),
-    filters: [{ name: 'HadiBrowser cookies', extensions: ['hbck'] }]
-  });
-  if (r.canceled || !r.filePath) return { ok: false, canceled: true };
-  try {
-    cookieport.buildFile(r.filePath, { appVersion: app.getVersion(), spaceName, sites: list, cookies });
-  } catch (err) {
-    return { ok: false, error: 'ذخیره نشد: ' + err.message };
-  }
-  return { ok: true, path: r.filePath, count: cookies.length, sites: list };
-});
-ipcMain.handle('ck:pickImport', async (e) => {
-  if (!fromSettings(e)) return null;
-  const r = await dialog.showOpenDialog(win, {
-    title: 'انتخاب فایل کوکی‌ها',
-    properties: ['openFile'],
-    filters: [{ name: 'HadiBrowser cookies', extensions: ['hbck'] }]
-  });
-  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
-});
-// what an import would do (nothing is changed yet): which Space/sites the file is for and how many cookies it holds
-ipcMain.handle('ck:importPreview', (e, p) => {
-  if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
-  const r = cookieport.readFile(p);
-  if (!r.ok) return r;
-  return { ok: true, spaceName: r.spaceName, sites: r.sites, count: r.cookies.length, date: r.date, appVersion: r.appVersion };
-});
-ipcMain.handle('ck:importFile', async (e, p, profileId, keepFresher) => {
-  if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
-  if (profileId && !profileById(profileId)) return { ok: false, error: 'فضا پیدا نشد' };
-  const r = cookieport.readFile(p);
-  if (!r.ok) return r;
-  const ses = await ensureSession(profileId || null);
-  // v91.4: merge, don't blindly overwrite — a cookie already in the destination can be a newer sign-in than the
-  // file's; only the cookies the file actually carries are touched, everything else in the Space is left alone
-  // (unlike the automatic sync's "cookies" category, which replaces a whole Space's cookies at once).
-  const before = keepFresher === false ? [] : await ses.cookies.get({});
-  const existingKey = new Map(before.map((c) => [[c.name, cookieDomain(c), c.path || '/'].join('|'), c]));
-  let n = 0, kept = 0;
-  for (const c of r.cookies) {
-    const key = [c.name, cookieDomain(c), c.path || '/'].join('|');
-    if (keepFresher !== false && cookieport.existingWins(existingKey.get(key), c)) { kept++; continue; }
-    try {
-      await ses.cookies.set(cookieSetDetails(c, true));
-      n++;
-    } catch {
-      /* the engine rejected this one cookie; the rest still go in */
-    }
-  }
-  await flushAll();
-  // v91.5: a tab that is already open and showing the old "not logged in" page does not notice a cookie change by
-  // itself — the server is only asked again on the next navigation. Reload every open tab of this Space that is on
-  // one of the imported sites, so the login is visible right away instead of looking like the import "didn't work".
-  for (const t of tabs.values()) {
-    const sameSpace = profileId ? t.profile === profileId : !t.profile;
-    if (!sameSpace) continue;
-    let host = '';
-    try { host = hostOf(t.view.webContents.getURL()); } catch { /* no URL yet */ }
-    if (host && cookieport.matches(host, r.sites)) t.view.webContents.reload();
-    else t.view.webContents.send('pw-retry'); // still worth a password-form retry even off-site
-  }
-  return { ok: true, count: n, kept, total: r.cookies.length, sites: r.sites, spaceName: r.spaceName };
-});
-
 // ---- profiles (settings page)
 const cleanStartUrls = (v) =>
   (Array.isArray(v) ? v : String(v || '').split(/\r?\n/))
@@ -6927,10 +6828,6 @@ ipcMain.handle('sy:reportSave', async (e, text) => {
   const r = await dialog.showSaveDialog(win, { title: T('ذخیرهٔ گزارش همگام‌سازی'), defaultPath: path.join(app.getPath('documents'), 'HadiBrowser-sync-log-' + stamp + '.txt'), filters: [{ name: 'Text', extensions: ['txt'] }] });
   if (r.canceled || !r.filePath) return { ok: false, canceled: true };
   try { fs.writeFileSync(r.filePath, '\ufeff' + text); return { ok: true, path: r.filePath }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
-});
-ipcMain.handle('sy:cleanup', async (e) => {
-  if (!fromSettings(e)) return { ok: false, error: 'نامعتبر' };
-  try { return { ok: true, ...(await syncLib.cleanupNow()) }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
 ipcMain.handle('sy:clearLog', (e) => {
   if (!fromSettings(e)) return false;

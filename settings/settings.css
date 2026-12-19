@@ -965,18 +965,4 @@ details.adv > summary { cursor: pointer; color: var(--muted); font-size: 12.5px;
 .tagsel .tg .x:hover { opacity: 1; }
 .tagsel .tg small { opacity: .8; font-size: 11px; }
 
-/* v91.2: the computers box sits above the Spaces */
-#cnBox { margin: 0 0 22px; }
-#cnBox h3 { margin-top: 0; }
 .pwmove { max-width: 130px; }
-
-/* v91.5: cookie export's searchable site picker — a search box + a scrollable list of .tagsel-style toggle pills,
-   with a row of pills above it for what is currently picked (so filtering the list doesn't hide the selection) */
-.ck-combo { margin: 10px 0; }
-#ckSiteSearch { width: 100%; max-width: 360px; }
-.ck-chips:empty { display: none; }
-.ck-chips { margin: 8px 0; }
-.ck-combo-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-card); padding: 10px; margin-top: 8px; }
-.ck-combo-list .tg { cursor: pointer; }
-.ck-combo-list .tg small { margin-inline-start: 4px; }
-.ck-empty { color: var(--muted); font-size: 13px; padding: 4px 2px; }
