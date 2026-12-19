@@ -6045,6 +6045,12 @@ async function syncAfterCfg(proxyToo) {
   applyTheme();
   if (proxyToo) await applyProxy();
   broadcast();
+  // v92: an open Settings page keeps showing the old lists (and would save them back over what sync just took): tell it
+  for (const wc of allWebContents.getAllWebContents()) {
+    try {
+      if (!wc.isDestroyed() && /settings\.html/.test(wc.getURL())) wc.send('cfg:synced');
+    } catch { /* closed */ }
+  }
 }
 
 // ================================================================ v54: speed dials per COMPUTER, pictures shared by all computers

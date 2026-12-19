@@ -150,7 +150,7 @@ function openTab(name) {
   if (name === 'permissions') loadPermissions();
   if (name === 'bookmarks') loadBookmarksTab();
   if (name === 'blocker') loadBlocker();
-  if (name === 'vpn') loadUpstreams();
+  if (name === 'vpn') { loadUpstreams(); refreshVpnLists(); }
   if (name === 'servers') loadServers();
   if (name === 'work') loadWork();
   if (name === 'data') loadDataTab();
@@ -334,6 +334,18 @@ $('#test').addEventListener('click', async () => {
   out.textContent = ok ? 'متصل شد (V2rayN روشن است)' : 'اتصال برقرار نشد؛ V2rayN و پورت را بررسی کن';
 });
 
+// v92: the two site lists follow what sync brought in. Not while the person has typed something that is not saved yet.
+let vpnDirty = false;
+['#proxySites', '#directSites'].forEach((q) => $(q).addEventListener('input', () => { vpnDirty = true; }));
+async function refreshVpnLists() {
+  if (vpnDirty) return;
+  const s = await bapi.getSettings();
+  if (!s || !s.proxy || vpnDirty) return;
+  $('#proxySites').value = s.proxy.proxySites.join('\n');
+  $('#directSites').value = s.proxy.directSites.join('\n');
+}
+if (bapi.onCfgSynced) bapi.onCfgSynced(() => { refreshVpnLists(); });
+
 const vpnPayload = () => ({
   proxy: {
     mode: radio('mode').value,
@@ -356,6 +368,7 @@ $('#saveVpn').addEventListener('click', async () => {
   const ok = await bapi.saveSettings(vpnPayloadWithActive());
   flash($('#vpnStatus'), ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
   if (ok) {
+    vpnDirty = false;
     const s = await bapi.getSettings(); // show the cleaned-up lists
     if (s) fill(s);
   }
@@ -370,6 +383,7 @@ $('#v2run').addEventListener('click', async () => {
   st.className = 'status';
   st.textContent = 'در حال اجرا…';
   await bapi.saveSettings(vpnPayloadWithActive()); // run with what is typed now
+  vpnDirty = false;
   const r = await bapi.v2Run();
   if (!r || !r.ok) return flash(st, false, (r && r.error) || 'اجرا نشد');
   const base = r.started ? 'V2rayN اجرا شد' : 'V2rayN از قبل باز بود';
