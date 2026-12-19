@@ -335,6 +335,11 @@ if (location.protocol === 'file:') {
     dataOverview: call('d:overview'),
     deleteDomain: call('d:deleteDomain'),
     clearData: call('d:clear'),
+    // settings: manual cookie export/import (one Space, chosen sites -> an .hbck file -> another computer/Space)
+    ckExportFile: call('ck:exportFile'),
+    ckPickImport: call('ck:pickImport'),
+    ckImportPreview: call('ck:importPreview'),
+    ckImportFile: call('ck:importFile'),
     // settings: profiles
     pfList: call('pf:list'),
     pfSaveProfile: call('pf:saveProfile'),

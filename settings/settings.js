@@ -726,7 +726,62 @@ async function loadData() {
     card('کش', fmtSize(overview.sizes.cache))
   );
   $('#profileDir').textContent = 'پوشهٔ داده: ' + overview.profileDir;
+  renderCkSites();
 }
+
+// ------------------------------------------------------------ v91.3: manual cookie export/import (one Space, chosen sites)
+const ckSelected = new Set(); // domains the person ticked, for the current profile's site list
+function renderCkSites() {
+  const box = $('#ckSites');
+  if (!box) return;
+  box.textContent = '';
+  ckSelected.clear();
+  if (!overview || !overview.domains.length) { box.append(mk('p', 'hint', 'این پروفایل هنوز کوکی‌ای ندارد.')); return; }
+  for (const d of overview.domains) {
+    const lbl = mk('label', 'check ck-site');
+    const cb = Object.assign(mk('input'), { type: 'checkbox' });
+    cb.addEventListener('change', () => { if (cb.checked) ckSelected.add(d.domain); else ckSelected.delete(d.domain); });
+    lbl.append(cb, document.createTextNode(' ' + d.domain + ' (' + d.count + ')'));
+    box.appendChild(lbl);
+  }
+}
+$('#ckExport').addEventListener('click', async () => {
+  if (!ckSelected.size) return flash($('#ckExportStatus'), false, 'اول حداقل یک سایت را تیک بزن');
+  const r = await bapi.ckExportFile(curProfile(), [...ckSelected]);
+  if (r && r.canceled) return;
+  flash($('#ckExportStatus'), !!(r && r.ok), r && r.ok ? `ذخیره شد: ${r.count} کوکی (${r.path})` : (r && r.error) || 'ذخیره نشد');
+});
+async function loadCkImportSpaces() {
+  const l = await bapi.pfList();
+  const sel = $('#ckImportSpace');
+  const keep = sel.value;
+  sel.textContent = '';
+  const def = mk('option', '', 'پیش‌فرض (بدون پروفایل)'); def.value = '';
+  sel.appendChild(def);
+  for (const p of l.profiles) { const o = mk('option', '', p.name); o.value = p.id; sel.appendChild(o); }
+  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : '';
+}
+let ckPicked = '';
+$('#ckPickImport').addEventListener('click', async () => {
+  const p = await bapi.ckPickImport();
+  if (!p) return;
+  const pv = await bapi.ckImportPreview(p);
+  if (!pv || !pv.ok) { $('#ckImportGo').hidden = true; $('#ckImportInfo').textContent = ''; return flash($('#ckImportStatus'), false, (pv && pv.error) || 'خواندن فایل ممکن نشد'); }
+  ckPicked = p;
+  $('#ckImportGo').hidden = false;
+  $('#ckImportInfo').textContent = `فضای مبدأ: ${pv.spaceName || 'پیش‌فرض'} — سایت‌ها: ${pv.sites.join('، ')} — ${pv.count} کوکی` + (pv.date ? ' — ساخته‌شده: ' + new Date(pv.date).toLocaleString('fa-IR-u-ca-persian') : '');
+  flash($('#ckImportStatus'), true, 'فایل خوانده شد؛ فضای مقصد را انتخاب کن و «وارد کن» را بزن.');
+});
+$('#ckImportGo').addEventListener('click', async () => {
+  if (!ckPicked) return;
+  const r = await bapi.ckImportFile(ckPicked, $('#ckImportSpace').value);
+  if (!r || !r.ok) return flash($('#ckImportStatus'), false, (r && r.error) || 'وارد نشد');
+  ckPicked = '';
+  $('#ckImportGo').hidden = true;
+  $('#ckImportInfo').textContent = '';
+  flash($('#ckImportStatus'), true, `وارد شد: ${r.count} کوکی. سایت‌های انتخاب‌شده در این فضا باید دیگر لاگین باشند.`);
+  if (curProfile() === $('#ckImportSpace').value || (!curProfile() && !$('#ckImportSpace').value)) loadData();
+});
 async function loadHistoryBox() {
   const s = await bapi.getSettings();
   if (!s) return;
@@ -749,6 +804,7 @@ async function loadDataTab() {
   loadDataSize();
   $('#dataDirPath').value = (await bapi.dataDir()) || '';
   await loadProfilesForData();
+  await loadCkImportSpaces();
   loadData();
 }
 async function clearKind(kind, question) {

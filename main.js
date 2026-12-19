@@ -26,6 +26,7 @@ const blocker = require('./blocker');
 const vault = require('./vault');
 const datejalali = require('./datejalali');
 const pwlib = require('./passwords');
+const cookieport = require('./cookieport'); // v91.3: manual cookie export/import (per Space, chosen sites only)
 const translateEn = require('./i18n/core').make(require('./i18n/en.js'));
 let uiLang = 'fa'; // 'fa' (default) | 'en'; mirrors cfg.language
 const T = (s) => (uiLang === 'en' ? translateEn(s) : s);
@@ -4795,6 +4796,71 @@ ipcMain.handle('d:clear', async (e, kind, profileId) => {
     });
   else return false;
   return true;
+});
+
+// ---- v91.3: manual cookie export/import ("دریافت فایل کوکی‌ها" next to d:overview's site list in the data tab).
+// Separate from the automatic pCloud cookie sync (main.js's "cookies" syncCat): a one-off, on-demand copy of the
+// chosen sites' cookies from one Space, for the times the automatic sync is slow or did not land. No password:
+// AES-256 file like the portable passwords copy (passwords.js) — only HadiBrowser can open it; the file itself is a
+// live login session, so it is told apart from a plain settings file (never auto-uploaded, never put in the cloud).
+ipcMain.handle('ck:exportFile', async (e, profileId, sites) => {
+  if (!fromSettings(e)) return null;
+  const list = [...new Set(sArr(sites).map((s) => cookieport.siteOf(s)).filter(Boolean))];
+  if (!list.length) return { ok: false, error: 'هیچ سایتی انتخاب نشده' };
+  if (profileId && !profileById(profileId)) return { ok: false, error: 'فضا پیدا نشد' };
+  const ses = sesArg(profileId);
+  const all = await ses.cookies.get({});
+  const cookies = cookieport.pick(all, list);
+  if (!cookies.length) return { ok: false, error: 'برای این سایت‌ها در این فضا کوکی‌ای پیدا نشد (وارد سایت شده‌ای؟)' };
+  const spaceName = profileId ? (profileById(profileId) ? profileById(profileId).name : '') : 'پیش‌فرض';
+  const stamp = new Date().toISOString().slice(0, 10);
+  const r = await dialog.showSaveDialog(win, {
+    title: 'دریافت فایل کوکی‌ها',
+    defaultPath: path.join(app.getPath('documents'), `HadiBrowser-cookies-${stamp}.hbck`),
+    filters: [{ name: 'HadiBrowser cookies', extensions: ['hbck'] }]
+  });
+  if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+  try {
+    cookieport.buildFile(r.filePath, { appVersion: app.getVersion(), spaceName, sites: list, cookies });
+  } catch (err) {
+    return { ok: false, error: 'ذخیره نشد: ' + err.message };
+  }
+  return { ok: true, path: r.filePath, count: cookies.length, sites: list };
+});
+ipcMain.handle('ck:pickImport', async (e) => {
+  if (!fromSettings(e)) return null;
+  const r = await dialog.showOpenDialog(win, {
+    title: 'انتخاب فایل کوکی‌ها',
+    properties: ['openFile'],
+    filters: [{ name: 'HadiBrowser cookies', extensions: ['hbck'] }]
+  });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+// what an import would do (nothing is changed yet): which Space/sites the file is for and how many cookies it holds
+ipcMain.handle('ck:importPreview', (e, p) => {
+  if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
+  const r = cookieport.readFile(p);
+  if (!r.ok) return r;
+  return { ok: true, spaceName: r.spaceName, sites: r.sites, count: r.cookies.length, date: r.date, appVersion: r.appVersion };
+});
+ipcMain.handle('ck:importFile', async (e, p, profileId) => {
+  if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
+  if (profileId && !profileById(profileId)) return { ok: false, error: 'فضا پیدا نشد' };
+  const r = cookieport.readFile(p);
+  if (!r.ok) return r;
+  const ses = await ensureSession(profileId || null);
+  let n = 0;
+  for (const c of r.cookies) {
+    try {
+      await ses.cookies.set(cookieSetDetails(c, true));
+      n++;
+    } catch {
+      /* the engine rejected this one cookie; the rest still go in */
+    }
+  }
+  await flushAll();
+  for (const t of tabs.values()) t.view.webContents.send('pw-retry'); // v91.3: pages depending on login state re-check it, same signal a password import sends
+  return { ok: true, count: n, total: r.cookies.length, sites: r.sites, spaceName: r.spaceName };
 });
 
 // ---- profiles (settings page)

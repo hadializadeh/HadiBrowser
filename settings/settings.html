@@ -568,6 +568,23 @@
       </div>
 
       <div class="box">
+        <h3>خروجی/ورودی دستی کوکی‌ها (لاگین دوباره در کامپیوتر دیگر)</h3>
+        <p class="hint">این غیر از همگام‌سازی خودکار کوکی (تنظیمات ← همگام‌سازی) است؛ برای وقتی است که آن سینک دیر می‌رسد یا می‌خواهی همین الان جابه‌جا کنی. از سایت‌های پروفایل بالا چندتا را تیک بزن و «دریافت فایل» را بزن. فایل با AES-256 رمزنگاری می‌شود و نیاز به رمز ندارد، ولی چون شامل سشن واقعی ورودت است، فقط پیش خودت نگهش دار و بعد از جابه‌جایی پاکش کن.</p>
+        <div id="ckSites" class="cards"></div>
+        <div class="actions wrap">
+          <button id="ckExport" type="button" class="primary">دریافت فایل کوکی‌های انتخاب‌شده</button>
+          <span class="status" id="ckExportStatus"></span>
+        </div>
+        <div class="row fields" style="margin-top:10px">
+          <button id="ckPickImport" type="button">انتخاب فایل کوکی‌ها…</button>
+          <label>وارد شدن در فضای: <select id="ckImportSpace"></select></label>
+          <button id="ckImportGo" type="button" class="primary" hidden>وارد کن</button>
+          <span class="status" id="ckImportStatus"></span>
+        </div>
+        <p class="hint" id="ckImportInfo"></p>
+      </div>
+
+      <div class="box">
         <h3>پوشهٔ داده‌ها</h3>
         <p class="hint">همهٔ اطلاعات مرورگر (تنظیمات، رمزها، پروفایل‌ها، تاریخچه) در این پوشه است؛ یعنی همان <span dir="ltr">%APPDATA%\HadiBrowser</span>.</p>
         <div class="row fields">
