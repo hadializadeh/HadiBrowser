@@ -336,6 +336,7 @@ if (location.protocol === 'file:') {
     deleteDomain: call('d:deleteDomain'),
     clearData: call('d:clear'),
     // settings: manual cookie export/import (one Space, chosen sites -> an .hbck file -> another computer/Space)
+    ckListSites: call('ck:listSites'),
     ckExportFile: call('ck:exportFile'),
     ckPickImport: call('ck:pickImport'),
     ckImportPreview: call('ck:importPreview'),

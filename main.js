@@ -4803,6 +4803,22 @@ ipcMain.handle('d:clear', async (e, kind, profileId) => {
 // chosen sites' cookies from one Space, for the times the automatic sync is slow or did not land. No password:
 // AES-256 file like the portable passwords copy (passwords.js) — only HadiBrowser can open it; the file itself is a
 // live login session, so it is told apart from a plain settings file (never auto-uploaded, never put in the cloud).
+// v91.5: the site checklist, grouped by registrable domain (not by each exact cookie domain — Google alone sets
+// cookies on several, and ticking only one of them used to leave the real sign-in cookie behind on export).
+ipcMain.handle('ck:listSites', async (e, profileId) => {
+  if (!fromSettings(e)) return null;
+  if (profileId && !profileById(profileId)) return { ok: false, error: 'فضا پیدا نشد' };
+  const all = await sesArg(profileId).cookies.get({});
+  const map = new Map();
+  for (const c of all) {
+    const site = cookieport.registrableDomain(cookieDomain(c));
+    if (!site) continue;
+    let g = map.get(site);
+    if (!g) map.set(site, (g = { site, count: 0 }));
+    g.count++;
+  }
+  return { ok: true, sites: [...map.values()].sort((a, b) => b.count - a.count || a.site.localeCompare(b.site)) };
+});
 ipcMain.handle('ck:exportFile', async (e, profileId, sites) => {
   if (!fromSettings(e)) return null;
   const list = [...new Set(sArr(sites).map((s) => cookieport.siteOf(s)).filter(Boolean))];
@@ -4866,7 +4882,17 @@ ipcMain.handle('ck:importFile', async (e, p, profileId, keepFresher) => {
     }
   }
   await flushAll();
-  for (const t of tabs.values()) t.view.webContents.send('pw-retry'); // v91.3: pages depending on login state re-check it, same signal a password import sends
+  // v91.5: a tab that is already open and showing the old "not logged in" page does not notice a cookie change by
+  // itself — the server is only asked again on the next navigation. Reload every open tab of this Space that is on
+  // one of the imported sites, so the login is visible right away instead of looking like the import "didn't work".
+  for (const t of tabs.values()) {
+    const sameSpace = profileId ? t.profile === profileId : !t.profile;
+    if (!sameSpace) continue;
+    let host = '';
+    try { host = hostOf(t.view.webContents.getURL()); } catch { /* no URL yet */ }
+    if (host && cookieport.matches(host, r.sites)) t.view.webContents.reload();
+    else t.view.webContents.send('pw-retry'); // still worth a password-form retry even off-site
+  }
   return { ok: true, count: n, kept, total: r.cookies.length, sites: r.sites, spaceName: r.spaceName };
 });
 

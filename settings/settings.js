@@ -726,27 +726,57 @@ async function loadData() {
     card('کش', fmtSize(overview.sizes.cache))
   );
   $('#profileDir').textContent = 'پوشهٔ داده: ' + overview.profileDir;
-  renderCkSites();
+  loadCkSites();
 }
 
-// ------------------------------------------------------------ v91.3: manual cookie export/import (one Space, chosen sites)
-const ckSelected = new Set(); // domains the person ticked, for the current profile's site list
-function renderCkSites() {
-  const box = $('#ckSites');
-  if (!box) return;
-  box.textContent = '';
+// ------------------------------------------------------------ v91.5: manual cookie export, searchable multi-select
+// (sites grouped by registrable domain through ck:listSites, so one tick covers all of a site's related cookies)
+let ckSiteRows = []; // [{site, count}], for the current profile
+const ckSelected = new Set(); // sites the person ticked
+async function loadCkSites() {
   ckSelected.clear();
-  if (!overview || !overview.domains.length) { box.append(mk('p', 'hint', 'این پروفایل هنوز کوکی‌ای ندارد.')); return; }
-  for (const d of overview.domains) {
-    const lbl = mk('label', 'check ck-site');
-    const cb = Object.assign(mk('input'), { type: 'checkbox' });
-    cb.addEventListener('change', () => { if (cb.checked) ckSelected.add(d.domain); else ckSelected.delete(d.domain); });
-    lbl.append(cb, document.createTextNode(' ' + d.domain + ' (' + d.count + ')'));
-    box.appendChild(lbl);
+  const r = await bapi.ckListSites(curProfile());
+  ckSiteRows = (r && r.ok && r.sites) || [];
+  $('#ckSiteSearch').value = '';
+  renderCkSiteList('');
+  renderCkChips();
+}
+function renderCkSiteList(q) {
+  const box = $('#ckSiteList');
+  box.textContent = '';
+  if (!ckSiteRows.length) { box.append(mk('p', 'ck-empty', 'این پروفایل هنوز کوکی‌ای ندارد.')); return; }
+  const needle = q.trim().toLowerCase();
+  const rows = needle ? ckSiteRows.filter((d) => d.site.includes(needle)) : ckSiteRows;
+  if (!rows.length) { box.append(mk('p', 'ck-empty', 'سایتی با این نام پیدا نشد.')); return; }
+  for (const d of rows) {
+    const b = mk('button', 'tg' + (ckSelected.has(d.site) ? ' on' : ''));
+    b.type = 'button';
+    b.append(document.createTextNode(d.site + ' '), mk('small', '', '(' + d.count + ')'));
+    b.addEventListener('click', () => {
+      if (ckSelected.has(d.site)) ckSelected.delete(d.site); else ckSelected.add(d.site);
+      b.classList.toggle('on');
+      renderCkChips();
+    });
+    box.appendChild(b);
   }
 }
+function renderCkChips() {
+  const box = $('#ckSiteChips');
+  box.textContent = '';
+  for (const site of ckSelected) {
+    const t = mk('span', 'tg on');
+    t.append(document.createTextNode(site + ' '));
+    const x = mk('button', 'x', '×');
+    x.type = 'button';
+    x.title = 'برداشتن ' + site;
+    x.addEventListener('click', () => { ckSelected.delete(site); renderCkChips(); renderCkSiteList($('#ckSiteSearch').value); });
+    t.appendChild(x);
+    box.appendChild(t);
+  }
+}
+$('#ckSiteSearch').addEventListener('input', (e) => renderCkSiteList(e.target.value));
 $('#ckExport').addEventListener('click', async () => {
-  if (!ckSelected.size) return flash($('#ckExportStatus'), false, 'اول حداقل یک سایت را تیک بزن');
+  if (!ckSelected.size) return flash($('#ckExportStatus'), false, 'اول حداقل یک سایت را انتخاب کن');
   const r = await bapi.ckExportFile(curProfile(), [...ckSelected]);
   if (r && r.canceled) return;
   flash($('#ckExportStatus'), !!(r && r.ok), r && r.ok ? `ذخیره شد: ${r.count} کوکی (${r.path})` : (r && r.error) || 'ذخیره نشد');

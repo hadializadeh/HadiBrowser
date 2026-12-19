@@ -82,5 +82,25 @@ const ck = require('../cookieport.js');
   assert.strictEqual(ck.existingWins({ session: false, expirationDate: 1000 }, { session: false, expirationDate: 2000 }), false);
   console.log('ok  existingWins(): merge keeps whichever side is the newer sign-in');
 
+  // 9) registrableDomain() groups Google's several exact cookie domains under one site (v91.5)
+  assert.strictEqual(ck.registrableDomain('.google.com'), 'google.com');
+  assert.strictEqual(ck.registrableDomain('accounts.google.com'), 'google.com');
+  assert.strictEqual(ck.registrableDomain('myaccount.google.com'), 'google.com');
+  assert.strictEqual(ck.registrableDomain('example.com'), 'example.com');
+  assert.strictEqual(ck.registrableDomain('mail.example.co.uk'), 'example.co.uk'); // a two-part country suffix stays whole
+  assert.strictEqual(ck.registrableDomain('localhost'), 'localhost');
+  console.log('ok  registrableDomain(): groups a site\'s several cookie domains, keeps co.uk-style suffixes whole');
+
+  // 10) ticking the registrable domain as the "site" still matches every one of its exact cookie domains (pick())
+  const googleFamily = [
+    { name: 'SID', value: 'a', domain: '.google.com', hostOnly: false, path: '/', secure: true, httpOnly: true, session: false, expirationDate: 1 },
+    { name: 'LSID', value: 'b', domain: 'accounts.google.com', hostOnly: true, path: '/', secure: true, httpOnly: true, session: false, expirationDate: 1 },
+    { name: 'OTHER', value: 'c', domain: 'notgoogle.com', hostOnly: true, path: '/', secure: true, httpOnly: true, session: false, expirationDate: 1 }
+  ];
+  const pickedGoogle = ck.pick(googleFamily, [ck.registrableDomain('accounts.google.com')]);
+  assert.strictEqual(pickedGoogle.length, 2);
+  assert.deepStrictEqual(pickedGoogle.map((c) => c.name).sort(), ['LSID', 'SID']);
+  console.log('ok  ticking one grouped site exports every exact cookie domain under it, nothing else');
+
   process.exit(0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

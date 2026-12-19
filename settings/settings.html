@@ -570,7 +570,11 @@
       <div class="box">
         <h3>خروجی/ورودی دستی کوکی‌ها (لاگین دوباره در کامپیوتر دیگر)</h3>
         <p class="hint">این غیر از همگام‌سازی خودکار کوکی (تنظیمات ← همگام‌سازی) است؛ برای وقتی است که آن سینک دیر می‌رسد یا می‌خواهی همین الان جابه‌جا کنی. از سایت‌های پروفایل بالا چندتا را تیک بزن و «دریافت فایل» را بزن. فایل با AES-256 رمزنگاری می‌شود و نیاز به رمز ندارد، ولی چون شامل سشن واقعی ورودت است، فقط پیش خودت نگهش دار و بعد از جابه‌جایی پاکش کن.</p>
-        <div id="ckSites" class="cards"></div>
+        <div class="ck-combo">
+          <input type="search" id="ckSiteSearch" placeholder="جستجوی سایت… (مثلاً google)" autocomplete="off">
+          <div id="ckSiteChips" class="tagsel ck-chips"></div>
+          <div id="ckSiteList" class="tagsel ck-combo-list"></div>
+        </div>
         <div class="actions wrap">
           <button id="ckExport" type="button" class="primary">دریافت فایل کوکی‌های انتخاب‌شده</button>
           <span class="status" id="ckExportStatus"></span>

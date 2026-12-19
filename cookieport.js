@@ -18,6 +18,24 @@ const portableKey = (salt) => crypto.scryptSync(SECRET, salt, 32, KDF);
 // "google.com" from a cookie's domain (".google.com" or "accounts.google.com" alike)
 const siteOf = (domain) => String(domain || '').replace(/^\./, '').trim().toLowerCase();
 
+// v91.5: group cookie domains into the "site" a person actually means by a site name. Google alone sets cookies
+// on several exact domains (".google.com", "accounts.google.com", "myaccount.google.com", ...); without this, each
+// one is a separate, confusing checklist entry and it is easy to tick the wrong one and leave the real sign-in
+// cookie behind. Not a full public-suffix-list — just the common two-part country-code suffixes, good enough for a
+// checklist of sites, same spirit as the rest of this file (a practical helper, not a legal-grade implementation).
+const SECOND_LEVEL = new Set([
+  'co.uk', 'org.uk', 'gov.uk', 'ac.uk', 'me.uk', 'co.ir', 'ac.ir', 'gov.ir', 'co.jp', 'ne.jp', 'or.jp', 'co.kr',
+  'co.in', 'co.nz', 'com.au', 'net.au', 'org.au', 'co.za', 'com.br', 'com.tr', 'com.cn', 'net.cn', 'org.cn',
+  'com.mx', 'com.sa', 'com.eg'
+]);
+function registrableDomain(domain) {
+  const h = siteOf(domain);
+  const parts = h.split('.').filter(Boolean);
+  if (parts.length <= 2) return h;
+  const lastTwo = parts.slice(-2).join('.');
+  return SECOND_LEVEL.has(lastTwo) && parts.length >= 3 ? parts.slice(-3).join('.') : lastTwo;
+}
+
 // does a cookie's domain belong to one of the chosen sites (exact, or any sub-domain of it)?
 function matches(domain, sites) {
   const d = siteOf(domain);
@@ -104,4 +122,4 @@ function existingWins(existing, incoming) {
   return (existing.expirationDate || 0) > (incoming.expirationDate || 0);
 }
 
-module.exports = { siteOf, matches, pick, buildFile, readFile, existingWins };
+module.exports = { siteOf, matches, pick, buildFile, readFile, existingWins, registrableDomain };
