@@ -185,7 +185,8 @@ class Engine {
     // v58: the browser can hand over the Secret Key of this computer (the same one the sync uses) so there is only one
     const given = String(opts.secretKey || '').trim();
     if (given) { try { C.secretKeyBytes(given); } catch { throw this.err('wrong-password', 'Secret Key درست نیست'); } }
-    const sk = opts.useSecretKey === false ? null : given || C.newSecretKey();
+    // v92.5: a new drive opens with the password alone; a Secret Key is made only when asked for (useSecretKey: true) or handed over
+    const sk = given || (opts.useSecretKey === true ? C.newSecretKey() : null);
     const salt = C.makeSalt(this.logN, sk ? 1 : 0);
     const keys = await this.keysFor(password, salt, sk);
     this.saveSecret(sk);
@@ -410,13 +411,17 @@ class Engine {
   }
 
   // newSecretKey (v58, optional): the drive is re-keyed with this Secret Key too (used to make the drive follow the one password + Secret Key of this computer)
-  async changePassword(oldPassword, newPassword, code, newSecretKey) {
+  // dropSecretKey (v92.5): the drive is re-keyed with the password alone; the Secret Key is no longer needed anywhere
+  async changePassword(oldPassword, newPassword, code, newSecretKey, dropSecretKey) {
     this.assertOnline(); // the new index has to be saved in Telegram
     await this.confirmIdentity(oldPassword, code);
     this.checkPassword(newPassword);
     let sk = null;
     let flags = C.parseSalt(this.salt).flags;
-    if (newSecretKey) {
+    if (dropSecretKey) {
+      flags = 0;
+      sk = null;
+    } else if (newSecretKey) {
       sk = String(newSecretKey).trim();
       try { C.secretKeyBytes(sk); } catch { throw this.err('wrong-password', 'Secret Key درست نیست'); }
       flags = 1;
@@ -433,7 +438,8 @@ class Engine {
       this.dirty = true;
       await this.saveIndex();
     });
-    if (newSecretKey) this.saveSecret(sk);
+    if (dropSecretKey) this.saveSecret(null);
+    else if (newSecretKey) this.saveSecret(sk);
     return this.status();
   }
 
@@ -860,7 +866,7 @@ class Engine {
     const l = this.index.lockOf(id);
     if (!l) return null;
     const info = this.lockInfo.get(l) || {};
-    return { id: l, self: l === id, open: this.index.isOpen(l), via: this.index.isOpen(l) ? info.via || null : null, sk: this.hasLockSecret(l) };
+    return { id: l, self: l === id, open: this.index.isOpen(l), via: this.index.isOpen(l) ? info.via || null : null, sk: this.hasLockSecret(l), pw: this.hasLockPassword(l) };
   }
   lockCfg() {
     const c = (this.vault && this.vault.lockCfg) || {};
@@ -881,6 +887,15 @@ class Engine {
   hasLockSecret(id) {
     return !!(this.vault && this.vault.lockSk && this.vault.lockSk[id]);
   }
+  hasLockPassword(id) {
+    return !!(this.vault && this.vault.lockPw && this.vault.lockPw[id]);
+  }
+  // the remembered Secret Key / password of a topic (kept only in the sealed vault)
+  async forgetLockMemory(folder) {
+    let ch = false;
+    for (const k of ['lockSk', 'lockPw']) if (this.vault[k] && this.vault[k][folder]) { const m = { ...this.vault[k] }; delete m[folder]; this.vault[k] = m; ch = true; }
+    if (ch) await this.writeVault(this.vault, this.keys, this.salt);
+  }
   keyName(kid) {
     return 'HadiDrive-' + kid + '.hdlock';
   }
@@ -891,7 +906,7 @@ class Engine {
     return C.seal(C.recoveryKey(code), lk, 'lockrec:' + folder).toString('base64');
   }
   async makeKeyfile(kid, folder, lk, password, sk) {
-    const salt = C.makeSalt(this.logN, 1);
+    const salt = C.makeSalt(this.logN, sk ? 1 : 0); // v92.5: no Secret Key -> flag 0, the password alone opens the file
     const wrap = C.sub(await C.deriveMaster(password, salt, sk), 'lockfile');
     const ct = C.seal(wrap, lk, 'hdkey:' + kid + ':' + folder);
     return Buffer.from(JSON.stringify({ hadidrive: 'lock', v: 1, kid, folder, salt: salt.toString('base64'), ct: ct.toString('base64') }, null, 1) + '\n', 'utf8');
@@ -952,7 +967,9 @@ class Engine {
   }
 
   // step 1 of locking (or re-keying) a topic: makes the key, the Secret Key and the recovery code; nothing is changed in the drive yet
-  async lockPrepare(folder, password) {
+  // v92.5: by default a lock = key file + lock password (no Secret Key, no recovery code). opts.legacy brings the old extras back (tests only).
+  async lockPrepare(folder, password, opts) {
+    opts = opts || {};
     this.need();
     this.assertOnline();
     const ix = this.index;
@@ -964,14 +981,16 @@ class Engine {
     if (cur === folder && !ix.isOpen(folder)) throw this.err('lock-closed', 'برای کلید جدید اول تاپیک را باز کن');
     this.checkLockPassword(password);
     const lk = C.randomBytes(32);
-    const sk = C.newSecretKey();
+    const sk = opts.legacy ? C.newSecretKey() : null;
     const kid = C.randomBytes(8).toString('hex');
-    const recovery = C.newRecoveryCode();
+    const recovery = opts.legacy ? C.newRecoveryCode() : null;
     const keyfile = await this.makeKeyfile(kid, folder, lk, String(password), sk);
     for (const [id, p] of this.pendingLocks) if (this.now() - p.at > 3600000) { p.lk.fill(0); this.pendingLocks.delete(id); }
     const pid = crypto.randomBytes(8).toString('hex');
-    this.pendingLocks.set(pid, { folder, lk, kid, rec: this.recWrap(recovery, lk, folder), recovery, keyfile, saved: [], at: this.now() });
-    return { pending: pid, secretKey: sk, recovery, keyName: this.keyName(kid), rekey: cur === folder };
+    this.pendingLocks.set(pid, { folder, lk, kid, rec: recovery ? this.recWrap(recovery, lk, folder) : '', recovery, keyfile, saved: [], at: this.now() });
+    const out = { pending: pid, keyName: this.keyName(kid), rekey: cur === folder };
+    if (opts.legacy) { out.secretKey = sk; out.recovery = recovery; }
+    return out;
   }
   // step 2: write the key file into <drive>/HadiDrive/ and read it back (the same bytes must come out). Can be done on several drives.
   async lockKeyfileSave(pid, target) {
@@ -1000,21 +1019,23 @@ class Engine {
     const p = this.pendingLocks.get(pid);
     if (!p) throw this.err('lock-pending', 'این مرحله دیگر معتبر نیست؛ دوباره از اول شروع کن');
     if (!p.saved.length) throw this.err('lock-nofile', 'اول فایل کلید را روی یک درایو (مثلاً فلش) ذخیره کن');
-    let typed;
-    try { typed = C.recoveryBytes(recoveryTyped); } catch { throw this.err('lock-recovery', 'کد بازیابی کامل و درست نوشته نشده'); }
-    if (!typed.equals(C.recoveryBytes(p.recovery))) throw this.err('lock-recovery', 'کد بازیابی با چیزی که نشان داده شد یکی نیست؛ دوباره از روی برگه بنویس');
+    if (p.recovery) {
+      let typed;
+      try { typed = C.recoveryBytes(recoveryTyped); } catch { throw this.err('lock-recovery', 'کد بازیابی کامل و درست نوشته نشده'); }
+      if (!typed.equals(C.recoveryBytes(p.recovery))) throw this.err('lock-recovery', 'کد بازیابی با چیزی که نشان داده شد یکی نیست؛ دوباره از روی برگه بنویس');
+    }
     const folder = p.folder;
     const files = this.index.filesUnder(folder).map((x) => x.file).filter((f) => this.isPinned(f.id));
     if (files.length) await this.dropPins(files, true); // pinned pieces of a locked topic would stay readable on this computer
     await this.mutate((ix) => {
       const cur = ix.lockOf(folder);
       if (!ix.folder(folder) || (cur && cur !== folder) || (cur === folder && !ix.isOpen(folder))) throw this.err('lock-nested', 'در این فاصله وضع تاپیک عوض شد؛ دوباره امتحان کن');
-      ix.setLock(folder, { id: folder, v: 1, kid: p.kid, rec: p.rec, created: this.now() }, p.lk);
+      ix.setLock(folder, { id: folder, v: p.rec ? 1 : 2, kid: p.kid, ...(p.rec ? { rec: p.rec } : {}), created: this.now() }, p.lk);
     });
     this.lockInfo.set(folder, { via: 'file', keyPath: p.saved[0], miss: 0 });
     this.lockTouch();
     this.ensureLockWatch();
-    if (this.vault.lockSk && this.vault.lockSk[folder]) { delete this.vault.lockSk[folder]; await this.writeVault(this.vault, this.keys, this.salt); } // a re-key makes the old remembered Secret Key useless
+    await this.forgetLockMemory(folder); // a re-key makes the old remembered Secret Key / password useless
     p.lk.fill(0);
     this.pendingLocks.delete(pid);
     return { ok: true, folder, saved: p.saved.length };
@@ -1043,19 +1064,32 @@ class Engine {
     let via = 'file';
     let keyPath = null;
     let sk = '';
+    let pwd = '';
+    let usedMemory = false;
     if (o.recovery) {
       via = 'recovery';
       try { lk = C.open(C.recoveryKey(o.recovery), Buffer.from(L.rec || '', 'base64'), 'lockrec:' + folder); } catch { throw bad('lock-wrong', 'کد بازیابی درست نیست'); }
     } else {
       const found = this.findKeyfile(o.path || o.drive, L.kid);
       keyPath = found.file;
-      sk = String(o.secretKey || '').trim() || (this.vault.lockSk && this.vault.lockSk[folder]) || '';
-      if (!sk) throw this.err('lock-need-sk', 'Secret Key این قفل را وارد کن');
-      if (!o.password) throw this.err('lock-wrong', 'رمز قفل را وارد کن');
+      // v92.5: a key file made now needs only the password; an old one (made with a Secret Key) still asks for it
+      const salt = Buffer.from(found.kf.salt, 'base64');
+      const needSk = !!(C.parseSalt(salt).flags & 1);
+      if (needSk) {
+        sk = String(o.secretKey || '').trim() || (this.vault.lockSk && this.vault.lockSk[folder]) || '';
+        if (!sk) throw this.err('lock-need-sk', 'Secret Key این قفل را وارد کن');
+      }
+      const typedPw = String(o.password || '');
+      pwd = typedPw || (this.vault.lockPw && this.vault.lockPw[folder]) || '';
+      usedMemory = !typedPw && !!pwd;
+      if (!pwd) throw this.err('lock-wrong', 'رمز قفل را وارد کن');
       try {
-        const wrap = C.sub(await C.deriveMaster(String(o.password), Buffer.from(found.kf.salt, 'base64'), sk), 'lockfile');
+        const wrap = C.sub(await C.deriveMaster(pwd, salt, needSk ? sk : null), 'lockfile');
         lk = C.open(wrap, Buffer.from(found.kf.ct, 'base64'), 'hdkey:' + found.kf.kid + ':' + folder);
-      } catch { throw bad('lock-wrong', 'رمز یا Secret Key درست نیست'); }
+      } catch {
+        if (usedMemory) await this.forgetLockMemory(folder); // the remembered password does not fit any more: ask again
+        throw bad('lock-wrong', needSk ? 'رمز یا Secret Key درست نیست' : 'رمز درست نیست');
+      }
     }
     const ix = this.index; // (it can have been reloaded while the password was being worked out)
     if (!ix || !ix.d.locks[folder]) throw this.err('not-locked', 'این تاپیک دیگر قفل ندارد');
@@ -1067,8 +1101,11 @@ class Engine {
     this.ensureLockWatch();
     if (via === 'file' && typeof o.remember === 'boolean') {
       const m = { ...(this.vault.lockSk || {}) };
-      if (o.remember) m[folder] = sk; else delete m[folder];
+      if (o.remember && sk) m[folder] = sk; else delete m[folder];
       this.vault.lockSk = m;
+      const pm = { ...(this.vault.lockPw || {}) };
+      if (o.remember && pwd) pm[folder] = pwd; else delete pm[folder];
+      this.vault.lockPw = pm;
       await this.writeVault(this.vault, this.keys, this.salt);
     }
     this.log('info', 'locked topic opened (' + via + ')');
@@ -1107,7 +1144,7 @@ class Engine {
     if (!this.index.isOpen(folder)) throw this.err('lock-closed', 'اول تاپیک را باز کن');
     await this.mutate((ix) => ix.removeLock(folder));
     this.lockInfo.delete(folder);
-    if (this.vault.lockSk && this.vault.lockSk[folder]) { delete this.vault.lockSk[folder]; await this.writeVault(this.vault, this.keys, this.salt); }
+    await this.forgetLockMemory(folder);
     return { ok: true };
   }
   ensureLockWatch() {

@@ -258,6 +258,8 @@ if (location.protocol === 'hadidrive:' && window.top === window) {
     master: call('hdrive:master'), // v58: the password + Secret Key of this computer
     hasSaved: call('hdrive:hasSaved'),
     unlockSaved: call('hdrive:unlockSaved'),
+    saveCred: call('hdrive:saveCred'), // v92.5: the drive's own password (+ Secret Key of an old drive), kept encrypted by Windows
+    forgetCred: call('hdrive:forgetCred'),
     engine: call('hdrive:engine'),
     pathsOf: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } }, // dropped files -> their path on disk
     onEngine: (cb) => ipcRenderer.on('hdrive:engine', (_e, st) => cb(st))

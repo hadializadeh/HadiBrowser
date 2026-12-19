@@ -1,7 +1,7 @@
 'use strict';
 // Hadi Drive v68: the diary. Like a Telegram group with topics: the topics (with sub-topics) are in the side column, the chosen topic
 // is shown in the display pane as a feed (Telegram posts) or as cards (Pinterest). Entering a card is "blind" (nothing old is shown);
-// seeing is by flipping pages. A topic can be locked: key file on a flash + lock password + lock Secret Key (recovery code on paper).
+// seeing is by flipping pages. A topic can be locked: key file on a flash + lock password (v92.5: no Secret Key, no recovery code; old locks keep theirs).
 // The old file explorer is still there (button "پوشه‌ها").
 (() => {
   const P = {
@@ -87,16 +87,22 @@
       const err = h('div', { class: 'err' });
       const pick = drivePicker({ key: 'hd.lkdrive', file: true });
       const pw = h('input', { type: 'password', placeholder: 'رمز قفل', autocomplete: 'off' });
-      const sk = h('input', { class: 'ltr', placeholder: lk.sk ? 'Secret Key روی این کامپیوتر یادداشت شده (خالی بگذار)' : 'Secret Key این قفل (XXXX-XXXX-…)', autocomplete: 'off', spellcheck: 'false' });
+      const pwBox = h('div', {}, h('label', { text: 'رمز قفل' }), pw);
+      const remembered = !!lk.pw;
+      pwBox.hidden = remembered;
       const rem = h('input', { type: 'checkbox' });
-      rem.checked = !!lk.sk;
+      rem.checked = true;
+      // v92.5: a lock made now needs only the key file and the password. An OLD lock (made with a Secret Key) asks for it once it says so.
+      const sk = h('input', { class: 'ltr', placeholder: lk.sk ? 'Secret Key روی این کامپیوتر یادداشت شده (خالی بگذار)' : 'Secret Key این قفل (XXXX-XXXX-…)', autocomplete: 'off', spellcheck: 'false' });
+      const skBox = h('div', { hidden: !lk.sk }, h('label', { text: 'Secret Key قفل (این قفل قدیمی است)' }), sk);
       const rec = h('input', { class: 'ltr', placeholder: 'کد بازیابی (۸ گروه چهارتایی)', autocomplete: 'off', spellcheck: 'false' });
       const recBox = h('div', { hidden: true }, h('label', { text: 'کد بازیابی روی برگه' }), rec, h('p', { class: 'hint', text: 'با این کد بدون فلش و رمز باز می‌شود؛ بعد از باز شدن بهتر است «کلید جدید» بسازی.' }));
-      const mainBox = h('div', {}, h('label', { text: 'فلش / درایوی که فایل کلید رویش است' }), pick.el,
-        h('label', { text: 'رمز قفل' }), pw, h('label', { text: 'Secret Key قفل' }), sk,
-        h('label', { class: 'check' }, rem, h('span', { text: 'Secret Key را روی این کامپیوتر نگه دار (داخل خزانهٔ رمزشدهٔ درایو)' })));
+      const mainBox = h('div', {}, h('label', { text: 'فلش / درایوی که فایل کلید رویش است' }), pick.el, pwBox, skBox,
+        h('label', { class: 'check' }, rem, h('span', { text: 'رمز را روی این کامپیوتر نگه دار تا دفعهٔ بعد فقط فلش لازم باشد (داخل خزانهٔ رمزشدهٔ درایو)' })));
+      const note = remembered ? h('p', { class: 'hint', text: 'رمز این قفل روی این کامپیوتر یادداشت شده؛ فقط فلش را وصل کن و «باز کن» را بزن.' }) : null;
       let busy = false;
       const openBtn = h('button', { onclick: () => doOpen() }, ic('lockopen'), 'باز کن');
+      const swap = h('button', { class: 'ghost', hidden: !lk.sk, onclick: () => { const on = recBox.hidden; recBox.hidden = !on; mainBox.hidden = on; swap.textContent = on ? 'با فلش و رمز' : 'کد بازیابی دارم'; (on ? rec : pw).focus(); } }, 'کد بازیابی دارم');
       async function doOpen() {
         if (busy) return;
         busy = true; openBtn.disabled = true; err.textContent = '';
@@ -109,16 +115,17 @@
           if (e.code === 'locked') { ctx.lock(); return; }
           err.textContent = e.message;
           if (e.code === 'lock-nokey' || e.code === 'lock-drive') pick.refresh();
-          if (e.code === 'lock-need-sk') sk.focus();
+          if (e.code === 'lock-need-sk') { skBox.hidden = false; swap.hidden = false; sk.focus(); }
+          if (e.code === 'lock-wrong' && pwBox.hidden) { pwBox.hidden = false; pw.focus(); } // the remembered password does not fit any more
         } finally { busy = false; openBtn.disabled = false; }
       }
       for (const i of [pw, sk, rec]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') doOpen(); });
-      setTimeout(() => pw.focus(), 50);
-      const swap = h('button', { class: 'ghost', onclick: () => { const on = recBox.hidden; recBox.hidden = !on; mainBox.hidden = on; swap.textContent = on ? 'با فلش و رمز' : 'کد بازیابی دارم'; (on ? rec : pw).focus(); } }, 'کد بازیابی دارم');
+      setTimeout(() => (remembered ? openBtn : pw).focus(), 50);
       return h('div', { class: 'lockscreen' }, h('div', { class: 'lcard' },
         h('div', { class: 'lbig' }, ic('lock')),
         h('h2', { text: f.name || 'تاپیک قفل‌دار', dir: 'auto' }),
-        h('p', { class: 'hint', text: 'این تاپیک قفل است. فلش را وصل کن (اگر BitLocker دارد اول بازش کن)، درایو را انتخاب کن و رمز و Secret Key این قفل را بده.' }),
+        h('p', { class: 'hint', text: 'این تاپیک قفل است. فلش را وصل کن (اگر BitLocker دارد اول بازش کن)، درایو را انتخاب کن و رمز قفل را بزن.' }),
+        note,
         h('div', { class: 'lform' }, mainBox, recBox, err, h('div', { class: 'row' }, openBtn, swap))));
     }
     return { drivePicker, lockScreen };
@@ -408,7 +415,7 @@
       const above = lockedAbove(f.id);
       const items = [];
       if (f.locked) {
-        if (f.open) items.push(['قفل کن (ببند)', () => closeTopic(f.id)], ['کلید جدید (فلش، رمز و کد بازیابی تازه)…', () => lockWizard(f, true)], ['برداشتن قفل…', () => removeLock(f)]);
+        if (f.open) items.push(['قفل کن (ببند)', () => closeTopic(f.id)], ['کلید جدید (فایل کلید و رمز تازه)…', () => lockWizard(f, true)], ['برداشتن قفل…', () => removeLock(f)]);
         else items.push(['باز کردن…', () => goFolder(f.id)]);
       } else if (!above && !hasLockBelow(f.id)) items.push(['قفل سخت‌افزاری…', () => lockWizard(f, false)]);
       if (!closedLock(f)) items.push(['زیرتاپیک جدید…', () => newFolder(f.id)]);
@@ -514,8 +521,6 @@
       const m = h('div', { class: 'modal' }, card);
       document.body.append(m);
       const cancel = () => { if (pending) api('POST', '/api/lock/cancel', { pending }).catch(() => {}); pending = null; m.remove(); };
-      const copy = async (t) => { try { await navigator.clipboard.writeText(t); toast('کپی شد'); } catch { toast('کپی نشد؛ دستی بنویس'); } };
-      const keybox = (label, val) => h('div', { class: 'kb' }, h('label', { text: label }), h('div', { class: 'kv' }, h('code', { text: val }), h('button', { class: 'ghost sm', onclick: () => copy(val) }, 'کپی')));
       function step1() {
         const err = h('div', { class: 'err' });
         const p1 = h('input', { type: 'password', placeholder: 'رمز قفل (حداقل ۱۲ حرف)', autocomplete: 'off' });
@@ -527,8 +532,8 @@
           try { const r = await api('POST', '/api/lock/prepare', { folder: f.id, password: p1.value }); pending = r.pending; step2(r); } catch (e) { err.textContent = e.message; go.disabled = false; }
         } }, 'ادامه');
         card.replaceChildren(h('h1', {}, ic('lock'), rekey ? `کلید جدید برای «${f.name}»` : `قفل کردن «${f.name}»`),
-          h('p', { text: 'برای باز شدن این تاپیک چهار چیز لازم می‌شود: باز بودن خود درایو، فایل کلید روی فلش، رمز قفل، و Secret Key این قفل (که الان ساخته می‌شود).' }),
-          rekey ? h('p', { class: 'warn', text: 'با کلید جدید، فایل کلید قبلی (هر چند کپی)، رمز قبلی و کد بازیابی قبلی از کار می‌افتند.' }) : null,
+          h('p', { text: 'برای باز شدن این تاپیک فقط دو چیز لازم می‌شود: فایل کلید روی فلش و رمز قفل (بعد از یک بار زدن می‌شود رمز را روی این کامپیوتر نگه داشت تا فقط فلش لازم باشد).' }),
+          rekey ? h('p', { class: 'warn', text: 'با کلید جدید، فایل کلید قبلی (هر چند کپی) و رمز قبلی از کار می‌افتند.' }) : null,
           h('label', { text: 'رمز قفل (جدا از رمز درایو انتخاب کن)' }), p1, p2, err,
           h('div', { class: 'row' }, go, h('button', { class: 'ghost', onclick: cancel }, 'انصراف')));
         p1.focus();
@@ -536,8 +541,17 @@
       function step2(r) {
         const saved = h('div', { class: 'savedlist' });
         const pick = drivePicker({ key: 'hd.lkdrive' });
-        const next = h('button', { disabled: true, onclick: () => step3(r) }, 'ادامه');
         const err = h('div', { class: 'err' });
+        const next = h('button', { disabled: true, onclick: async () => {
+          err.textContent = ''; next.disabled = true;
+          try {
+            await api('POST', '/api/lock/commit', { pending });
+            pending = null; m.remove();
+            toast('تاپیک قفل شد؛ همین حالا باز است و با «قفل کن» بسته می‌شود');
+            await loadTree();
+            goFolder(f.id);
+          } catch (e) { err.textContent = e.message; next.disabled = false; }
+        } }, ic('lock'), 'قفل را فعال کن');
         const save = h('button', { class: 'ghost', onclick: async () => {
           err.textContent = '';
           const t = pick.value();
@@ -550,31 +564,11 @@
           } catch (e) { err.textContent = e.message; }
           save.disabled = false;
         } }, ic('usb'), 'ذخیرهٔ فایل کلید روی این درایو');
-        card.replaceChildren(h('h1', {}, ic('key'), 'کلیدها'),
-          h('p', { class: 'warn', text: 'این دو را همین الان روی کاغذ بنویس؛ دوباره نشان داده نمی‌شوند. کد بازیابی را جدا از Secret Key و جدا از فلش نگه دار.' }),
-          keybox('Secret Key این قفل', r.secretKey), keybox('کد بازیابی', r.recovery),
+        card.replaceChildren(h('h1', {}, ic('key'), 'فایل کلید'),
+          h('p', { class: 'warn', text: 'فایل کلید را روی فلش ذخیره کن و رمز قفل را جایی امن بنویس. این قفل کد بازیابی ندارد: اگر فایل کلید (همهٔ نسخه‌ها) یا رمز گم شود، محتوای این تاپیک برای همیشه از دست می‌رود.' }),
           h('label', { text: 'فایل کلید را روی فلش (یا هر درایو) ذخیره کن' }), pick.el, h('div', { class: 'row' }, save), saved, err,
-          h('p', { class: 'hint', text: 'یک نسخه هم روی فلش دوم بگذار: درایو دیگر را انتخاب کن و دوباره بزن. فایل کلید به‌تنهایی چیزی باز نمی‌کند؛ رمز و Secret Key هم لازم است.' }),
+          h('p', { class: 'hint', text: 'حتماً یک نسخه هم روی فلش دوم بگذار: درایو دیگر را انتخاب کن و دوباره بزن. فایل کلید به‌تنهایی چیزی باز نمی‌کند؛ رمز قفل هم لازم است.' }),
           h('div', { class: 'row' }, next, h('button', { class: 'ghost', onclick: cancel }, 'انصراف')));
-      }
-      function step3(r) {
-        const err = h('div', { class: 'err' });
-        const code = h('input', { class: 'ltr', placeholder: 'کد بازیابی را از روی برگه دوباره بنویس', autocomplete: 'off', spellcheck: 'false' });
-        const go = h('button', { onclick: async () => {
-          err.textContent = ''; go.disabled = true;
-          try {
-            await api('POST', '/api/lock/commit', { pending, recovery: code.value });
-            pending = null; m.remove();
-            toast('تاپیک قفل شد؛ همین حالا باز است و با «قفل کن» بسته می‌شود');
-            await loadTree();
-            goFolder(f.id);
-          } catch (e) { err.textContent = e.message; go.disabled = false; }
-        } }, ic('lock'), 'قفل را فعال کن');
-        card.replaceChildren(h('h1', {}, ic('check'), 'یک بار از روی برگه'),
-          h('p', { text: 'برای اطمینان از اینکه کد بازیابی درست نوشته شده، آن را از روی برگه دوباره تایپ کن.' }), code, err,
-          h('div', { class: 'row' }, go, h('button', { class: 'ghost', onclick: () => step2(r) }, 'برگشت')));
-        code.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
-        code.focus();
       }
       step1();
     }

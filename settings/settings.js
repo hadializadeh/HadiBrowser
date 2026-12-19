@@ -908,7 +908,7 @@ function spSecretDialog(key) {
   cp.addEventListener('click', async () => { try { await navigator.clipboard.writeText(key); toast(true, 'کپی شد'); } catch { toast(false, 'کپی نشد؛ دستی بنویس'); } });
   const lab = mk('label', 'check'); lab.append(ok, mk('span', '', 'Secret Key را جای امن ذخیره کردم'));
   card.append(mk('h3', '', 'Secret Key همگام‌سازی'),
-    mk('p', 'hint', 'این کلید با پسورد ترکیب می‌شود. روی هر کامپیوتر دیگر یک بار پسورد و این کلید را می‌زنی و بعد دیگر چیزی نمی‌پرسد. آن را در مدیر رمز یا روی کاغذ هم نگه دار؛ اگر پسورد و کلید هر دو گم شوند، اطلاعات همگام‌شده و فایل‌های Hadi Drive برای همیشه از دست می‌روند. (روی همین کامپیوتر بعداً هم با «نمایش Secret Key» دیده می‌شود.)'),
+    mk('p', 'hint', 'این کلید با پسورد ترکیب می‌شود. روی هر کامپیوتر دیگر یک بار پسورد و این کلید را می‌زنی و بعد دیگر چیزی نمی‌پرسد. آن را در مدیر رمز یا روی کاغذ هم نگه دار؛ اگر پسورد و کلید هر دو گم شوند، اطلاعات همگام‌شده برای همیشه از دست می‌رود. (روی همین کامپیوتر بعداً هم با «نمایش Secret Key» دیده می‌شود.)'),
     box, cp, mk('p', 'hint warn', 'بدون آن، کامپیوتر دیگری نمی‌تواند وصل شود.'), lab, done);
   m.append(card);
   document.body.append(m);
@@ -943,7 +943,7 @@ async function spRefresh() {
   };
   if (pr.mode === 'legacy') {
     box.append(stat('wait', 'هنوز رمزی ساخته نشده'));
-    box.append(mk('p', 'hint', 'فقط روی اولین کامپیوتر: یک پسورد بلند بنویس (حداقل ۱۲ حرف؛ یک جمله بهتر از یک کلمه است). برنامه یک Secret Key هم می‌سازد و یک بار نشان می‌دهد. روی کامپیوترهای دیگر همین پسورد و Secret Key را یک بار می‌زنی. این دو، هم همگام‌سازی و هم Hadi Drive را باز می‌کنند.'));
+    box.append(mk('p', 'hint', 'فقط روی اولین کامپیوتر: یک پسورد بلند بنویس (حداقل ۱۲ حرف؛ یک جمله بهتر از یک کلمه است). برنامه یک Secret Key هم می‌سازد و یک بار نشان می‌دهد. روی کامپیوترهای دیگر همین پسورد و Secret Key را یک بار می‌زنی. این دو، همگام‌سازی را باز می‌کنند (Hadi Drive پسورد خودش را دارد).'));
     if (!(st.cfg && st.cfg.dir)) box.append(mk('p', 'hint warn', 'اول پوشهٔ pCloud را در بخش بالا انتخاب کن.'));
     const pw = inp('پسورد'); const pw2 = inp('تکرار پسورد');
     const b = mk('button', '', 'ساخت رمز'); b.type = 'button';
@@ -965,14 +965,14 @@ async function spRefresh() {
       go(show, async () => { const r = await bapi.syMasterShow(); if (r && r.secretKey) spSecretDialog(r.secretKey); else toast(false, 'Secret Key ذخیره نشده است'); });
       const fg = mk('button', 'sm danger', 'فراموش کردن رمز روی این کامپیوتر'); fg.type = 'button';
       go(fg, async () => {
-        if (!confirm('پسورد و Secret Key از این کامپیوتر پاک شوند؟ بعد از آن باید دوباره بزنی تا همگام‌سازی و Hadi Drive کار کنند.')) return;
+        if (!confirm('پسورد و Secret Key از این کامپیوتر پاک شوند؟ بعد از آن باید دوباره بزنی تا همگام‌سازی کار کند. پسورد Hadi Drive جداست و پاک نمی‌شود.')) return;
         await bapi.syProtForget();
         toast(true, 'پاک شد');
       });
       act.append(show, fg);
       box.append(act);
     } else {
-      box.append(mk('p', 'hint', 'یک بار پسورد و Secret Key را بزن تا ذخیره شود و Hadi Drive هم بدون پرسیدن باز شود.'));
+      box.append(mk('p', 'hint', 'یک بار پسورد و Secret Key را بزن تا ذخیره شود و همگام‌سازی بدون پرسیدن کار کند.'));
       box.append(joinForm(pr.secretKey !== false, 'ذخیره'));
     }
   } else if (pr.mode === 'locked') {
@@ -1027,7 +1027,7 @@ async function drRefresh() {
   prow.append(mk('span', 'lbl', 'پروکسی تلگرام'), prx);
   box.append(prow, mk('p', 'hint', 'auto = همان پروکسی SOCKS خود مرورگر؛ off = بدون پروکسی.'));
   // the password: the one of this computer
-  box.append(mk('p', 'hint ' + (st.cfg.master ? '' : 'warn'), st.cfg.master ? 'رمز: همان پسورد و Secret Key این کامپیوتر (بالا) است؛ درایو بدون پرسیدن باز می‌شود.' : 'رمز اصلی این کامپیوتر هنوز تنظیم نشده؛ در «رمز و Secret Key» بالا بزن تا درایو هم خودکار باز شود.'));
+  box.append(mk('p', 'hint ' + (st.cfg.master ? '' : 'warn'), st.cfg.master ? 'پسورد درایو روی این کامپیوتر ذخیره شده؛ درایو بدون پرسیدن باز می‌شود.' : 'پسورد درایو هنوز ذخیره نشده؛ Hadi Drive را باز کن و یک بار پسورد را بزن.'));
   // advanced: the program file
   const exe = mk('input'); exe.type = 'text'; exe.dir = 'ltr'; exe.spellcheck = false;
   exe.placeholder = s.exe ? s.exe : 'HadiDrive.exe پیدا نشد؛ مسیرش را انتخاب کن';
@@ -1120,7 +1120,7 @@ async function loadStorage() {
   const r = await bapi.drCache('info');
   box.textContent = '';
   if (!r || !r.ok || !r.info) {
-    const why = r && r.locked ? 'درایو قفل است. اول «رمز و Secret Key» را در همگام‌سازی بزن یا Hadi Drive را باز کن.' : ((r && r.error) || 'موتور Hadi Drive اجرا نیست.') + ' از همگام‌سازی ← Hadi Drive «اجرا» را بزن.';
+    const why = r && r.locked ? 'درایو قفل است. Hadi Drive را باز کن و یک بار پسورد درایو را بزن.' : ((r && r.error) || 'موتور Hadi Drive اجرا نیست.') + ' از همگام‌سازی ← Hadi Drive «اجرا» را بزن.';
     box.append(mk('p', 'hint warn', why));
     const b = mk('button', 'sm', 'دوباره بخوان'); b.type = 'button'; b.addEventListener('click', loadStorage);
     box.append(b);

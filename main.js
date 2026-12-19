@@ -6579,6 +6579,24 @@ function masterSave(pw, sk) {
     return true;
   } catch (e) { logger.log('warn', 'master credentials not saved: ' + e.message); return false; }
 }
+// v92.5: Hadi Drive keeps its OWN password (typed once, kept here encrypted by Windows). Changing or forgetting the sync password no longer touches the drive.
+// Drives that still follow the sync password keep working: the first time the sync one opens the drive it is copied here.
+const driveCredFile = () => path.join(app.getPath('userData'), 'drive-cred.bin');
+function driveCredLoad() {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return null;
+    const j = JSON.parse(safeStorage.decryptString(fs.readFileSync(driveCredFile())));
+    return j && typeof j.pw === 'string' && j.pw ? { pw: j.pw, sk: typeof j.sk === 'string' ? j.sk : '' } : null;
+  } catch { return null; }
+}
+function driveCredSave(pw, sk) {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) { logger.log('warn', 'drive password: Windows encryption is not available, not saved'); return false; }
+    fs.writeFileSync(driveCredFile(), safeStorage.encryptString(JSON.stringify({ pw: String(pw), sk: String(sk || '') })));
+    return true;
+  } catch (e) { logger.log('warn', 'drive password not saved: ' + e.message); return false; }
+}
+function driveCredClear() { try { fs.rmSync(driveCredFile(), { force: true }); } catch { /* gone */ } }
 const syncMirrorDir = () => path.join(app.getPath('userData'), 'server-mirror');
 function serverToken() {
   try { return cfg.sync.server.tokenEnc && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(cfg.sync.server.tokenEnc, 'base64')) : ''; } catch { return ''; }
@@ -6632,7 +6650,8 @@ const driveMgr = new Proxy({}, {
         dataDir: app.getPath('userData'),
         log: (lvl, msg) => logger.log(lvl, msg),
         notify: (st) => { for (const wc of allWebContents.getAllWebContents()) { try { if (!wc.isDestroyed() && DRIVE_RE.test(wc.getURL())) wc.send('hdrive:engine', st); } catch { /* closing */ } } },
-        credentials: () => masterLoad() // v58: { pw, sk } of this computer
+        credentials: () => driveCredLoad() || masterLoad(), // v92.5: the drive's own password first; the old shared one only if the drive has none yet
+        onUnlocked: (cr) => { if (cr && cr.pw && !driveCredLoad()) driveCredSave(cr.pw, cr.sk); }
       });
     }
     return driveReal[k];
@@ -6731,7 +6750,9 @@ ipcMain.handle('hdrive:pickExe', async (e) => {
 });
 // v58: the password + Secret Key of this computer. The drive page asks for them to make or re-key a drive; they go no further than the local engine.
 ipcMain.handle('hdrive:master', (e) => { if (!fromDrive(e)) return null; return masterLoad(); });
-ipcMain.handle('hdrive:hasSaved', (e) => fromDrive(e) && !!masterLoad());
+ipcMain.handle('hdrive:hasSaved', (e) => fromDrive(e) && !!(driveCredLoad() || masterLoad()));
+ipcMain.handle('hdrive:saveCred', (e, pw, sk) => fromDrive(e) && typeof pw === 'string' && !!pw && driveCredSave(pw, typeof sk === 'string' ? sk.trim() : ''));
+ipcMain.handle('hdrive:forgetCred', (e) => { if (!fromDrive(e)) return false; driveCredClear(); return true; });
 ipcMain.handle('hdrive:unlockSaved', async (e, code) => (fromDrive(e) ? driveMgr.unlockSaved(String(code || '')) : { error: 'not allowed' }));
 ipcMain.handle('hdrive:engine', async (e, action) => {
   if (!fromDrive(e)) return false;
@@ -6742,7 +6763,7 @@ ipcMain.handle('hdrive:engine', async (e, action) => {
 // settings page
 ipcMain.handle('dr:state', async (e) => {
   if (!fromSettings(e)) return null;
-  return { cfg: { auto: !!cfg.drive.auto, exe: cfg.drive.exe, proxy: cfg.drive.proxy, master: !!masterLoad() }, status: await driveMgr.status() };
+  return { cfg: { auto: !!cfg.drive.auto, exe: cfg.drive.exe, proxy: cfg.drive.proxy, master: !!(driveCredLoad() || masterLoad()) }, status: await driveMgr.status() };
 });
 ipcMain.handle('dr:save', (e, d) => {
   if (!fromSettings(e) || !d || typeof d !== 'object') return false;
