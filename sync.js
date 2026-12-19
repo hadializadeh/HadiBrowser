@@ -47,10 +47,7 @@ let ensureDir = async () => false; // v55: starts pCloud and waits for the folde
 let pullHook = async () => {}; // server mode: download the files into the local mirror folder before a run
 let pushHook = async () => []; // server mode: upload changed files after a run; returns the names that could not be uploaded (changed on the server meanwhile)
 let appInfo = { v: '', b: '' }; // v73: this program's version + build date, written into every file header and every history line
-let devicesHook = () => {}; // v73: (list of { id, name, seen, ver, build }) the other computers, read from their heartbeat files
-let lastBeat = 0;
 let removedCats = []; // v91: ids of parts that are not synced any more (their files in the folder are leftovers)
-let lastRunLogAt = 0;
 let detail = {}; // v91: what the last syncCat saw (for the technical log)
 let loopWarn = {}; // v91: part id -> text, when an old-format file keeps coming back
 const legacyHits = {};
@@ -552,50 +549,6 @@ async function autoUnlock() {
 }
 let autoBad = '';
 
-// v73: "last seen" of the computers. Before, it was kept inside the sealed 'computers' part and only changed once a day (to midnight), so the hour
-// never moved. Now every computer writes its own small sealed file dev-<id>.json (name, version, time) at every run (at most every 4 minutes) and
-// reads the files of the others; the time is the real time of the other computer's last sync.
-const BEAT_EVERY = 4 * 60 * 1000;
-const beatFile = (id) => path.join(remoteDir(), 'dev-' + id + '.json');
-async function heartbeat(force) {
-  return; // v91.6: there is no list of computers any more; no dev-<id>.json is written or read (old ones are removed by the cleanup)
-  // eslint-disable-next-line no-unreachable
-  const c = getCfg();
-  if (!c.deviceId || !/^[\w-]{1,40}$/.test(String(c.deviceId))) return;
-  if (!(prot.mode === 'protected' && keyV2)) return;
-  const now = Date.now();
-  if (force || now - lastBeat >= BEAT_EVERY) {
-    const cat = 'dev-' + c.deviceId;
-    const body = JSON.stringify({ format: FORMAT, v: 1, cat, updated: now, app: appInfo, ...seal({ id: c.deviceId, name: c.deviceName, t: now, ver: appInfo.v, build: appInfo.b }, cat, { c: 0, t: now, h: '' }) });
-    fs.mkdirSync(remoteDir(), { recursive: true });
-    const f = beatFile(c.deviceId);
-    try {
-      fs.writeFileSync(f + '.tmp', body);
-      fs.renameSync(f + '.tmp', f);
-    } catch {
-      fs.writeFileSync(f, body);
-      try { fs.rmSync(f + '.tmp', { force: true }); } catch { /* ignore */ }
-    }
-    lastBeat = now;
-  }
-  const list = [];
-  let names = [];
-  try { names = fs.readdirSync(remoteDir()).filter((n) => /^dev-[\w-]{1,40}\.json$/.test(n)); } catch { return; }
-  for (const n of names) {
-    const id = n.slice(4, -5);
-    if (id === c.deviceId) continue;
-    try {
-      const j = JSON.parse(fs.readFileSync(path.join(remoteDir(), n), 'utf8'));
-      if (!j || j.format !== FORMAT || j.cat !== 'dev-' + id) continue;
-      const o = open(j, 'dev-' + id);
-      const d = o.data || {};
-      if (d.id !== id || !(d.t > 0) || d.t > now + 10 * 60 * 1000) continue; // a time in the future (wrong clock) is not taken
-      list.push({ id, name: String(d.name || '').slice(0, 40), seen: d.t, ver: String(d.ver || '').slice(0, 20), build: String(d.build || '').slice(0, 12) });
-    } catch { /* not complete yet / not readable: the next run */ }
-  }
-  if (list.length) devicesHook(list);
-}
-
 // ---- v91: leftovers in the folder
 // The folder collects files nobody reads any more: parts that are not synced since v78 (session, vpn, servers, apps, general), copies that a cloud drive
 // makes when two computers write together, half-written .tmp files, heartbeat / log files of computers not seen for 90 days. They are removed
@@ -611,7 +564,6 @@ function cleanupCloud(force) {
   try { names = fs.readdirSync(remoteDir()); } catch { out.skipped = 'پوشه خوانده نشد'; return out; }
   const now = Date.now();
   const active = new Set(Object.keys(cats).map((id) => (id + '.hsync').toLowerCase()));
-  const me = String(c.deviceId || '');
   const bk = path.join(userData, 'sync-backup', 'cloud-removed');
   for (const n of names) {
     const f = path.join(remoteDir(), n);
@@ -626,10 +578,8 @@ function cleanupCloud(force) {
     } else if (/\.hsync$/i.test(n)) {
       const id = n.replace(/\.hsync$/i, '');
       why = removedCats.includes(id) ? 'بخشی که دیگر همگام نمی‌شود' : 'نسخهٔ اضافی یا ناشناخته';
-    } else if (/^dev-[\w-]{1,40}\.json$/.test(n)) {
-      why = 'فایل قدیمی فهرست کامپیوترها'; // v91.6
     } else if (/^(dev|log)-[\w-]{1,40}\.json$/.test(n)) {
-      if (n !== 'dev-' + me + '.json' && n !== 'log-' + me + '.json' && now - st.mtimeMs > STALE_DEV) why = 'کامپیوتری که ۹۰ روز است دیده نشده';
+      why = 'فایل قدیمی فهرست کامپیوترها'; // v92: nothing is written per computer any more
     }
     if (!why) { out.kept.push(n); continue; }
     try {
@@ -667,46 +617,6 @@ async function cleanupNow() {
   }
 }
 
-// ---- v91: this computer's own run log is written to the folder (log-<id>.json, sealed) so the others (and you) can read what happened here
-function writeRunLog(force) {
-  const c = getCfg();
-  if (!c.deviceId || !/^[\w-]{1,40}$/.test(String(c.deviceId))) return;
-  if (!(prot.mode === 'protected' && keyV2)) return;
-  const now = Date.now();
-  if (!force && now - lastRunLogAt < 10 * 60 * 1000) return;
-  const lines = state.log.slice(-150).map((e) => ({ t: e.t, cat: e.cat, a: e.action, n: String(e.note || '').slice(0, 300), c: e.count, v: e.ver, rv: e.rver }));
-  const cat = 'log-' + c.deviceId;
-  const payload = { id: c.deviceId, name: c.deviceName, t: now, ver: appInfo.v, build: appInfo.b, lastRun: state.lastRun, lastOk: state.lastOk, lastError: state.lastError, lines, debug: debugTail(60).map((l) => l.slice(0, 400)) };
-  const body = JSON.stringify({ format: FORMAT, v: 1, cat, updated: now, app: appInfo, ...seal(payload, cat, { c: 0, t: now, h: '' }) });
-  fs.mkdirSync(remoteDir(), { recursive: true });
-  const f = path.join(remoteDir(), cat + '.json');
-  try {
-    fs.writeFileSync(f + '.tmp', body);
-    fs.renameSync(f + '.tmp', f);
-  } catch {
-    fs.writeFileSync(f, body);
-    try { fs.rmSync(f + '.tmp', { force: true }); } catch { /* ignore */ }
-  }
-  lastRunLogAt = now;
-}
-function readOtherLogs() {
-  const out = [];
-  if (!keyV2) return out;
-  const me = String(getCfg().deviceId || '');
-  let names = [];
-  try { names = fs.readdirSync(remoteDir()).filter((n) => /^log-[\w-]{1,40}\.json$/.test(n)); } catch { return out; }
-  for (const n of names) {
-    const id = n.slice(4, -5);
-    if (id === me) continue;
-    try {
-      const j = JSON.parse(fs.readFileSync(path.join(remoteDir(), n), 'utf8'));
-      if (!j || j.format !== FORMAT || j.cat !== 'log-' + id) continue;
-      out.push({ id, data: open(j, 'log-' + id).data || {} });
-    } catch (e) { out.push({ id, error: String((e && e.message) || e) }); }
-  }
-  return out;
-}
-
 // ---- v91: the text report (for sending to whoever looks into a sync problem). No data, no keys, no passwords.
 async function report(extra) {
   extra = extra || {};
@@ -720,7 +630,6 @@ async function report(extra) {
   for (const s of extra.system || []) add(s);
   add('');
   add('--- this computer ---');
-  add('name:', c.deviceName, ' id:', c.deviceId);
   add('sync on:', !!c.enabled, ' provider:', c.provider, ' interval(min):', c.interval);
   add('folder:', c.dir, ' exists:', !!(c.dir && fs.existsSync(c.dir)));
   let pv;
@@ -769,16 +678,6 @@ async function report(extra) {
   add('');
   add('--- history (last 80 lines, newest last) ---');
   for (const e of state.log.slice(-80)) add(fmtT(e.t), '|', e.cat || '-', '|', e.action, '|', e.count !== undefined ? e.count : '', '| writer program', e.rver === undefined ? '-' : e.rver || '?', '-> this', e.ver || '?', '|', e.note || '');
-  for (const o of readOtherLogs()) {
-    add('');
-    if (o.error) { add('--- log of computer ' + o.id + ': not readable: ' + o.error + ' ---'); continue; }
-    const d = o.data;
-    add('--- log of computer "' + (d.name || '?') + '" (' + o.id + ') program ' + (d.ver || '?') + ' written ' + fmtT(d.t) + '; lastRun ' + fmtT(d.lastRun) + ' lastOk ' + fmtT(d.lastOk) + ' ---');
-    add('lastError:', d.lastError || '-');
-    for (const e of (d.lines || []).slice(-60)) add(fmtT(e.t), '|', e.cat || '-', '|', e.a, '|', e.c !== undefined ? e.c : '', '| writer program', e.rv === undefined ? '-' : e.rv || '?', '|', e.n || '');
-    add('debug lines of that computer:');
-    for (const l of d.debug || []) add('  ' + l);
-  }
   add('');
   add('--- step by step log of this computer (last 400 lines) ---');
   for (const l of debugTail(400)) add(l);
@@ -813,7 +712,7 @@ async function runLocked(reason, opts, cfg) {
   const rid = ++runNo;
   const t0 = Date.now();
   loopWarn = {};
-  dlog('info', 'run #' + rid + ' start', { reason, phase: opts.phase || reason, only: opts.only, provider: cfg.provider, dir: cfg.dir, dirExists: !!(cfg.dir && fs.existsSync(cfg.dir)), app: appInfo.v + '/' + appInfo.b, device: cfg.deviceId });
+  dlog('info', 'run #' + rid + ' start', { reason, phase: opts.phase || reason, only: opts.only, provider: cfg.provider, dir: cfg.dir, dirExists: !!(cfg.dir && fs.existsSync(cfg.dir)), app: appInfo.v + '/' + appInfo.b });
   // v55: the folder is missing (pCloud is not running): start it and wait a little. Not when the browser is closing.
   if (cfg.dir && !fs.existsSync(cfg.dir) && reason !== 'quit' && cfg.provider !== 'usb') {
     const wait = reason === 'start' ? 6000 : 45000;
@@ -890,9 +789,6 @@ async function runLocked(reason, opts, cfg) {
       errors++;
       if (Date.now() - (lastLoopLog[id] || 0) > 30 * 60 * 1000) { lastLoopLog[id] = Date.now(); log(id, 'error', text); }
     }
-    try {
-      await heartbeat(reason === 'start' || reason === 'quit' || reason === 'manual');
-    } catch { /* only for the list of computers */ }
     // v91: leftovers in the folder are removed (once a day, or by the button) and this computer's own run log is written for the others to read
     try {
       if (reason !== 'quit' && (opts.cleanup || reason === 'manual' || Date.now() - (state.lastCleanup || 0) > CLEAN_EVERY)) cleanupCloud(false);
@@ -922,7 +818,6 @@ async function runLocked(reason, opts, cfg) {
     const sum = 'ارسال ' + done.send + '، دریافت ' + done.receive + '، ادغام ' + done.merge + '، بدون تغییر ' + done.none + (errors ? '، خطا ' + errors : '') + ' (' + (ms / 1000).toFixed(1) + ' ثانیه)';
     log('', 'run', (REASON_FA[reason] || reason) + ': ' + sum);
     dlog('info', 'run #' + rid + ' end', { reason, ...done, errors, ms });
-    try { writeRunLog(reason === 'manual' || reason === 'quit' || reason === 'start' || reason === 'startup' || errors > 0); } catch (e) { dlog('warn', 'run log not written', { err: String((e && e.message) || e) }); }
   } finally {
     saveState();
   }
@@ -996,7 +891,6 @@ async function resetFromCloud(password, secretKey, checkLatest) {
     }
     state.lastRun = Date.now();
     if (!out.errors) { state.lastOk = state.lastRun; state.lastError = ''; } else state.lastError = 'ریست کامل نشد (تاریخچهٔ همگام‌سازی را ببین)';
-    try { await heartbeat(true); } catch { /* only the list of computers */ }
     return out;
   } finally {
     running = false;
@@ -1038,7 +932,6 @@ function init(o) {
   loadKey = o.loadKey || (() => null);
   loadCreds = o.loadCreds || (() => null);
   appInfo = cleanApp(o.app);
-  devicesHook = o.onDevices || (() => {});
   pullHook = o.pull || (async () => {});
   pushHook = o.push || (async () => []);
   removedCats = Array.isArray(o.removedCats) ? o.removedCats : [];

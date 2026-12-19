@@ -56,14 +56,9 @@ function row(it) {
   const t = document.createElement('div'); t.className = 'title'; t.dir = 'auto'; t.textContent = it.title || hostOf(it.url);
   const u = document.createElement('div'); u.className = 'url'; u.textContent = it.url;
   txt.append(t, u);
-  // v88: which computer made this row (rows from before this version do not know it)
-  const dv = document.createElement('span');
-  dv.className = 'dev' + (it.devInfo && it.devInfo.me ? ' me' : '') + (it.devInfo ? '' : ' unk');
-  dv.textContent = it.devInfo ? (it.devInfo.me ? it.devInfo.name + ' (این کامپیوتر)' : it.devInfo.name) : 'کامپیوتر نامشخص';
-  dv.title = it.devInfo ? 'این ردیف را این کامپیوتر ساخته است' : 'این ردیف قبل از ثبت نام کامپیوتر ساخته شده است';
   const del = document.createElement('button'); del.className = 'del'; del.type = 'button'; del.textContent = '✕'; del.title = 'حذف از تاریخچه';
   del.addEventListener('click', async (e) => { e.stopPropagation(); await bapi.hsDelete(it.id); el.remove(); renderCal(); });
-  el.append(txt, dv, del);
+  el.append(txt, del);
   el.addEventListener('click', () => bapi.hsOpen(it.url, it.profile));
   return el;
 }

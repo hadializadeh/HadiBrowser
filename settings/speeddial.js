@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   let data = null;
-  const dev = () => (data && data.devices[0]) || null; // v91.6: only this one list exists
+  const dev = () => data; // v92: { syncOn, apps } — one list, no computer
 
   function thumb(a, onPick, onClear) {
     const b = document.createElement('button');
@@ -36,7 +36,7 @@
     const d = dev();
     if (!d) return;
     const clean = list.filter((a) => a.name.trim() && a.url.trim()).map((a) => ({ name: a.name.trim(), url: a.url.trim(), icon: a.icon || '' }));
-    const ok = await bapi.sdSave(d.id, clean);
+    const ok = await bapi.sdSave(clean);
     toast(!!ok, ok ? 'ذخیره شد' : 'ذخیره نشد');
     await load(true);
   }

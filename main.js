@@ -174,14 +174,13 @@ const DEFAULTS = {
   permissions: [], // remembered answers: { profile, origin, kind, decision }
   downloads: { dir: '', ask: false },
   // v52: sync between computers through a folder kept by pCloud (see sync.js; v58: pCloud is the only service)
-  sync: { enabled: false, provider: 'pcloud', dir: '', deviceId: '', deviceName: '', interval: 10, cats: {}, computers: [], server: { url: '', tokenEnc: '' } },
+  sync: { enabled: false, provider: 'pcloud', dir: '', interval: 10, cats: {}, server: { url: '', tokenEnc: '' } },
   // v55: the cloud program of this computer (pCloud): started when the browser opens if it is not running (exe '' = find it automatically)
   cloudApps: { pcloud: { auto: true, exe: '' } },
   // v56: Hadi Drive. auto = start the engine together with the browser (otherwise it starts when the blue icon is opened);
   // exe = HadiDrive.exe chosen by hand; proxy = 'auto' (the browser's SOCKS server) | 'off' | 'socks5://host:port'; (v58: the drive has no password of its own to remember: the password + Secret Key of this computer open it)
   drive: { auto: false, exe: '', proxy: 'auto' },
   // v54: speed dials belong to the COMPUTER (not to a Space): the other computers' lists are only a copy kept here, own = when this computer's list last changed
-  sdDevices: {},
   sdOwn: { hash: '', t: 0 },
   defaultReg: '', // v54: the browser path that was last registered with Windows as an installed browser
   // v46: the built-in Downloader app: connections per file, files at once, which browser downloads it takes over (only files of at least minMB)
@@ -365,22 +364,6 @@ const cleanPath = (p, d) => {
   const t = String(p || '').trim();
   return /^\/[^\s?#]*$/.test(t) && t.length <= 200 ? t : d;
 };
-// v91.1: the list of computers (names). It is made in Spaces -> Computers, travels with the sync part "computers", and this computer's name is picked from it
-// in Sync. An entry is { n: name, t: time of the last change, d: 1 when deleted } (the deleted ones stay so that a deletion reaches the other computers).
-function cleanComputerNames(list) {
-  const by = new Map();
-  for (const e of Array.isArray(list) ? list : []) {
-    if (!e || typeof e !== 'object') continue;
-    const n = String(e.n || '').trim().replace(/\s+/g, ' ').slice(0, 40);
-    if (!n) continue;
-    const k = n.toLowerCase();
-    const x = { n, t: Number(e.t) || 0, d: e.d ? 1 : 0 };
-    const o = by.get(k);
-    if (!o || x.t >= o.t) by.set(k, o && x.t === o.t && o.d !== x.d ? { ...x, d: 0 } : x);
-  }
-  return [...by.values()].sort((a, b) => a.n.localeCompare(b.n)).slice(0, 60);
-}
-const visibleComputerNames = () => cleanComputerNames(cfg.computerNames).filter((e) => !e.d).map((e) => e.n);
 function sanitizeWork(w) {
   w = w && typeof w === 'object' ? w : {};
   const sites = [];
@@ -423,7 +406,6 @@ function mergeCfg(saved) {
     permPolicy: { ...DEFAULTS.permPolicy, ...(saved.permPolicy || {}) },
     downloads: { ...DEFAULTS.downloads, ...(saved.downloads || {}) },
     downloader: { ...clone(DEFAULTS.downloader), ...(saved.downloader || {}) },
-    sdDevices: saved.sdDevices && typeof saved.sdDevices === 'object' && !Array.isArray(saved.sdDevices) ? saved.sdDevices : {},
     sdOwn: { ...DEFAULTS.sdOwn, ...(saved.sdOwn && typeof saved.sdOwn === 'object' ? saved.sdOwn : {}) },
     defaultReg: typeof saved.defaultReg === 'string' ? saved.defaultReg : '',
     history: { ...DEFAULTS.history, ...(saved.history || {}) },
@@ -451,14 +433,8 @@ function mergeCfg(saved) {
   delete c.drive.pw; // v58: the drive password is no longer stored by itself
   c.cloudApps.pcloud.auto = c.cloudApps.pcloud.auto !== false;
   c.cloudApps.pcloud.exe = typeof c.cloudApps.pcloud.exe === 'string' ? c.cloudApps.pcloud.exe.slice(0, 500) : '';
-  if (!Array.isArray(c.sync.computers)) c.sync.computers = [];
-  if (!c.sync.deviceId) c.sync.deviceId = crypto.randomBytes(4).toString('hex');
-  if (!c.sync.deviceName) c.sync.deviceName = String(os.hostname() || 'PC').slice(0, 40);
-  // v91.1: the first time, the list of computers starts with this computer and the ones already known
-  c.computerNames = cleanComputerNames(c.computerNames);
-  if (!Array.isArray(saved.computerNames)) {
-    c.computerNames = cleanComputerNames([c.sync.deviceName, ...c.sync.computers.map((x) => x && x.name)].map((n) => ({ n, t: 1 })));
-  }
+  // v92: nothing in the sync belongs to a computer: no id, no name, no list of computers (leftovers of older config files are dropped)
+  delete c.sync.deviceId; delete c.sync.deviceName; delete c.sync.computers; delete c.computerNames; delete c.sdDevices;
   if (c.newtabBg.mode === 'default2') c.newtabBg.mode = 'default'; // v37: only one default picture remains
   if (!['default', 'custom', 'none'].includes(c.newtabBg.mode)) c.newtabBg.mode = 'default';
   if (!BG_FILE_RE.test(String(c.newtabBg.file || ''))) c.newtabBg = { mode: c.newtabBg.mode === 'none' ? 'none' : 'default', file: '' };
@@ -5347,12 +5323,6 @@ const profileBrief = (id) => {
 };
 
 // v88: the computer that made a history row: its name (this computer: marked "me"), or an id that is not in the computers list any more
-const devBrief = (id) => {
-  if (!id) return null;
-  if (id === cfg.sync.deviceId) return { name: cfg.sync.deviceName, me: true };
-  const c = sArr(cfg.sync.computers).find((x) => x && x.id === id);
-  return { name: (c && c.name) || id, me: false };
-};
 ipcMain.handle('hs:days', (e, from, to) => {
   if (!fromHistory(e)) return null;
   return history.dayCounts(Number(from) || 0, Number(to) || Date.now());
@@ -5363,7 +5333,7 @@ ipcMain.handle('hs:list', (e, q) => {
   const r = history.list({ q: q.q, profile: q.profile === undefined ? '*' : q.profile, from: Number(q.from) || 0, to: Number(q.to) || 0, limit: 300, offset: parseInt(q.offset, 10) || 0 });
   return {
     total: r.total,
-    items: r.items.map((i) => ({ ...i, profileInfo: profileBrief(i.profile), devInfo: devBrief(i.dev) })),
+    items: r.items.map((i) => ({ id: i.id, url: i.url, title: i.title, time: i.time, profile: i.profile, profileInfo: profileBrief(i.profile) })),
     profiles: cfg.profiles.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar }))
   };
 });
@@ -5874,7 +5844,7 @@ async function collectCookies() {
 }
 
 // ---------------------------------------------------------------- v81: HadiPlayer listening statistics (per Persian month)
-// { v:1, songs: { <id>: { n: name, a: artist, m: { 'YYYY-MM' | 'old': { <deviceId>: count } } } } }
+// (v1 files, still read: { v:1, songs: { <id>: { n, a, m: { 'YYYY-MM' | 'old': { <writer>: count } } } } })
 // Counts are kept PER COMPUTER, so two computers merge by taking the larger number for each computer (nothing is added twice).
 const PLAYER_RE = /^hadiplayer:\/\/app\//;
 const fromPlayerPage = (e) => {
@@ -5883,23 +5853,55 @@ const fromPlayerPage = (e) => {
 const playsFile = () => path.join(app.getPath('userData'), 'player-plays.json');
 let playsData = null;
 let playsTimer = null;
+// v92: plays are kept as EVENTS, not as per-computer counters: { v:2, s: { <song id>: { n, a, e: { 'YYYY-MM'|'old': [ <event id>, ... ] } } } }.
+// An event id is unique (time + random for a new play); two computers merge by UNION, so nothing is counted twice or lost and no computer is
+// named in the data. Old files ({songs:{id:{m:{ym:{<computer>:count}}}}}) are read and turned into events (`<computer>.<i>`), same result on every computer.
+const PLAY_EV_RE = /^[\w.:-]{1,60}$/;
 function normPlays(d) {
-  const out = { v: 1, songs: {} };
-  const songs = d && typeof d === 'object' && d.songs && typeof d.songs === 'object' ? d.songs : {};
-  for (const id of Object.keys(songs)) {
-    const s = songs[id];
+  const out = { v: 2, s: {} };
+  const add = (id, n, a, ym, list) => {
+    if (!list.length) return;
+    const t = out.s[id] || (out.s[id] = { n: '', a: '', e: {} });
+    if (!t.n && n) t.n = n;
+    if (!t.a && a) t.a = a;
+    const set = new Set(t.e[ym] || []);
+    for (const x of list) set.add(x);
+    t.e[ym] = [...set];
+  };
+  const src = d && typeof d === 'object' ? d : {};
+  const S = src.s && typeof src.s === 'object' ? src.s : null;
+  const old = !S && src.songs && typeof src.songs === 'object' ? src.songs : null;
+  for (const id of Object.keys(S || old || {})) {
+    const s = (S || old)[id];
     if (!s || typeof s !== 'object' || id.length > 600) continue;
-    const m = {};
-    for (const ym of Object.keys(s.m && typeof s.m === 'object' ? s.m : {})) {
-      if (!/^(\d{4}-\d{2}|old)$/.test(ym)) continue;
-      const per = {};
-      for (const dev of Object.keys(s.m[ym] || {})) {
-        const n = Math.floor(Number(s.m[ym][dev]));
-        if (/^[\w-]{1,40}$/.test(dev) && n > 0 && n < 1e7) per[dev] = n;
+    const n = String(s.n || '').slice(0, 300), a = String(s.a || '').slice(0, 300);
+    if (S) {
+      for (const ym of Object.keys(s.e && typeof s.e === 'object' ? s.e : {})) {
+        if (!/^(\d{4}-\d{2}|old)$/.test(ym) || !Array.isArray(s.e[ym])) continue;
+        add(id, n, a, ym, s.e[ym].slice(0, 100000).filter((x) => typeof x === 'string' && PLAY_EV_RE.test(x)));
       }
-      if (Object.keys(per).length) m[ym] = per;
+    } else {
+      for (const ym of Object.keys(s.m && typeof s.m === 'object' ? s.m : {})) {
+        if (!/^(\d{4}-\d{2}|old)$/.test(ym)) continue;
+        const list = [];
+        for (const dev of Object.keys(s.m[ym] || {})) {
+          const c = Math.floor(Number(s.m[ym][dev]));
+          if (/^[\w-]{1,40}$/.test(dev) && c > 0 && c < 100000) for (let i = 0; i < c; i++) list.push(dev + '.' + i);
+        }
+        add(id, n, a, ym, list);
+      }
     }
-    if (Object.keys(m).length) out.songs[id] = { n: String(s.n || '').slice(0, 300), a: String(s.a || '').slice(0, 300), m };
+  }
+  for (const id of Object.keys(out.s)) for (const ym of Object.keys(out.s[id].e)) out.s[id].e[ym].sort();
+  return out;
+}
+// what the player page reads: the same shape as before ({songs:{id:{n,a,m:{ym:{all:count}}}}}), one count per month
+function playsView(d) {
+  const out = { v: 1, songs: {} };
+  for (const id of Object.keys(d.s)) {
+    const t = d.s[id], m = {};
+    for (const ym of Object.keys(t.e)) m[ym] = { all: t.e[ym].length };
+    out.songs[id] = { n: t.n, a: t.a, m };
   }
   return out;
 }
@@ -5916,32 +5918,34 @@ function savePlaysNow() {
 const savePlaysSoon = () => { if (!playsTimer) playsTimer = setTimeout(savePlaysNow, 1500); };
 function mergePlays(l, r) {
   const a = normPlays(l), b = normPlays(r);
-  for (const id of Object.keys(b.songs)) {
-    const s = b.songs[id], t = a.songs[id];
-    if (!t) { a.songs[id] = s; continue; }
+  for (const id of Object.keys(b.s)) {
+    const s = b.s[id], t = a.s[id];
+    if (!t) { a.s[id] = s; continue; }
     if (!t.n && s.n) t.n = s.n;
     if (!t.a && s.a) t.a = s.a;
-    for (const ym of Object.keys(s.m)) {
-      const x = t.m[ym] || (t.m[ym] = {});
-      for (const dev of Object.keys(s.m[ym])) x[dev] = Math.max(x[dev] || 0, s.m[ym][dev]);
-    }
+    for (const ym of Object.keys(s.e)) t.e[ym] = [...new Set([...(t.e[ym] || []), ...s.e[ym]])].sort();
   }
   return a;
 }
 function addPlay(p) {
   if (!p || typeof p.id !== 'string' || !p.id || p.id.length > 600 || !/^(\d{4}-\d{2}|old)$/.test(String(p.ym))) return false;
   const d = loadPlays();
-  const dev = cfg.sync.deviceId || 'local';
-  const s = d.songs[p.id] || (d.songs[p.id] = { n: '', a: '', m: {} });
-  if (p.name) s.n = String(p.name).slice(0, 300);
-  if (p.artist) s.a = String(p.artist).slice(0, 300);
-  const per = s.m[p.ym] || (s.m[p.ym] = {});
-  if (p.ym === 'old') per[dev] = Math.max(per[dev] || 0, Math.floor(Number(p.count)) || 0); // counts from before v81 (no date)
-  else per[dev] = (per[dev] || 0) + 1;
+  const t = d.s[p.id] || (d.s[p.id] = { n: '', a: '', e: {} });
+  if (p.name) t.n = String(p.name).slice(0, 300);
+  if (p.artist) t.a = String(p.artist).slice(0, 300);
+  const list = t.e[p.ym] || (t.e[p.ym] = []);
+  if (p.ym === 'old') {
+    // counts from before v81 (no date): fixed ids (the same on every computer: the larger count wins), so doing it again changes nothing
+    const c = Math.min(100000, Math.floor(Number(p.count)) || 0);
+    const have = new Set(list);
+    for (let i = 0; i < c; i++) if (!have.has('o.' + i)) list.push('o.' + i);
+  } else {
+    list.push(Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+  }
   savePlaysSoon();
   return true;
 }
-ipcMain.handle('plays:get', (e) => (fromPlayerPage(e) ? loadPlays() : null));
+ipcMain.handle('plays:get', (e) => (fromPlayerPage(e) ? playsView(loadPlays()) : null));
 ipcMain.handle('plays:add', (e, p) => (fromPlayerPage(e) ? addPlay(p) : false));
 ipcMain.handle('plays:addOld', (e, list) => {
   if (!fromPlayerPage(e) || !Array.isArray(list)) return false;
@@ -6045,10 +6049,16 @@ async function syncAfterCfg(proxyToo) {
   applyTheme();
   if (proxyToo) await applyProxy();
   broadcast();
+  // v92: an open Settings page keeps showing the old lists (and would save them back over what sync just took): tell it
+  for (const wc of allWebContents.getAllWebContents()) {
+    try {
+      if (!wc.isDestroyed() && /settings\.html/.test(wc.getURL())) wc.send('cfg:synced');
+    } catch { /* closed */ }
+  }
 }
 
 // ================================================================ v54: speed dials per COMPUTER, pictures shared by all computers
-// - the list of tiles (cfg.apps) belongs to this computer; the lists of the other computers are copies (cfg.sdDevices), synced by computer
+// - the list of tiles (cfg.apps) belongs to this computer; the lists of the other computers are copies (removed in v92)
 // - the picture of a site (96 px) is one for all computers: a change on one computer reaches the others (newer wins)
 let sdPics = {}; // tile address (see picKey) -> { d: data URL ('' = picture removed), t: when }  (older versions: site name)
 const sdPicsFile = () => path.join(app.getPath('userData'), 'sd-pics.json');
@@ -6132,11 +6142,7 @@ const sdHash = (apps) => crypto.createHash('sha1').update(JSON.stringify(sArr(ap
 function sdOwnEntry() {
   const h = sdHash(cfg.apps);
   if (cfg.sdOwn.hash !== h) cfg.sdOwn = { hash: h, t: Date.now() };
-  return { name: cfg.sync.deviceName, t: cfg.sdOwn.t, apps: clone(cfg.apps) };
-}
-function sdAll() {
-  // v91.6: one list for every computer
-  return [{ id: cfg.sync.deviceId, name: cfg.sync.deviceName, me: true, t: sdOwnEntry().t, apps: cfg.apps }];
+  return { t: cfg.sdOwn.t, apps: clone(cfg.apps) };
 }
 const withPics = (apps) => sArr(apps).map((a) => ({ name: a.name, url: a.url, icon: a.icon || '', pic: sdPicOf(a.url) }));
 
@@ -6162,12 +6168,13 @@ function syncCats() {
   const all = syncCatsAll();
   all.plays = {
     label: 'آمار پخش پلیر',
-    hint: 'هر آهنگ در هر ماه شمسی چند بار پخش شده (برای صفحهٔ «آمار» پلیر)',
-    get: () => clone(loadPlays()),
+    hint: 'هر آهنگ در هر ماه شمسی چند بار پخش شده (برای صفحهٔ «آمار» پلیر)؛ هر پخش یک رویداد یکتاست و کامپیوترها اجتماع می‌گیرند',
+    get: () => normPlays(loadPlays()),
     apply: async (d) => { playsData = normPlays(d); savePlaysNow(); },
     merge: (l, r) => mergePlays(l, r),
-    valid: (d) => !!d && typeof d === 'object' && !!d.songs && typeof d.songs === 'object',
-    count: (d) => Object.keys((d && d.songs) || {}).length
+    // v92: the new file has no `songs`, so a program older than v92 calls it invalid and leaves it alone (it would drop the events)
+    valid: (d) => !!d && typeof d === 'object' && ((!!d.s && typeof d.s === 'object') || (!!d.songs && typeof d.songs === 'object')),
+    count: (d) => Object.keys((d && (d.s || d.songs)) || {}).length
   };
   all.playerprefs = {
     label: 'لایک و دیسلایک پلیر',
@@ -6519,14 +6526,13 @@ function syncCatsAll() {
         const map = new Map();
         for (const i of [...histRowsLocal(r.items), ...histRowsLocal(l.items)]) {
           const k = histKey(i);
-          const o = map.get(k);
-          map.set(k, o && o.dev && !i.dev ? { ...i, dev: o.dev } : i); // v88: keep the computer that made the row, whichever copy knows it
+          map.set(k, i);
         }
         return { items: history.applyPurges([...map.values()], purges), purges };
       },
       merge3: (b, l, r) => {
         const purges = history.mergePurges(l.purges, r.purges);
-        const items = M3.list3(b && histRowsLocal(b.items), histRowsLocal(l.items), histRowsLocal(r.items), histKey, (x, y) => (x.dev || !y.dev ? x : { ...x, dev: y.dev }));
+        const items = M3.list3(b && histRowsLocal(b.items), histRowsLocal(l.items), histRowsLocal(r.items), histKey);
         return { items: history.applyPurges(items, purges), purges };
       },
       valid: (d) => d && Array.isArray(d.items),
@@ -7230,21 +7236,14 @@ ipcMain.handle('nt:pickIcon', async (e) => {
     return null;
   }
 });
-// ---- v54: manager of the speed dials (Settings > Bookmarks): every computer's list and the shared pictures
+// ---- v54/v92: manager of the speed dials (Settings > Bookmarks): the one list and the shared pictures
 ipcMain.handle('sd:get', (e) => {
   if (!fromSettings(e)) return null;
-  return { me: cfg.sync.deviceId, syncOn: !!cfg.sync.enabled, devices: sdAll().map((d) => ({ id: d.id, name: d.name, me: d.me, t: d.t, apps: withPics(d.apps) })) };
+  return { syncOn: !!cfg.sync.enabled, apps: withPics(cfg.apps) };
 });
-ipcMain.handle('sd:save', (e, id, apps) => {
-  if (!fromSettings(e) || typeof id !== 'string') return false;
-  const list = sdCleanApps(apps);
-  if (id === cfg.sync.deviceId) {
-    cfg.apps = list;
-  } else if (cfg.sdDevices[id]) {
-    cfg.sdDevices[id] = { ...cfg.sdDevices[id], t: Date.now(), apps: list }; // another computer's list: it takes it at its next sync
-  } else {
-    return false;
-  }
+ipcMain.handle('sd:save', (e, apps) => {
+  if (!fromSettings(e)) return false;
+  cfg.apps = sdCleanApps(apps);
   writeCfg();
   notifyNewtabs();
   return true;
@@ -8083,7 +8082,7 @@ app.whenReady().then(async () => {
   updater.init({ win: () => win, log: (lv, m2) => logger.log(lv, m2), lang: () => uiLang, onChange: () => broadcastUpdate() });
   installBuiltinApps();
   registerPlayerProtocol(session.defaultSession); // the Player runs in the general space
-  history.init(app.getPath('userData'), cfg.sync.deviceId);
+  history.init(app.getPath('userData'));
   pwlib.init(app.getPath('userData'), safeStorage); // v27: no master password; the key is protected by Windows
   try { pwlib.adoptOrphans((id) => !!profileById(id)); } catch { /* the next start tries again */ } // v91.2
   fs.mkdirSync(syncMirrorDir(), { recursive: true });
@@ -8102,18 +8101,6 @@ app.whenReady().then(async () => {
       try { b = String(JSON.parse(fs.readFileSync(path.join(__dirname, 'buildinfo.json'), 'utf8')).buildDate || ''); } catch { /* no build info */ }
       return { v: String(app.getVersion()).replace(/(\.0)+$/, ''), b };
     })(),
-    // v73: the other computers (name, version, the real time of their last sync) read from their heartbeat files
-    onDevices: (list) => {
-      const by = new Map(sArr(cfg.sync.computers).filter((x) => x && x.id).map((x) => [x.id, x]));
-      let changed = false;
-      for (const d of list) {
-        if (!d || d.id === cfg.sync.deviceId) continue;
-        const o = by.get(d.id) || {};
-        const n = { id: d.id, name: d.name || o.name || d.id, seen: Math.max(o.seen || 0, d.seen || 0), ver: d.ver, build: d.build };
-        if (!by.has(d.id) || n.seen !== o.seen || n.ver !== o.ver || n.build !== o.build || n.name !== o.name) { by.set(d.id, n); changed = true; }
-      }
-      if (changed) { cfg.sync.computers = [...by.values()]; writeCfg(); }
-    },
     // v57/v58: the key made from the sync password is kept here, encrypted by Windows for this user (the password itself is not in this file).
     // (v57 used safeStorage.encryptBuffer, which does not exist in Electron: nothing was saved and the password was asked again after every restart.)
     loadKey: () => {

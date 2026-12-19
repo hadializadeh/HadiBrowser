@@ -23,19 +23,17 @@ function pc(name) {
   const runs = A.sync.view().log.filter((e) => e.action === 'run');
   assert.ok(runs.length >= 2 && /خودکار/.test(runs[0].note) && /بدون تغییر 1/.test(runs[0].note), runs[0] && runs[0].note);
   console.log('ok  automatic runs are written to the history too:', runs[0].note);
-  // the run log is on the cloud folder, sealed
-  const lf = path.join(SUB, 'log-PCA.json');
-  assert.ok(fs.existsSync(lf));
-  assert.ok(!fs.readFileSync(lf, 'utf8').includes('PCA1'));
-  console.log('ok  log-<id>.json is written to the folder and sealed');
+  // v92: nothing is written per computer: no log-<id>.json, no dev-<id>.json
+  assert.ok(!fs.readdirSync(SUB).some((n) => /^(log|dev)-/.test(n)));
+  console.log('ok  no per-computer file is written to the folder');
   // the second computer reads it in its report
   const Bc = pc('PCB');
   await Bc.sync.joinPassword('correct horse battery staple', r.secretKey);
   await Bc.sync.run('manual');
   const rep = await Bc.sync.report({ system: ['os: test'], mainLog: 'main log line' });
-  assert.ok(/log of computer "PCA"/.test(rep) && /notes\.hsync/.test(rep) && /step by step log/.test(rep) && /main log line/.test(rep));
+  assert.ok(!/log of computer/.test(rep) && /notes\.hsync/.test(rep) && /step by step log/.test(rep) && /main log line/.test(rep));
   assert.ok(!rep.includes('correct horse') && !rep.includes(r.secretKey) && !rep.includes('PCA1'));
-  console.log('ok  report: files, parts, other computer log, step log; no password / key / data');
+  console.log('ok  report: files, parts, step log; no password / key / data');
   assert.ok(fs.readFileSync(path.join(Bc.ud, 'logs', 'sync-debug.log'), 'utf8').includes('write notes'));
   // leftovers
   for (const n of ['session.hsync', 'vpn.hsync', 'notes (1).hsync', 'x.hsync.tmp']) fs.writeFileSync(path.join(SUB, n), '{}');

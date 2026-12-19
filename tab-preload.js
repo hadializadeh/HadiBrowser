@@ -324,6 +324,7 @@ if (location.protocol === 'file:') {
     updState: call('upd:state'),
     updCheck: call('upd:check'),
     onUpdState: (cb) => ipcRenderer.on('upd:state', (_e, st) => cb(st)),
+    onCfgSynced: (cb) => ipcRenderer.on('cfg:synced', () => cb()),
     v2Pick: call('v2:pick'),
     v2Run: call('v2:run'),
     // settings: cookies / storage (optionally for one profile)
