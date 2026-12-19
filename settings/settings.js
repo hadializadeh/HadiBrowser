@@ -691,93 +691,8 @@ async function loadData() {
     card('کش', fmtSize(overview.sizes.cache))
   );
   $('#profileDir').textContent = 'پوشهٔ داده: ' + overview.profileDir;
-  loadCkSites();
 }
 
-// ------------------------------------------------------------ v91.5: manual cookie export, searchable multi-select
-// (sites grouped by registrable domain through ck:listSites, so one tick covers all of a site's related cookies)
-let ckSiteRows = []; // [{site, count}], for the current profile
-const ckSelected = new Set(); // sites the person ticked
-async function loadCkSites() {
-  ckSelected.clear();
-  const r = await bapi.ckListSites(curProfile());
-  ckSiteRows = (r && r.ok && r.sites) || [];
-  $('#ckSiteSearch').value = '';
-  renderCkSiteList('');
-  renderCkChips();
-}
-function renderCkSiteList(q) {
-  const box = $('#ckSiteList');
-  box.textContent = '';
-  if (!ckSiteRows.length) { box.append(mk('p', 'ck-empty', 'این پروفایل هنوز کوکی‌ای ندارد.')); return; }
-  const needle = q.trim().toLowerCase();
-  const rows = needle ? ckSiteRows.filter((d) => d.site.includes(needle)) : ckSiteRows;
-  if (!rows.length) { box.append(mk('p', 'ck-empty', 'سایتی با این نام پیدا نشد.')); return; }
-  for (const d of rows) {
-    const b = mk('button', 'tg' + (ckSelected.has(d.site) ? ' on' : ''));
-    b.type = 'button';
-    b.append(document.createTextNode(d.site + ' '), mk('small', '', '(' + d.count + ')'));
-    b.addEventListener('click', () => {
-      if (ckSelected.has(d.site)) ckSelected.delete(d.site); else ckSelected.add(d.site);
-      b.classList.toggle('on');
-      renderCkChips();
-    });
-    box.appendChild(b);
-  }
-}
-function renderCkChips() {
-  const box = $('#ckSiteChips');
-  box.textContent = '';
-  for (const site of ckSelected) {
-    const t = mk('span', 'tg on');
-    t.append(document.createTextNode(site + ' '));
-    const x = mk('button', 'x', '×');
-    x.type = 'button';
-    x.title = 'برداشتن ' + site;
-    x.addEventListener('click', () => { ckSelected.delete(site); renderCkChips(); renderCkSiteList($('#ckSiteSearch').value); });
-    t.appendChild(x);
-    box.appendChild(t);
-  }
-}
-$('#ckSiteSearch').addEventListener('input', (e) => renderCkSiteList(e.target.value));
-$('#ckExport').addEventListener('click', async () => {
-  if (!ckSelected.size) return flash($('#ckExportStatus'), false, 'اول حداقل یک سایت را انتخاب کن');
-  const r = await bapi.ckExportFile(curProfile(), [...ckSelected]);
-  if (r && r.canceled) return;
-  flash($('#ckExportStatus'), !!(r && r.ok), r && r.ok ? `ذخیره شد: ${r.count} کوکی (${r.path})` : (r && r.error) || 'ذخیره نشد');
-});
-async function loadCkImportSpaces() {
-  const l = await bapi.pfList();
-  const sel = $('#ckImportSpace');
-  const keep = sel.value;
-  sel.textContent = '';
-  const def = mk('option', '', 'پیش‌فرض (بدون پروفایل)'); def.value = '';
-  sel.appendChild(def);
-  for (const p of l.profiles) { const o = mk('option', '', p.name); o.value = p.id; sel.appendChild(o); }
-  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : '';
-}
-let ckPicked = '';
-$('#ckPickImport').addEventListener('click', async () => {
-  const p = await bapi.ckPickImport();
-  if (!p) return;
-  const pv = await bapi.ckImportPreview(p);
-  if (!pv || !pv.ok) { $('#ckImportGo').hidden = true; $('#ckImportInfo').textContent = ''; return flash($('#ckImportStatus'), false, (pv && pv.error) || 'خواندن فایل ممکن نشد'); }
-  ckPicked = p;
-  $('#ckImportGo').hidden = false;
-  $('#ckImportInfo').textContent = `فضای مبدأ: ${pv.spaceName || 'پیش‌فرض'} — سایت‌ها: ${pv.sites.join('، ')} — ${pv.count} کوکی` + (pv.date ? ' — ساخته‌شده: ' + new Date(pv.date).toLocaleString('fa-IR-u-ca-persian') : '');
-  flash($('#ckImportStatus'), true, 'فایل خوانده شد؛ فضای مقصد را انتخاب کن و «وارد کن» را بزن.');
-});
-$('#ckImportGo').addEventListener('click', async () => {
-  if (!ckPicked) return;
-  const r = await bapi.ckImportFile(ckPicked, $('#ckImportSpace').value, $('#ckKeepFresher').checked);
-  if (!r || !r.ok) return flash($('#ckImportStatus'), false, (r && r.error) || 'وارد نشد');
-  ckPicked = '';
-  $('#ckImportGo').hidden = true;
-  $('#ckImportInfo').textContent = '';
-  const keptMsg = r.kept ? ` — ${r.kept} تا چون ورود فعلی مقصد تازه‌تر بود دست‌نخورده ماند` : '';
-  flash($('#ckImportStatus'), true, `وارد شد: ${r.count} کوکی${keptMsg}. سایت‌های انتخاب‌شده در این فضا باید دیگر لاگین باشند.`);
-  if (curProfile() === $('#ckImportSpace').value || (!curProfile() && !$('#ckImportSpace').value)) loadData();
-});
 async function loadHistoryBox() {
   const s = await bapi.getSettings();
   if (!s) return;
@@ -800,7 +715,6 @@ async function loadDataTab() {
   loadDataSize();
   $('#dataDirPath').value = (await bapi.dataDir()) || '';
   await loadProfilesForData();
-  await loadCkImportSpaces();
   loadData();
 }
 async function clearKind(kind, question) {
@@ -919,7 +833,7 @@ function syRender(st) {
   for (const e of rows) {
     const tr = mk('tr', 'sy-' + e.action);
     tr.append(mk('td', '', syDate(e.t)), mk('td', '', SY_NAMES[e.cat] || e.cat || '—'), mk('td', '', SY_ACTIONS[e.action] || e.action),
-      mk('td', '', e.count !== undefined && e.count !== null ? String(e.count) : ''), mk('td', '', e.device || ''), syVerCell(e), mk('td', '', e.note || ''));
+      mk('td', '', e.count !== undefined && e.count !== null ? String(e.count) : ''), syVerCell(e), mk('td', '', e.note || ''));
     body.append(tr);
   }
 }
@@ -1184,17 +1098,6 @@ $('#syRepSave').addEventListener('click', async () => {
   else if (!r || !r.canceled) flash($('#syRepStatus'), false, (r && r.error) || 'ذخیره نشد');
 });
 $('#syRepOpen').addEventListener('click', () => bapi.logOpenDir());
-$('#syClean').addEventListener('click', async () => {
-  $('#syClean').disabled = true;
-  const r = await bapi.syCleanup();
-  $('#syClean').disabled = false;
-  if (!r || !r.ok) { flash($('#syCleanStatus'), false, (r && r.error) || 'انجام نشد'); return; }
-  if (r.skipped) flash($('#syCleanStatus'), false, r.skipped);
-  else flash($('#syCleanStatus'), true, r.removed.length ? r.removed.length + ' فایل اضافه پاک شد' : 'فایل اضافه‌ای نبود');
-  await syRefresh();
-});
-
-
 // ------------------------------------------------------------ v66: storage / cache management (like Telegram's "Storage usage")
 const ST_CATS = [['photos', 'عکس‌ها', '#4f8cff'], ['videos', 'ویدئوها', '#e0558a'], ['music', 'موسیقی', '#f2a33a'], ['files', 'فایل‌ها', '#3ecf8e'], ['other', 'سایر (تکه‌های بی‌صاحب)', '#9aa4b8']];
 const ST_LIMITS = [[1, '۱ گیگابایت'], [5, '۵ گیگابایت'], [10, '۱۰ گیگابایت'], [20, '۲۰ گیگابایت'], [50, '۵۰ گیگابایت'], [0, 'بدون محدودیت']];

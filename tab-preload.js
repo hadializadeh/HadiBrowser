@@ -302,7 +302,6 @@ if (location.protocol === 'file:') {
     syClearLog: call('sy:clearLog'),
     syReport: call('sy:report'),
     syReportSave: call('sy:reportSave'),
-    syCleanup: call('sy:cleanup'),
     syProtSet: call('sy:protSet'),
     syProtJoin: call('sy:protJoin'),
     syProtForget: call('sy:protForget'),
@@ -332,11 +331,6 @@ if (location.protocol === 'file:') {
     deleteDomain: call('d:deleteDomain'),
     clearData: call('d:clear'),
     // settings: manual cookie export/import (one Space, chosen sites -> an .hbck file -> another computer/Space)
-    ckListSites: call('ck:listSites'),
-    ckExportFile: call('ck:exportFile'),
-    ckPickImport: call('ck:pickImport'),
-    ckImportPreview: call('ck:importPreview'),
-    ckImportFile: call('ck:importFile'),
     // settings: profiles
     pfList: call('pf:list'),
     pfSaveProfile: call('pf:saveProfile'),

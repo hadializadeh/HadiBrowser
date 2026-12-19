@@ -44,4 +44,26 @@ assert.deepStrictEqual(K.reidSpaces(r, local), r); // doing it twice changes not
 const two = K.reidSpaces({ profiles: [{ id: 'pA1', name: 'Claude' }, { id: 'pA2', name: 'Claude' }], profileSites: [] }, [{ id: 'pB2', name: 'Claude' }]);
 assert.deepStrictEqual(two.profiles.map((p) => p.id), ['pB2', 'pA2']);
 console.log('ok  Space lists: same name is the same Space (no duplicates), rules renamed, repeatable');
+// 6. v91.9: a fixed sync key per Space; renaming the title keeps the link, a deleted key never comes back
+const A = [{ id: 'pA1', name: 'Claude', sk: 'n:claude' }];        // computer A: an old Space, key frozen from its name
+const B = [{ id: 'pB2', name: 'Claude' }];                         // computer B: same Space, not migrated yet (key derived from the name)
+assert.strictEqual(K.skOf(B[0]), 'n:claude');
+B[0].sk = K.skOf(B[0]);
+A[0].name = 'My Claude (renamed)';                                  // renamed on A: the key stays
+assert.strictEqual(K.skOf(A[0]), 'n:claude');
+assert.deepStrictEqual(K.reidSpaces({ profiles: A, profileSites: [] }, B).profiles.map((p) => p.id), ['pB2']); // still the same Space on B
+assert.deepStrictEqual(K.targets('n:claude', A), ['pA1']);          // cookies follow the key, not the title
+assert.ok(K.canonCookies({ pA1: [ck('a', '1')] }, A)['n:claude']);
+const nk = K.newSk();
+assert.ok(/^k:[0-9a-f]{10}$/.test(nk) && nk !== K.newSk());
+const withNew = [{ id: 'pN1', name: 'Same title', sk: nk }];
+assert.deepStrictEqual(K.targets(nk, withNew), ['pN1']);
+assert.ok(K.canonCookies({ pN1: [ck('a', '1')] }, withNew)[nk]);
+// deleted keys: union, newest time kept, junk ignored
+const dl = K.mergeDeleted([{ sk: 'n:old', t: 5 }, { sk: 'bad' }, null], [{ sk: 'n:old', t: 9 }, { sk: nk, t: 1 }]);
+assert.deepStrictEqual(dl.map((x) => [x.sk, x.t]).sort(), [['n:old', 9], [nk, 1]].sort());
+// a new Space with the same TITLE as a deleted one has another key, so it is not affected by the tombstone
+const dead = new Set(dl.map((x) => x.sk));
+assert.ok(dead.has(K.skOf({ name: 'Old' })) && !dead.has(K.skOf({ name: 'Old', sk: K.newSk() })));
+console.log('ok  fixed Space key: rename keeps the link, new keys are unique, deleted keys are remembered');
 console.log('all passed');

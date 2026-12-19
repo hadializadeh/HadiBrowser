@@ -28,7 +28,6 @@ const blocker = require('./blocker');
 const vault = require('./vault');
 const datejalali = require('./datejalali');
 const pwlib = require('./passwords');
-const cookieport = require('./cookieport'); // v91.3: manual cookie export/import (per Space, chosen sites only)
 const translateEn = require('./i18n/core').make(require('./i18n/en.js'));
 let uiLang = 'fa'; // 'fa' (default) | 'en'; mirrors cfg.language
 const T = (s) => (uiLang === 'en' ? translateEn(s) : s);
@@ -188,6 +187,7 @@ const DEFAULTS = {
   // v46: the built-in Downloader app: connections per file, files at once, which browser downloads it takes over (only files of at least minMB)
   downloader: { takeOver: true, connections: 8, maxActive: 3, minMB: 20, autoOpen: true, dir: '', excludeSites: ['chatgpt.com', 'claude.ai', 'instagram.com'] },
   history: { enabled: true, max: 20000 },
+  historyPurges: [], // v91.10: synced deletions of history, see history.js (purged / mergePurges)
   suggest: { history: true, google: true }, // address-bar suggestions
   bookmarks: [], // see bookmarks.js
   bookmarkBar: true,
@@ -549,6 +549,10 @@ function mergeCfg(saved) {
   }
   delete c.fdm; // v46: the hand-over to Free Download Manager is gone
   for (const k of ['profiles', 'profileSites', 'servers']) if (!Array.isArray(c[k])) c[k] = clone(DEFAULTS[k]);
+  // v91.9: every Space has a fixed sync key (see spacekeys.js); the title can be renamed without losing the link to the other computers
+  for (const p of c.profiles) if (p && typeof p === 'object') p.sk = spaceKeys.skOf(p);
+  c.deletedSpaces = spaceKeys.mergeDeleted(c.deletedSpaces);
+  c.historyPurges = history.mergePurges(c.historyPurges);
   // v0.6: ChatGPT / Claude need the VPN too; add them once to an existing list (the user can remove them again)
   if (saved.proxy && !saved.migrated60) {
     for (const d of ['chatgpt.com', 'openai.com', 'oaistatic.com', 'oaiusercontent.com', 'claude.ai', 'anthropic.com', 'claudeusercontent.com']) {
@@ -4440,6 +4444,7 @@ ipcMain.handle('sweep:clear', async (e) => {
     }
     if (!done) for (const origin of origins) await ses.clearStorageData({ origin, storages: ['localstorage', 'indexdb', 'websql', 'serviceworkers', 'cachestorage', 'filesystem'] });
     res.history = history.removeHost(history.hostKey(site.url), site.profile);
+    notePurge({ t: Date.now(), host: history.hostKey(site.url), ps: histPs(site.profile), pid: site.profile || '' });
     broadcast();
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
@@ -4800,104 +4805,6 @@ ipcMain.handle('d:clear', async (e, kind, profileId) => {
   return true;
 });
 
-// ---- v91.3: manual cookie export/import ("دریافت فایل کوکی‌ها" next to d:overview's site list in the data tab).
-// Separate from the automatic pCloud cookie sync (main.js's "cookies" syncCat): a one-off, on-demand copy of the
-// chosen sites' cookies from one Space, for the times the automatic sync is slow or did not land. No password:
-// AES-256 file like the portable passwords copy (passwords.js) — only HadiBrowser can open it; the file itself is a
-// live login session, so it is told apart from a plain settings file (never auto-uploaded, never put in the cloud).
-// v91.5: the site checklist, grouped by registrable domain (not by each exact cookie domain — Google alone sets
-// cookies on several, and ticking only one of them used to leave the real sign-in cookie behind on export).
-ipcMain.handle('ck:listSites', async (e, profileId) => {
-  if (!fromSettings(e)) return null;
-  if (profileId && !profileById(profileId)) return { ok: false, error: 'فضا پیدا نشد' };
-  const all = await sesArg(profileId).cookies.get({});
-  const map = new Map();
-  for (const c of all) {
-    const site = cookieport.registrableDomain(cookieDomain(c));
-    if (!site) continue;
-    let g = map.get(site);
-    if (!g) map.set(site, (g = { site, count: 0 }));
-    g.count++;
-  }
-  return { ok: true, sites: [...map.values()].sort((a, b) => b.count - a.count || a.site.localeCompare(b.site)) };
-});
-ipcMain.handle('ck:exportFile', async (e, profileId, sites) => {
-  if (!fromSettings(e)) return null;
-  const list = [...new Set(sArr(sites).map((s) => cookieport.siteOf(s)).filter(Boolean))];
-  if (!list.length) return { ok: false, error: 'هیچ سایتی انتخاب نشده' };
-  if (profileId && !profileById(profileId)) return { ok: false, error: 'فضا پیدا نشد' };
-  const ses = sesArg(profileId);
-  const all = await ses.cookies.get({});
-  const cookies = cookieport.pick(all, list);
-  if (!cookies.length) return { ok: false, error: 'برای این سایت‌ها در این فضا کوکی‌ای پیدا نشد (وارد سایت شده‌ای؟)' };
-  const spaceName = profileId ? (profileById(profileId) ? profileById(profileId).name : '') : 'پیش‌فرض';
-  const stamp = new Date().toISOString().slice(0, 10);
-  const r = await dialog.showSaveDialog(win, {
-    title: 'دریافت فایل کوکی‌ها',
-    defaultPath: path.join(app.getPath('documents'), `HadiBrowser-cookies-${stamp}.hbck`),
-    filters: [{ name: 'HadiBrowser cookies', extensions: ['hbck'] }]
-  });
-  if (r.canceled || !r.filePath) return { ok: false, canceled: true };
-  try {
-    cookieport.buildFile(r.filePath, { appVersion: app.getVersion(), spaceName, sites: list, cookies });
-  } catch (err) {
-    return { ok: false, error: 'ذخیره نشد: ' + err.message };
-  }
-  return { ok: true, path: r.filePath, count: cookies.length, sites: list };
-});
-ipcMain.handle('ck:pickImport', async (e) => {
-  if (!fromSettings(e)) return null;
-  const r = await dialog.showOpenDialog(win, {
-    title: 'انتخاب فایل کوکی‌ها',
-    properties: ['openFile'],
-    filters: [{ name: 'HadiBrowser cookies', extensions: ['hbck'] }]
-  });
-  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
-});
-// what an import would do (nothing is changed yet): which Space/sites the file is for and how many cookies it holds
-ipcMain.handle('ck:importPreview', (e, p) => {
-  if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
-  const r = cookieport.readFile(p);
-  if (!r.ok) return r;
-  return { ok: true, spaceName: r.spaceName, sites: r.sites, count: r.cookies.length, date: r.date, appVersion: r.appVersion };
-});
-ipcMain.handle('ck:importFile', async (e, p, profileId, keepFresher) => {
-  if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
-  if (profileId && !profileById(profileId)) return { ok: false, error: 'فضا پیدا نشد' };
-  const r = cookieport.readFile(p);
-  if (!r.ok) return r;
-  const ses = await ensureSession(profileId || null);
-  // v91.4: merge, don't blindly overwrite — a cookie already in the destination can be a newer sign-in than the
-  // file's; only the cookies the file actually carries are touched, everything else in the Space is left alone
-  // (unlike the automatic sync's "cookies" category, which replaces a whole Space's cookies at once).
-  const before = keepFresher === false ? [] : await ses.cookies.get({});
-  const existingKey = new Map(before.map((c) => [[c.name, cookieDomain(c), c.path || '/'].join('|'), c]));
-  let n = 0, kept = 0;
-  for (const c of r.cookies) {
-    const key = [c.name, cookieDomain(c), c.path || '/'].join('|');
-    if (keepFresher !== false && cookieport.existingWins(existingKey.get(key), c)) { kept++; continue; }
-    try {
-      await ses.cookies.set(cookieSetDetails(c, true));
-      n++;
-    } catch {
-      /* the engine rejected this one cookie; the rest still go in */
-    }
-  }
-  await flushAll();
-  // v91.5: a tab that is already open and showing the old "not logged in" page does not notice a cookie change by
-  // itself — the server is only asked again on the next navigation. Reload every open tab of this Space that is on
-  // one of the imported sites, so the login is visible right away instead of looking like the import "didn't work".
-  for (const t of tabs.values()) {
-    const sameSpace = profileId ? t.profile === profileId : !t.profile;
-    if (!sameSpace) continue;
-    let host = '';
-    try { host = hostOf(t.view.webContents.getURL()); } catch { /* no URL yet */ }
-    if (host && cookieport.matches(host, r.sites)) t.view.webContents.reload();
-    else t.view.webContents.send('pw-retry'); // still worth a password-form retry even off-site
-  }
-  return { ok: true, count: n, kept, total: r.cookies.length, sites: r.sites, spaceName: r.spaceName };
-});
-
 // ---- profiles (settings page)
 const cleanStartUrls = (v) =>
   (Array.isArray(v) ? v : String(v || '').split(/\r?\n/))
@@ -4912,6 +4819,7 @@ const avatarOk = (a) => AVATARS.includes(a) || CUSTOM_AVATAR_RE.test(String(a ||
 async function addProfile(name, avatar, startUrls) {
   const p = {
     id: 'p' + hex(4),
+    sk: spaceKeys.newSk(), // v91.9: never reused, so a deleted Space's key can not come back
     name: cleanName(name, 'پروفایل ' + (cfg.profiles.length + 1)),
     avatar: avatarOk(avatar) ? avatar : AVATARS[cfg.profiles.length % AVATARS.length],
     startUrls: cleanStartUrls(startUrls),
@@ -4977,6 +4885,8 @@ ipcMain.handle('pf:deleteProfile', async (e, id) => {
   return deleteProfileData(id);
 });
 async function deleteProfileData(id) {
+  const gone = profileById(id);
+  if (gone) cfg.deletedSpaces = spaceKeys.mergeDeleted(cfg.deletedSpaces, [{ sk: spaceKeys.skOf(gone), t: Date.now() }]); // v91.9: synced, so the other computers delete it too
   const ses = sessionOf(id);
   try {
     await ses.clearStorageData();
@@ -5457,14 +5367,29 @@ ipcMain.handle('hs:list', (e, q) => {
     profiles: cfg.profiles.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar }))
   };
 });
+// v91.10: every deletion of history is also written down as a "purge" and travels with the history part (see history.js), so the
+// other computers delete the same rows (a visit made after the purge is kept)
+const histPs = (profile) => (profile ? (profileById(profile) ? spaceKeys.skOf(profileById(profile)) : undefined) : '');
+function notePurge(p) {
+  const o = history.cleanPurge(p);
+  if (!o) return;
+  cfg.historyPurges = history.mergePurges(cfg.historyPurges, [o]);
+  writeCfg();
+}
 ipcMain.handle('hs:delete', (e, id) => {
   if (!fromHistory(e)) return false;
+  const row = history.byId(id);
   history.remove(id);
+  if (row) notePurge({ t: row.time, from: row.time, url: row.url, ps: histPs(row.profile), pid: row.profile || '' });
   return true;
 });
 ipcMain.handle('hs:clear', (e, range) => {
   if (!fromHistory(e)) return false;
-  history.clear(['today', 'week'].includes(range) ? range : 'all');
+  const r = ['today', 'week'].includes(range) ? range : 'all';
+  const now = Date.now();
+  const d = new Date(now);
+  history.clear(r);
+  notePurge({ t: now, from: r === 'today' ? new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() : r === 'week' ? now - 7 * 86400000 : undefined });
   return history.count();
 });
 ipcMain.handle('hs:open', (e, url, profile) => {
@@ -6217,6 +6142,22 @@ const withPics = (apps) => sArr(apps).map((a) => ({ name: a.name, url: a.url, ic
 
 // v78/v91.6: these parts are not synced (open tabs; the list of computers does not exist any more)
 const SYNC_REMOVED = ['session', 'computers']; // v91.6: settings, apps, VPN sites and servers are synced again; the computer list is gone
+// v91.10: history rows travel with the fixed key of their Space (`ps`), because Space ids are different on every computer
+const histNorm = (i) => {
+  if (!i || typeof i !== 'object' || i.ps !== undefined) return i;
+  if (!i.profile) return { ...i, ps: '' };
+  const p = profileById(i.profile);
+  return p ? { ...i, ps: spaceKeys.skOf(p) } : i;
+};
+const histKey = (i) => (i.ps !== undefined ? i.ps : i.profile || '') + '|' + i.time + '|' + i.url;
+function histRowsLocal(list) { // rows of any computer -> this computer's Space ids
+  return sArr(list).filter((i) => i && typeof i === 'object').map(histNorm).map((i) => {
+    if (typeof i.ps !== 'string') return i;
+    if (i.ps === '') return { ...i, profile: null };
+    const p = cfg.profiles.find((x) => spaceKeys.skOf(x) === i.ps);
+    return p ? { ...i, profile: p.id } : i;
+  });
+}
 function syncCats() {
   const all = syncCatsAll();
   all.plays = {
@@ -6318,11 +6259,20 @@ function syncCatsAll() {
     },
     spaces: {
       label: 'فضاها',
-      hint: 'فضاها و قاعده‌های «این سایت در کدام فضا باز شود». حذف یک فضا همگام نمی‌شود.',
-      get: () => ({ profiles: clone(cfg.profiles), profileSites: clone(cfg.profileSites), generalFkey: cfg.generalFkey }),
+      hint: 'فضاها و قاعده‌های «این سایت در کدام فضا باز شود». عنوان فضا را می‌شود عوض کرد؛ حذف یک فضا روی کامپیوترهای دیگر هم حذفش می‌کند.',
+      keepCopy: true,
+      get: () => ({ profiles: clone(cfg.profiles), profileSites: clone(cfg.profileSites), generalFkey: cfg.generalFkey, deleted: clone(cfg.deletedSpaces) }),
       apply: async (d0) => {
+        // v91.9: a Space deleted anywhere is deleted here too (its key is kept for ever, so it can not come back)
+        cfg.deletedSpaces = spaceKeys.mergeDeleted(cfg.deletedSpaces, d0 && d0.deleted);
+        const dead = new Set(cfg.deletedSpaces.map((x) => x.sk));
+        for (const p of [...cfg.profiles]) {
+          if (!dead.has(spaceKeys.skOf(p))) continue;
+          closeSpaceTabs(p.id);
+          await deleteProfileData(p.id);
+        }
         const d = spaceKeys.reidSpaces(d0, cfg.profiles); // v89: a Space with another id but the same name is the same Space
-        const rem = sArr(d.profiles).filter((p) => p && /^[\w-]{1,40}$/.test(String(p.id)) && typeof p.name === 'string');
+        const rem = sArr(d.profiles).filter((p) => p && /^[\w-]{1,40}$/.test(String(p.id)) && typeof p.name === 'string' && !dead.has(spaceKeys.skOf(p)));
         for (const rp of rem) {
           const c2 = { ...clone(rp), avatar: avatarOk(rp.avatar) ? rp.avatar : AVATARS[0] };
           const i = cfg.profiles.findIndex((x) => x.id === rp.id);
@@ -6338,7 +6288,11 @@ function syncCatsAll() {
       },
       merge: (l, r0) => {
         const r = spaceKeys.reidSpaces(r0, cfg.profiles);
-        return { ...l, profiles: sUnion(l.profiles, r.profiles, (p) => p.id), profileSites: sUnion(l.profileSites, r.profileSites, (x) => x.domain) };
+        const deleted = spaceKeys.mergeDeleted(l.deleted, r.deleted);
+        const dead = new Set(deleted.map((x) => x.sk));
+        const profiles = sUnion(l.profiles, r.profiles, (p) => p.id).filter((p) => !dead.has(spaceKeys.skOf(p)));
+        const ids = new Set(profiles.map((p) => p.id));
+        return { ...l, profiles, deleted, profileSites: sUnion(l.profileSites, r.profileSites, (x) => x.domain).map((x) => ({ ...x, profiles: sArr(x.profiles).filter((i) => ids.has(i)) })) };
       },
       valid: (d) => d && Array.isArray(d.profiles),
       count: (d) => sArr(d.profiles).length
@@ -6349,10 +6303,12 @@ function syncCatsAll() {
       keepCopy: true,
       // v91.2: a Space id is random on every computer, so a login also travels with the Space NAME; here the name finds the local Space
       // (same name = same Space), and a Space that does not exist on this computer -> the general Space
-      get: () => { const l = pwlib.snapshot(); return l && l.map((e) => ({ ...e, spaceName: e.space === 'general' ? '' : (profileById(e.space) ? profileById(e.space).name : '') })); },
+      get: () => { const l = pwlib.snapshot(); return l && l.map((e) => { const p = e.space === 'general' ? null : profileById(e.space); return { ...e, spaceName: p ? p.name : '', spaceSk: p ? spaceKeys.skOf(p) : '' }; }); }, // v91.9: matched by the Space's fixed key; the name is only for old files
       apply: (list) => {
         const local = (e) => {
           if (!e || !e.space || e.space === 'general') return 'general';
+          const bySk = typeof e.spaceSk === 'string' && e.spaceSk ? cfg.profiles.find((p) => spaceKeys.skOf(p) === e.spaceSk) : null;
+          if (bySk) return bySk.id;
           const byN = typeof e.spaceName === 'string' && e.spaceName ? cfg.profiles.find((p) => p.name === e.spaceName) : null;
           if (byN) return byN.id;
           return profileById(e.space) ? e.space : 'general';
@@ -6361,7 +6317,7 @@ function syncCatsAll() {
       },
       merge: (l, r) => {
         const map = new Map();
-        const sk = (e) => (e.spaceName ? 'n:' + String(e.spaceName).trim().toLowerCase() : pwlib.spaceKey(e.space));
+        const sk = (e) => (e.spaceSk || (e.spaceName ? spaceKeys.keyOfName(e.spaceName) : pwlib.spaceKey(e.space)));
         for (const e of [...sArr(l), ...sArr(r)]) {
           const k = sk(e) + '|' + e.origin + '|' + e.user;
           const o = map.get(k);
@@ -6370,7 +6326,7 @@ function syncCatsAll() {
         return [...map.values()];
       },
       merge3: (b, l, r) => {
-        const sk = (e) => (e.spaceName ? 'n:' + String(e.spaceName).trim().toLowerCase() : pwlib.spaceKey(e.space));
+        const sk = (e) => (e.spaceSk || (e.spaceName ? spaceKeys.keyOfName(e.spaceName) : pwlib.spaceKey(e.space)));
         return M3.list3(b, l, r, (e) => sk(e) + '|' + e.origin + '|' + e.user, (x, y) => ((y.updated || 0) > (x.updated || 0) ? y : x));
       },
       valid: (d) => Array.isArray(d),
@@ -6548,20 +6504,31 @@ function syncCatsAll() {
     },
     history: {
       label: 'تاریخچه',
+      hint: 'پاک‌کردن تاریخچه (همه / امروز / هفته / یک ردیف / یک سایت با جارو) روی کامپیوترهای دیگر هم اعمال می‌شود؛ بازدیدهای بعد از پاک‌کردن می‌مانند.',
       keepCopy: false,
-      get: () => ({ items: history.snapshot() }),
-      view: (d) => sArr(d.items).map((i) => (i.profile || '') + '|' + i.time + '|' + i.url),
-      apply: (d) => history.replaceAll(d.items, cfg.history.max),
+      // v91.10: a row also carries the fixed key of its Space (`ps`; '' = general) because Space ids differ between computers; `purges` = synced deletions
+      get: () => ({ items: history.snapshot().map((i) => ({ ...i, ps: histPs(i.profile) })), purges: clone(cfg.historyPurges) }),
+      view: (d) => [sArr(d.purges).map((p) => history.cleanPurge(p)).filter(Boolean).map((p) => [p.t, p.from || '', p.host || '', p.url || '', p.ps === undefined ? '-' : p.ps].join('|')).join(','), ...sArr(d.items).map((i) => (i.ps !== undefined ? i.ps : i.profile || '') + '|' + i.time + '|' + i.url)],
+      apply: (d) => {
+        cfg.historyPurges = history.mergePurges(cfg.historyPurges, d.purges);
+        writeCfg();
+        history.replaceAll(history.applyPurges(histRowsLocal(d.items), cfg.historyPurges), cfg.history.max);
+      },
       merge: (l, r) => {
+        const purges = history.mergePurges(l.purges, r.purges);
         const map = new Map();
-        for (const i of [...sArr(r.items), ...sArr(l.items)]) {
-          const k = (i.profile || '') + '|' + i.time + '|' + i.url;
+        for (const i of [...histRowsLocal(r.items), ...histRowsLocal(l.items)]) {
+          const k = histKey(i);
           const o = map.get(k);
           map.set(k, o && o.dev && !i.dev ? { ...i, dev: o.dev } : i); // v88: keep the computer that made the row, whichever copy knows it
         }
-        return { items: [...map.values()] };
+        return { items: history.applyPurges([...map.values()], purges), purges };
       },
-      merge3: (b, l, r) => ({ items: M3.list3(b && b.items, l.items, r.items, (i) => (i.profile || '') + '|' + i.time + '|' + i.url, (x, y) => (x.dev || !y.dev ? x : { ...x, dev: y.dev })) }),
+      merge3: (b, l, r) => {
+        const purges = history.mergePurges(l.purges, r.purges);
+        const items = M3.list3(b && histRowsLocal(b.items), histRowsLocal(l.items), histRowsLocal(r.items), histKey, (x, y) => (x.dev || !y.dev ? x : { ...x, dev: y.dev }));
+        return { items: history.applyPurges(items, purges), purges };
+      },
       valid: (d) => d && Array.isArray(d.items),
       count: (d) => sArr(d.items).length
     },
@@ -6927,10 +6894,6 @@ ipcMain.handle('sy:reportSave', async (e, text) => {
   const r = await dialog.showSaveDialog(win, { title: T('ذخیرهٔ گزارش همگام‌سازی'), defaultPath: path.join(app.getPath('documents'), 'HadiBrowser-sync-log-' + stamp + '.txt'), filters: [{ name: 'Text', extensions: ['txt'] }] });
   if (r.canceled || !r.filePath) return { ok: false, canceled: true };
   try { fs.writeFileSync(r.filePath, '\ufeff' + text); return { ok: true, path: r.filePath }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
-});
-ipcMain.handle('sy:cleanup', async (e) => {
-  if (!fromSettings(e)) return { ok: false, error: 'نامعتبر' };
-  try { return { ok: true, ...(await syncLib.cleanupNow()) }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
 ipcMain.handle('sy:clearLog', (e) => {
   if (!fromSettings(e)) return false;

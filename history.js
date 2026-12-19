@@ -91,6 +91,7 @@ function remove(id) {
   items = items.filter((i) => i.id !== id);
   save();
 }
+const byId = (id) => { const i = items.find((x) => x.id === id); return i ? { url: i.url, time: i.time, profile: i.profile || null } : null; };
 
 // range: all | today | week
 function clear(range) {
@@ -130,6 +131,40 @@ function removeHost(host, profile) {
 
 const count = () => items.length;
 
+// v91.10: DELETIONS that travel between computers. A purge says "every row matching this, made up to time t, is gone":
+//   { t, from?, host?, url?, ps?, pid? }   t = when it was done (a visit made later survives), from = only rows made at/after it,
+//   host = only that site (www. ignored), url = exactly that page, ps = the Space's fixed sync key ('' = general), pid = the Space id on the
+//   computer that did it (only used for rows that carry no ps). No filter at all = "clear everything up to t".
+function purged(row, p) {
+  if (!row || !p || !(row.time <= p.t)) return false;
+  if (p.from && row.time < p.from) return false;
+  if (p.host && hostKey(row.url) !== p.host) return false;
+  if (p.url && row.url !== p.url) return false;
+  if (p.ps !== undefined) {
+    if (row.ps !== undefined) { if (row.ps !== p.ps) return false; } else if ((row.profile || '') !== (p.pid || '')) return false;
+  }
+  return true;
+}
+const applyPurges = (rows, purges) => (Array.isArray(purges) && purges.length ? (Array.isArray(rows) ? rows : []).filter((r) => !purges.some((p) => purged(r, p))) : (Array.isArray(rows) ? rows : []));
+const purgeKey = (p) => [p.t, p.from || '', p.host || '', p.url || '', p.ps === undefined ? '-' : p.ps].join('|');
+const PURGE_MAX = 300, PURGE_KEEP_MS = 180 * 86400000;
+function cleanPurge(p) {
+  if (!p || typeof p !== 'object' || !(Number(p.t) > 0)) return null;
+  const o = { t: Number(p.t) };
+  if (Number(p.from) > 0) o.from = Number(p.from);
+  if (typeof p.host === 'string' && p.host) o.host = p.host.slice(0, 200);
+  if (typeof p.url === 'string' && p.url) o.url = p.url.slice(0, 2000);
+  if (typeof p.ps === 'string') o.ps = p.ps.slice(0, 40);
+  if (typeof p.pid === 'string' && p.pid) o.pid = p.pid.slice(0, 40);
+  return o;
+}
+function mergePurges(...lists) {
+  const m = new Map();
+  const old = Date.now() - PURGE_KEEP_MS;
+  for (const l of lists) for (const x of Array.isArray(l) ? l : []) { const p = cleanPurge(x); if (p && p.t > old) m.set(purgeKey(p), p); }
+  return [...m.values()].sort((a, b) => a.t - b.t || (purgeKey(a) < purgeKey(b) ? -1 : 1)).slice(-PURGE_MAX);
+}
+
 // v52: sync between computers: every entry without its local number, and a replacement of the whole list
 const validDev = (d) => (typeof d === 'string' && /^[\w-]{1,40}$/.test(d) ? d : undefined);
 function snapshot() {
@@ -144,4 +179,4 @@ function replaceAll(list, max) {
   flush();
 }
 
-module.exports = { forHost, removeHost, hostKey, snapshot, replaceAll, init, add, setTitle, list, remove, clear, count, dayCounts, flush };
+module.exports = { byId, purged, applyPurges, mergePurges, cleanPurge, forHost, removeHost, hostKey, snapshot, replaceAll, init, add, setTitle, list, remove, clear, count, dayCounts, flush };

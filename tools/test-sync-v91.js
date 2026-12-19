@@ -61,9 +61,9 @@ function pc(name) {
     await Bc.sync.run('manual');
   }
   const v = Bc.sync.view();
-  assert.ok(/Home/.test(v.lastError) && /HOME1/.test(v.lastError) && /به‌روز/.test(v.lastError), v.lastError);
+  assert.ok(/قالب قدیمی/.test(v.lastError) && /به‌روز/.test(v.lastError) && !/Home|HOME1/.test(v.lastError), v.lastError); // v91.8: no device name any more
   assert.strictEqual(JSON.parse(fs.readFileSync(notes, 'utf8')).enc, 3);
-  console.log('ok  old-format file coming back again and again: the writer is named, the file is converted each time:', v.lastError.slice(0, 90));
+  console.log('ok  old-format file coming back again and again: warned without any device name, the file is converted each time:', v.lastError.slice(0, 90));
   console.log('all passed');
   process.exit(0); // timers of sync.js (interval) would keep the process alive
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

@@ -10,18 +10,29 @@ const sObj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const norm = (n) => String(n || '').trim().replace(/\s+/g, ' ').toLowerCase();
 const sameName = (a, b) => norm(a) === norm(b);
 const keyOfName = (name) => 'n:' + norm(name);
+// v91.9: a Space has a fixed sync key `sk` (the title `name` can be renamed freely). Spaces made before v91.9 get 'n:<name at that time>' —
+// the same on every computer, so two computers that upgrade on their own still agree. New Spaces get a random 'k:<hex>'.
+const newSk = () => 'k:' + require('crypto').randomBytes(5).toString('hex');
+const skOf = (p) => (p && typeof p.sk === 'string' && /^[nk]:.+/.test(p.sk) ? p.sk : keyOfName(p && p.name));
+const isKey = (k) => /^[nk]:/.test(String(k));
+// the deleted Spaces: [{ sk, t }] — a key stays here for ever, so the Space can never come back from another computer
+function mergeDeleted(...lists) {
+  const m = new Map();
+  for (const l of lists) for (const x of sArr(l)) if (x && typeof x.sk === 'string' && isKey(x.sk)) { const o = m.get(x.sk); if (!o || (x.t || 0) > (o.t || 0)) m.set(x.sk, { sk: x.sk, t: Number(x.t) || 0 }); }
+  return [...m.values()].slice(-500);
+}
 
 // the key a cookie list is stored under, for this computer's Spaces: 'default' | 'n:<name>' | (unknown old-style id: unchanged)
 function canonKey(key, profiles) {
-  if (key === 'default' || /^n:/.test(String(key))) return key;
+  if (key === 'default' || isKey(key)) return key;
   const p = sArr(profiles).find((x) => x && x.id === key);
-  return p ? keyOfName(p.name) : key;
+  return p ? skOf(p) : key;
 }
 // the local Space ids (null = the general space) that a key stands for
 function targets(key, profiles) {
   if (key === 'default') return [null];
   const list = sArr(profiles).filter((p) => p && typeof p.name === 'string');
-  if (/^n:/.test(String(key))) return list.filter((p) => keyOfName(p.name) === key).map((p) => p.id);
+  if (isKey(key)) return list.filter((p) => skOf(p) === key).map((p) => p.id);
   return list.some((p) => p.id === key) ? [key] : [];
 }
 const cookieKey = (c) => [c.name, String(c.domain || '').replace(/^\./, ''), c.path || '/'].join('|');
@@ -47,7 +58,7 @@ function canonCookies(d, profiles) {
   return out;
 }
 
-// Space list of another computer -> the same list with ids/names matched to the local Spaces (by id first, then by name).
+// Space list of another computer -> the same list with ids/names matched to the local Spaces (by id first, then by the sync key `sk`).
 // profileSites rules (which Space opens a site) are renamed the same way.
 function reidSpaces(d, localProfiles) {
   const local = sArr(localProfiles);
@@ -57,15 +68,15 @@ function reidSpaces(d, localProfiles) {
   for (const rp of rem) if (local.some((x) => x.id === rp.id)) { map.set(rp.id, rp.id); taken.add(rp.id); }
   for (const rp of rem) {
     if (map.has(rp.id)) continue;
-    const l = local.find((x) => !taken.has(x.id) && sameName(x.name, rp.name));
+    const l = local.find((x) => !taken.has(x.id) && skOf(x) === skOf(rp));
     if (l) { map.set(rp.id, l.id); taken.add(l.id); }
   }
   const fix = (id) => (map.has(id) ? map.get(id) : id);
   return {
     ...d,
-    profiles: rem.map((p) => ({ ...p, id: fix(p.id) })),
+    profiles: rem.map((p) => ({ ...p, id: fix(p.id), sk: skOf(p) })),
     profileSites: sArr(d && d.profileSites).map((r) => (r && typeof r === 'object' ? { ...r, profiles: [...new Set(sArr(r.profiles).map(fix))], last: r.last ? fix(r.last) : r.last } : r))
   };
 }
 
-module.exports = { norm, sameName, keyOfName, canonKey, targets, mergeLists, canonCookies, reidSpaces };
+module.exports = { newSk, skOf, isKey, mergeDeleted, norm, sameName, keyOfName, canonKey, targets, mergeLists, canonCookies, reidSpaces };
