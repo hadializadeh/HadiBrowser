@@ -88,4 +88,20 @@ function readFile(filePath) {
   }
 }
 
-module.exports = { siteOf, matches, pick, buildFile, readFile };
+// v91.4: merge decision for import — should the cookie ALREADY in the destination win over the one from the file?
+// There is no "last changed" timestamp on a cookie, so this is a best-effort guess from what a cookie does carry:
+//   - no existing cookie at all -> nothing to keep, the file's cookie always goes in
+//   - both are session-only (no expiry) -> cannot tell which is newer; keep the destination's (a session cookie
+//     there means someone is using that login right now on this computer)
+//   - one is session-only and the other persists (has an expiry) -> the persisting one is the more complete login
+//     (a fresh sign-in is what sets the long expiry), so it wins, whichever side it is on
+//   - both persist -> whichever expires further in the future is the newer sign-in; it wins
+function existingWins(existing, incoming) {
+  if (!existing) return false;
+  const eSession = !!existing.session, iSession = !!incoming.session;
+  if (eSession && iSession) return true;
+  if (eSession !== iSession) return eSession ? false : true; // the persisting side wins, no matter which it is
+  return (existing.expirationDate || 0) > (incoming.expirationDate || 0);
+}
+
+module.exports = { siteOf, matches, pick, buildFile, readFile, existingWins };

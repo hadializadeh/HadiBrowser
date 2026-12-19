@@ -68,5 +68,19 @@ const ck = require('../cookieport.js');
   console.log('ok  a foreign or missing file is refused, not crashed on');
 
   for (const p of [tmp, tamperPath, otherPath]) { try { fs.unlinkSync(p); } catch { /* ignore */ } }
+
+  // 8) merge decision (v91.4): no cookie in the destination yet -> nothing to keep, the file's cookie always goes in
+  assert.strictEqual(ck.existingWins(undefined, { session: true }), false);
+  // both session-only (no way to tell which is newer) -> keep the destination's, it is in active use right now
+  assert.strictEqual(ck.existingWins({ session: true }, { session: true }), true);
+  // destination persists (has signed in for real), file's cookie is only session-scoped -> destination wins
+  assert.strictEqual(ck.existingWins({ session: false, expirationDate: 1000 }, { session: true }), true);
+  // destination is only session-scoped, file's cookie persists -> the file (the more complete sign-in) wins
+  assert.strictEqual(ck.existingWins({ session: true }, { session: false, expirationDate: 1000 }), false);
+  // both persist: whichever expires further in the future is the newer sign-in and wins
+  assert.strictEqual(ck.existingWins({ session: false, expirationDate: 2000 }, { session: false, expirationDate: 1000 }), true);
+  assert.strictEqual(ck.existingWins({ session: false, expirationDate: 1000 }, { session: false, expirationDate: 2000 }), false);
+  console.log('ok  existingWins(): merge keeps whichever side is the newer sign-in');
+
   process.exit(0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

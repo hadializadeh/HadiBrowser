@@ -774,12 +774,13 @@ $('#ckPickImport').addEventListener('click', async () => {
 });
 $('#ckImportGo').addEventListener('click', async () => {
   if (!ckPicked) return;
-  const r = await bapi.ckImportFile(ckPicked, $('#ckImportSpace').value);
+  const r = await bapi.ckImportFile(ckPicked, $('#ckImportSpace').value, $('#ckKeepFresher').checked);
   if (!r || !r.ok) return flash($('#ckImportStatus'), false, (r && r.error) || 'وارد نشد');
   ckPicked = '';
   $('#ckImportGo').hidden = true;
   $('#ckImportInfo').textContent = '';
-  flash($('#ckImportStatus'), true, `وارد شد: ${r.count} کوکی. سایت‌های انتخاب‌شده در این فضا باید دیگر لاگین باشند.`);
+  const keptMsg = r.kept ? ` — ${r.kept} تا چون ورود فعلی مقصد تازه‌تر بود دست‌نخورده ماند` : '';
+  flash($('#ckImportStatus'), true, `وارد شد: ${r.count} کوکی${keptMsg}. سایت‌های انتخاب‌شده در این فضا باید دیگر لاگین باشند.`);
   if (curProfile() === $('#ckImportSpace').value || (!curProfile() && !$('#ckImportSpace').value)) loadData();
 });
 async function loadHistoryBox() {

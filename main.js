@@ -4843,14 +4843,21 @@ ipcMain.handle('ck:importPreview', (e, p) => {
   if (!r.ok) return r;
   return { ok: true, spaceName: r.spaceName, sites: r.sites, count: r.cookies.length, date: r.date, appVersion: r.appVersion };
 });
-ipcMain.handle('ck:importFile', async (e, p, profileId) => {
+ipcMain.handle('ck:importFile', async (e, p, profileId, keepFresher) => {
   if (!fromSettings(e) || typeof p !== 'string') return { ok: false };
   if (profileId && !profileById(profileId)) return { ok: false, error: 'فضا پیدا نشد' };
   const r = cookieport.readFile(p);
   if (!r.ok) return r;
   const ses = await ensureSession(profileId || null);
-  let n = 0;
+  // v91.4: merge, don't blindly overwrite — a cookie already in the destination can be a newer sign-in than the
+  // file's; only the cookies the file actually carries are touched, everything else in the Space is left alone
+  // (unlike the automatic sync's "cookies" category, which replaces a whole Space's cookies at once).
+  const before = keepFresher === false ? [] : await ses.cookies.get({});
+  const existingKey = new Map(before.map((c) => [[c.name, cookieDomain(c), c.path || '/'].join('|'), c]));
+  let n = 0, kept = 0;
   for (const c of r.cookies) {
+    const key = [c.name, cookieDomain(c), c.path || '/'].join('|');
+    if (keepFresher !== false && cookieport.existingWins(existingKey.get(key), c)) { kept++; continue; }
     try {
       await ses.cookies.set(cookieSetDetails(c, true));
       n++;
@@ -4860,7 +4867,7 @@ ipcMain.handle('ck:importFile', async (e, p, profileId) => {
   }
   await flushAll();
   for (const t of tabs.values()) t.view.webContents.send('pw-retry'); // v91.3: pages depending on login state re-check it, same signal a password import sends
-  return { ok: true, count: n, total: r.cookies.length, sites: r.sites, spaceName: r.spaceName };
+  return { ok: true, count: n, kept, total: r.cookies.length, sites: r.sites, spaceName: r.spaceName };
 });
 
 // ---- profiles (settings page)
