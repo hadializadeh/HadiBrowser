@@ -43,7 +43,8 @@ function pc(name) {
   fs.writeFileSync(path.join(SUB, 'readme.txt'), 'mine');
   const c = await Bc.sync.cleanupNow();
   assert.strictEqual(c.removed.length, 4, JSON.stringify(c));
-  assert.ok(fs.existsSync(path.join(SUB, 'notes.hsync')) && fs.existsSync(path.join(SUB, 'key.json')) && fs.existsSync(path.join(SUB, 'readme.txt')) && fs.existsSync(path.join(SUB, 'dev-PCA.json')));
+  assert.ok(fs.existsSync(path.join(SUB, 'notes.hsync')) && fs.existsSync(path.join(SUB, 'key.json')) && fs.existsSync(path.join(SUB, 'readme.txt')));
+  assert.ok(!fs.existsSync(path.join(SUB, 'dev-PCA.json')), 'v91.6: no heartbeat file');
   assert.ok(fs.readdirSync(path.join(Bc.ud, 'sync-backup', 'cloud-removed')).length === 4);
   console.log('ok  cleanup: removed parts / copies / old .tmp go (with a backup), real files and strangers stay');
   // an old-format file keeps coming back: after 3 times the writer is named
@@ -64,4 +65,5 @@ function pc(name) {
   assert.strictEqual(JSON.parse(fs.readFileSync(notes, 'utf8')).enc, 3);
   console.log('ok  old-format file coming back again and again: the writer is named, the file is converted each time:', v.lastError.slice(0, 90));
   console.log('all passed');
+  process.exit(0); // timers of sync.js (interval) would keep the process alive
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

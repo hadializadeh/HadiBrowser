@@ -351,6 +351,25 @@ function keepCopy(id, data) {
   }
 }
 
+// v91.7: the BASE of a part = the data this computer and the cloud agreed on at the last sync. It makes real deletions possible: an item that is in
+// the base but gone from one side was deleted there (merge3.js). Sealed like every other copy of the data (sync-base/<id>.json), only on this computer.
+const baseFile = (id) => path.join(userData, 'sync-base', id + '.json');
+function saveBase(id, data) {
+  try {
+    fs.mkdirSync(path.join(userData, 'sync-base'), { recursive: true });
+    const f = baseFile(id);
+    fs.writeFileSync(f + '.tmp', JSON.stringify({ format: FORMAT, v: 1, cat: id, ...seal(data, id, { c: 0, t: Date.now(), h: '' }) }));
+    fs.renameSync(f + '.tmp', f);
+  } catch (e) { dlog('warn', 'base ' + id + ' not saved', { err: String((e && e.message) || e) }); }
+}
+function loadBase(id) {
+  try {
+    const j = JSON.parse(fs.readFileSync(baseFile(id), 'utf8'));
+    if (!j || j.cat !== id) return null;
+    return open(j, id).data;
+  } catch { return null; }
+}
+
 function log(cat, action, note, extra) {
   const c = getCfg();
   // ver = this computer's program; rver = the program that wrote the file that was read (receive / merge / errors about a file)
@@ -388,15 +407,17 @@ async function syncCat(id, phase) {
   detail = { lh: h8(lh), st: h8(st.local) + '/' + h8(st.remote), maxC: st.maxC || 0, pending: !!st.pending };
   if (remote) Object.assign(detail, { rh: h8(remote.hash), enc: remote.raw.enc || 1, wdev: remote.device && remote.device.name, wid: remote.device && remote.device.id, wver: (remote.app && remote.app.v) || '', wbuild: (remote.app && remote.app.b) || '', upd: fmtT(remote.updated) });
   const info = (d) => (c.count ? c.count(d) : undefined);
-  const settle = (l, r) => {
+  const settle = (l, r, data) => {
     st.local = l;
     st.remote = r;
     st.pending = false;
+    if (data !== undefined && data !== null && st.baseH !== l) { saveBase(id, data); st.baseH = l; } // v91.7: what both sides now hold
   };
+  const mergeData = (lo, re) => (c.merge3 ? c.merge3(loadBase(id), lo, re) : c.merge(lo, re));
 
   if (!remote) {
     writeRemote(id, local, lh);
-    settle(lh, lh);
+    settle(lh, lh, local);
     log(id, 'send', 'اولین ارسال', { count: info(local) });
     return 'send';
   }
@@ -410,7 +431,7 @@ async function syncCat(id, phase) {
     st.pending = true;
   }
   if (remote.hash === lh) {
-    settle(lh, remote.hash);
+    settle(lh, remote.hash, local);
     return 'none'; // already identical
   }
   if (!localChanged && !remoteChanged) return 'none';
@@ -419,14 +440,14 @@ async function syncCat(id, phase) {
   if (c.startOnly && phase !== 'start') {
     if (!localChanged) return 'none';
     writeRemote(id, local, lh);
-    settle(lh, lh);
+    settle(lh, lh, local);
     log(id, 'send', '', { count: info(local) });
     return 'send';
   }
   const dev = { device: remote.device && remote.device.name, devId: remote.device && remote.device.id, rapp: remote.app };
   if (localChanged && !remoteChanged) {
     writeRemote(id, local, lh);
-    settle(lh, lh);
+    settle(lh, lh, local);
     log(id, 'send', '', { count: info(local) });
     return 'send';
   }
@@ -452,7 +473,7 @@ async function syncCat(id, phase) {
       // v80: a file of the old kind (enc 2, written by a program older than v70/v73) after a newer one was seen. For a part that CAN be
       // merged (history, cookies ...) the two are united and the folder gets the new kind of file, instead of the same error every minute
       // for ever. Parts that cannot be merged keep the error (taking or overwriting them could lose data).
-      if (c.merge) legacy = true;
+      if (c.merge || c.merge3) legacy = true;
       else throw Object.assign(new Error('oldapp'), { oldapp: true });
     }
   } catch (e) {
@@ -462,20 +483,20 @@ async function syncCat(id, phase) {
   }
   if (stale) {
     writeRemote(id, local, lh);
-    settle(lh, lh);
+    settle(lh, lh, local);
     log(id, 'send', 'فایل داخل پوشه از فایلی که قبلاً دیده شده قدیمی‌تر بود (دو کامپیوتر هم‌زمان نوشتند، یا ابر هنوز فایل قبلی را نشان می‌داد، یا فایل قدیمی برگردانده شد)؛ نادیده گرفته و نسخهٔ این کامپیوتر دوباره نوشته شد. نسخهٔ نویسندهٔ فایل: ' + verText(remote.app), { count: info(local), rapp: remote.app });
     return 'send';
   }
   if (c.valid && !c.valid(rdata)) throw new Error('محتوای «' + c.label + '» معتبر نیست؛ دست نخورد');
 
   if (legacy) {
-    const merged = c.merge(local, rdata);
+    const merged = mergeData(local, rdata);
     if (c.keepCopy !== false) keepCopy(id, local);
     await c.apply(merged);
     const after = await c.get();
     const ah = hashOf(id, after);
     writeRemote(id, after, ah);
-    settle(ah, ah);
+    settle(ah, ah, after);
     detail.legacy = true;
     noteLegacy(id, remote);
     log(id, 'merge', 'فایل ابر قدیمی (برنامهٔ قبل از ۷۳) بود؛ ادغام و به قالب جدید تبدیل شد', { ...dev, count: info(after) });
@@ -485,7 +506,8 @@ async function syncCat(id, phase) {
   if (!localChanged) {
     if (c.keepCopy !== false) keepCopy(id, local);
     await c.apply(rdata);
-    settle(hashOf(id, await c.get()), remote.hash);
+    const got = await c.get();
+    settle(hashOf(id, got), remote.hash, got);
     log(id, 'receive', '', { ...dev, count: info(rdata) });
     return 'receive';
   }
@@ -493,8 +515,8 @@ async function syncCat(id, phase) {
   // both sides changed
   let result;
   let how;
-  if (c.merge) {
-    result = c.merge(local, rdata);
+  if (c.merge || c.merge3) {
+    result = mergeData(local, rdata);
     how = 'ادغام شد';
   } else if (rt > (st.changedAt || 0)) {
     result = rdata;
@@ -508,7 +530,7 @@ async function syncCat(id, phase) {
   const after = await c.get();
   const ah = hashOf(id, after);
   writeRemote(id, after, ah);
-  settle(ah, ah);
+  settle(ah, ah, after);
   log(id, 'merge', how, { ...dev, count: info(after) });
   return 'merge';
 }
@@ -541,6 +563,8 @@ let autoBad = '';
 const BEAT_EVERY = 4 * 60 * 1000;
 const beatFile = (id) => path.join(remoteDir(), 'dev-' + id + '.json');
 async function heartbeat(force) {
+  return; // v91.6: there is no list of computers any more; no dev-<id>.json is written or read (old ones are removed by the cleanup)
+  // eslint-disable-next-line no-unreachable
   const c = getCfg();
   if (!c.deviceId || !/^[\w-]{1,40}$/.test(String(c.deviceId))) return;
   if (!(prot.mode === 'protected' && keyV2)) return;
@@ -607,6 +631,8 @@ function cleanupCloud(force) {
     } else if (/\.hsync$/i.test(n)) {
       const id = n.replace(/\.hsync$/i, '');
       why = removedCats.includes(id) ? 'بخشی که دیگر همگام نمی‌شود' : 'نسخهٔ اضافی یا ناشناخته';
+    } else if (/^dev-[\w-]{1,40}\.json$/.test(n)) {
+      why = 'فایل قدیمی فهرست کامپیوترها'; // v91.6
     } else if (/^(dev|log)-[\w-]{1,40}\.json$/.test(n)) {
       if (n !== 'dev-' + me + '.json' && n !== 'log-' + me + '.json' && now - st.mtimeMs > STALE_DEV) why = 'کامپیوتری که ۹۰ روز است دیده نشده';
     }
@@ -963,7 +989,9 @@ async function resetFromCloud(password, secretKey, checkLatest) {
         const cur = await c.get();
         if (c.keepCopy !== false && cur !== null && cur !== undefined) keepCopy(id, cur);
         await c.apply(o.data);
-        st.local = hashOf(id, await c.get());
+        const now = await c.get();
+        st.local = hashOf(id, now);
+        saveBase(id, now); st.baseH = st.local; // v91.7
         st.remote = remote.hash;
         st.maxC = o.c || 0;
         out.applied++;

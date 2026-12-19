@@ -290,9 +290,6 @@ if (location.protocol === 'file:') {
     getAbout: call('s:about'),
     // v52: sync between computers
     syState: call('sy:state'),
-    cnList: call('cn:list'),
-    cnAdd: call('cn:add'),
-    cnRemove: call('cn:remove'),
     sySave: call('sy:save'),
     syPickDir: call('sy:pickDir'),
     syServerTest: call('sy:serverTest'),
@@ -325,7 +322,6 @@ if (location.protocol === 'file:') {
     sdSave: call('sd:save'),
     sdPickPic: call('sd:pickPic'),
     sdClearPic: call('sd:clearPic'),
-    sdCopy: call('sd:copy'),
     updState: call('upd:state'),
     updCheck: call('upd:check'),
     onUpdState: (cb) => ipcRenderer.on('upd:state', (_e, st) => cb(st)),

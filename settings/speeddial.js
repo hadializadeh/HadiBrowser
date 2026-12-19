@@ -1,17 +1,15 @@
-// v54: manager of the speed dials (Settings > Bookmarks): the list of EACH COMPUTER and the pictures (one per site, shared by all computers).
+// v54/v91.6: manager of the speed dials (Settings > Bookmarks): ONE list (the same on every computer, kept in step by the sync) and the pictures (one per site).
 // Loaded after settings.js (uses its helpers: $, mk, ibtn, toast, bapi).
 (function () {
   'use strict';
   let data = null;
-  let cur = null; // the computer shown (id)
-
-  const dev = () => (data && data.devices.find((d) => d.id === cur)) || (data && data.devices[0]) || null;
+  const dev = () => (data && data.devices[0]) || null; // v91.6: only this one list exists
 
   function thumb(a, onPick, onClear) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'sdthumb';
-    b.title = 'عکس این سایت (برای همهٔ کامپیوترها)؛ کلیک: انتخاب عکس';
+    b.title = 'عکس این سایت؛ کلیک: انتخاب عکس';
     const src = a.pic || (a.icon ? '../' + a.icon : '');
     if (src) {
       const i = document.createElement('img');
@@ -63,7 +61,7 @@
     const pickPic = async () => {
       if (!a.url.trim()) { toast(false, 'اول آدرس سایت را بنویس'); return; }
       const out = await bapi.sdPickPic(url.value.trim() || a.url);
-      if (out) { toast(true, 'عکس ذخیره شد (برای همهٔ کامپیوترها)'); await load(true); }
+      if (out) { toast(true, 'عکس ذخیره شد'); await load(true); }
     };
     const clearPic = async () => { await bapi.sdClearPic(a.url); await load(true); };
     r.append(thumb(a, pickPic, clearPic), name, url);
@@ -75,14 +73,6 @@
     up.addEventListener('click', () => move(-1));
     dn.addEventListener('click', () => move(1));
     r.append(up, dn);
-    if (!d.me) {
-      const cp = ibtn('copy', 'افزودن این سایت به همین کامپیوتر');
-      cp.addEventListener('click', async () => {
-        const k = await bapi.sdCopy(d.id, [a.url]);
-        toast(k >= 0, k > 0 ? 'به این کامپیوتر اضافه شد' : k === 0 ? 'از قبل در این کامپیوتر هست' : 'انجام نشد');
-      });
-      r.append(cp);
-    }
     const del = ibtn('trash', 'حذف', 'danger');
     del.addEventListener('click', () => { const l = readList(); l.splice(i, 1); save(l); });
     r.append(del);
@@ -91,36 +81,20 @@
 
   function render() {
     const d = dev();
-    const sel = $('#sdDev');
-    sel.textContent = '';
-    for (const x of data.devices) {
-      const o = mk('option', '', (x.me ? 'این کامپیوتر — ' : '') + x.name + ' (' + x.apps.length + ')');
-      o.value = x.id;
-      sel.append(o);
-    }
-    sel.value = d ? d.id : '';
-    cur = d ? d.id : null;
     const list = $('#sdList');
     list.textContent = '';
     if (!d) return;
     d.apps.forEach((a, i) => list.append(row(a, i, d.apps.length, d)));
     if (!d.apps.length) list.append(mk('p', 'hint', 'اسپید دیالی نیست. با «+ افزودن سایت» اضافه کن، یا در صفحهٔ تب جدید با ستارهٔ کنار آدرس.'));
-    $('#sdCopyAll').hidden = d.me;
-    $('#sdNote').textContent = d.me
-      ? data.devices.length === 1 && !data.syncOn
-        ? 'برای دیدن (و کپی کردن) اسپید دیال کامپیوترهای دیگر، همگام‌سازی را روشن کن.'
-        : ''
-      : 'این لیست مال کامپیوتر «' + d.name + '» است. تغییری که اینجا بدهی، وقتی آن کامپیوتر همگام شود، در آنجا هم اعمال می‌شود.';
+    $('#sdNote').textContent = data.syncOn ? '' : 'با روشن‌کردن همگام‌سازی، این فهرست روی همهٔ کامپیوترها یکی می‌شود.';
   }
 
   async function load(keep) {
     data = await bapi.sdGet();
     if (!data) return;
-    if (!keep || !data.devices.some((x) => x.id === cur)) cur = data.me;
     render();
   }
 
-  $('#sdDev').addEventListener('change', () => { cur = $('#sdDev').value; render(); });
   $('#sdAdd').addEventListener('click', () => {
     const d = dev();
     if (!d) return;
@@ -130,12 +104,5 @@
     list.append(r);
     r.querySelector('.sdname').focus();
   });
-  $('#sdCopyAll').addEventListener('click', async () => {
-    const d = dev();
-    if (!d || d.me) return;
-    const k = await bapi.sdCopy(d.id, null);
-    toast(k >= 0, k > 0 ? k + ' سایت به این کامپیوتر اضافه شد' : k === 0 ? 'همه از قبل در این کامپیوتر هستند' : 'انجام نشد');
-  });
-
   window.loadSpeedDials = () => load(true);
 })();

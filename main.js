@@ -2,7 +2,9 @@ const { app, protocol, Notification, Tray, nativeImage, BrowserWindow, WebConten
 const crypto = require('crypto');
 const os = require('os');
 const syncLib = require('./sync'); // v52: sync between computers through a cloud folder
-const spaceKeys = require('./spacekeys'); // v89: Spaces (and their cookies) are matched by name between computers
+const spaceKeys = require('./spacekeys');
+const sdSync = require('./sdsync'); // v91.6
+const M3 = require('./merge3'); // v91.7: three-way merge with deletions (sync.js keeps the base of every part) // v89: Spaces (and their cookies) are matched by name between computers
 const serverSync = require('./serversync'); // v70: sync through your own server (when pCloud / the international internet is not reachable)
 const cloudApps = require('./cloudapps'); // v55: starts the pCloud program when it is not running
 const net = require('net');
@@ -6208,16 +6210,13 @@ function sdOwnEntry() {
   return { name: cfg.sync.deviceName, t: cfg.sdOwn.t, apps: clone(cfg.apps) };
 }
 function sdAll() {
-  // every known computer, this one first
-  const me = cfg.sync.deviceId;
-  const out = [{ id: me, name: cfg.sync.deviceName, me: true, t: sdOwnEntry().t, apps: cfg.apps }];
-  for (const [id, e] of Object.entries(sObj(cfg.sdDevices))) if (id !== me && e) out.push({ id, name: e.name || id, me: false, t: e.t || 0, apps: sArr(e.apps) });
-  return out;
+  // v91.6: one list for every computer
+  return [{ id: cfg.sync.deviceId, name: cfg.sync.deviceName, me: true, t: sdOwnEntry().t, apps: cfg.apps }];
 }
 const withPics = (apps) => sArr(apps).map((a) => ({ name: a.name, url: a.url, icon: a.icon || '', pic: sdPicOf(a.url) }));
 
-// v78: these parts are no longer synced (open tabs, local servers, apps, VPN sites, general settings)
-const SYNC_REMOVED = ['session', 'servers', 'apps', 'vpn', 'general'];
+// v78/v91.6: these parts are not synced (open tabs; the list of computers does not exist any more)
+const SYNC_REMOVED = ['session', 'computers']; // v91.6: settings, apps, VPN sites and servers are synced again; the computer list is gone
 function syncCats() {
   const all = syncCatsAll();
   all.plays = {
@@ -6260,74 +6259,26 @@ function syncCatsAll() {
         cfg.downloader = { ...cfg.downloader, ...sObj(d.downloader), dir: cfg.downloader.dir };
         await syncAfterCfg(false);
       },
+      merge3: (b, l, r) => M3.map3(b, l, r),
       valid: (d) => d && typeof d === 'object'
     },
-    computers: {
-      label: 'فهرست کامپیوترها',
-      hint: 'نام کامپیوترهایی که با این پوشه همگام شده‌اند (نام را در همین صفحه تعیین می‌کنی)',
-      keepCopy: false,
-      get: () => {
-        const me = cfg.sync.deviceId;
-        const day = Math.floor(Date.now() / 86400000) * 86400000; // "seen" changes at most once a day, so it does not cause a send every time
-        const others = sArr(cfg.sync.computers).filter((x) => x && x.id !== me);
-        return { list: [...others, { id: me, name: cfg.sync.deviceName, seen: day }], names: cleanComputerNames(cfg.computerNames) };
-      },
-      apply: async (d) => {
-        const map = new Map(sArr(cfg.sync.computers).filter((x) => x && x.id).map((x) => [x.id, x]));
-        for (const e of sArr(d.list)) {
-          if (!e || !/^[\w-]{1,40}$/.test(String(e.id))) continue;
-          const o = map.get(e.id);
-          if (!o || (e.seen || 0) >= (o.seen || 0)) map.set(e.id, { id: e.id, name: String(e.name || '').slice(0, 40), seen: e.seen || 0, ver: o && o.ver, build: o && o.build }); // v73: ver/build come from the heartbeat files (sync.js)
-        }
-        cfg.sync.computers = [...map.values()].filter((x) => x.id !== cfg.sync.deviceId);
-        cfg.computerNames = cleanComputerNames([...sArr(cfg.computerNames), ...sArr(d.names)]); // v91.1: the list of names is merged (the newest change of a name wins)
-        await syncAfterCfg(false);
-      },
-      merge: (l, r) => {
-        const map = new Map();
-        for (const e of [...sArr(l.list), ...sArr(r.list)]) {
-          const o = map.get(e.id);
-          if (!o || (e.seen || 0) >= (o.seen || 0)) map.set(e.id, e);
-        }
-        return { list: [...map.values()], names: cleanComputerNames([...sArr(l.names), ...sArr(r.names)]) };
-      },
-      // v73: only the names decide whether this part changed; the "seen" times now come from the heartbeat files, so they must not cause a send every run
-      view: (d) => ({ list: sArr(d && d.list).map((x) => ({ id: x && x.id, name: x && x.name })).sort((a, b) => String(a.id).localeCompare(String(b.id))), names: cleanComputerNames(d && d.names).map((x) => ({ n: x.n, d: x.d })) }),
-      valid: (d) => d && Array.isArray(d.list),
-      count: (d) => sArr(d.list).length
-    },
     speeddial: {
-      label: 'اسپید دیال‌ها (هر کامپیوتر جدا)',
-      hint: 'اسپید دیال‌های هر کامپیوتر جدا ذخیره می‌شود؛ لیست کامپیوتر دیگر را در تنظیمات ← بوکمارک‌ها می‌بینی و می‌توانی کپی کنی',
+      label: 'اسپید دیال‌ها',
+      hint: 'یک فهرست برای همهٔ کامپیوترها (عکس هر سایت جدا و برای همه یکی است)',
       keepCopy: false,
-      get: () => ({ byDevice: { ...clone(sObj(cfg.sdDevices)), [cfg.sync.deviceId]: sdOwnEntry() } }),
+      get: () => { sdOwnEntry(); return { apps: clone(cfg.apps) }; },
+      view: (d) => sArr(d && d.apps).map((a) => [a.name, a.url, a.icon || '']),
       apply: async (d) => {
-        const me = cfg.sync.deviceId;
-        const next = {};
-        for (const [id, e] of Object.entries(sObj(d.byDevice))) {
-          if (!e || typeof e !== 'object' || !/^[\w-]{1,40}$/.test(id)) continue;
-          const apps = sdCleanApps(e.apps);
-          if (id === me) {
-            // this computer's own list was edited elsewhere (the manager of another computer): newer wins
-            if ((e.t || 0) > (cfg.sdOwn.t || 0) && sdHash(apps) !== sdHash(cfg.apps)) {
-              cfg.apps = apps;
-              cfg.sdOwn = { hash: sdHash(apps), t: e.t };
-            }
-            continue;
-          }
-          next[id] = { name: String(e.name || '').slice(0, 40), t: e.t || 0, apps };
-        }
-        cfg.sdDevices = next;
+        const apps = sdSync.appsOf(d, sdCleanApps, sdKey);
+        cfg.apps = apps;
+        cfg.sdOwn = { hash: sdHash(apps), t: Date.now() };
         await syncAfterCfg(false);
         notifyNewtabs();
       },
-      merge: (l, r) => {
-        const by = { ...sObj(l.byDevice) };
-        for (const [id, e] of Object.entries(sObj(r.byDevice))) if (!by[id] || (e.t || 0) > (by[id].t || 0)) by[id] = e;
-        return { byDevice: by };
-      },
-      valid: (d) => d && typeof d.byDevice === 'object' && !Array.isArray(d.byDevice),
-      count: (d) => Object.keys(sObj(d.byDevice)).length
+      merge: (l, r) => sdSync.merge(l, r, sdCleanApps, sdKey),
+      merge3: (b, l, r) => sdSync.merge3(b, l, r, sdCleanApps, sdKey),
+      valid: (d) => sdSync.valid(d),
+      count: (d) => sdSync.appsOf(d, sdCleanApps, sdKey).length
     },
     sdpics: {
       label: 'عکس اسپید دیال‌ها (برای همهٔ کامپیوترها یکی)',
@@ -6361,6 +6312,7 @@ function syncCatsAll() {
         await syncAfterCfg(false);
       },
       merge: (l, r) => ({ ...l, topApps: sUnion(l.topApps, r.topApps, (a) => a.id) }),
+      merge3: (b, l, r) => ({ ...M3.map3(b, l, r), topApps: M3.list3(b && b.topApps, l.topApps, r.topApps, (a) => a && a.id) }),
       valid: (d) => d && Array.isArray(d.topApps) && d.topApps.length > 0,
       count: (d) => sArr(d.topApps).length
     },
@@ -6417,6 +6369,10 @@ function syncCatsAll() {
         }
         return [...map.values()];
       },
+      merge3: (b, l, r) => {
+        const sk = (e) => (e.spaceName ? 'n:' + String(e.spaceName).trim().toLowerCase() : pwlib.spaceKey(e.space));
+        return M3.list3(b, l, r, (e) => sk(e) + '|' + e.origin + '|' + e.user, (x, y) => ((y.updated || 0) > (x.updated || 0) ? y : x));
+      },
       valid: (d) => Array.isArray(d),
       count: (d) => sArr(d).length
     },
@@ -6429,6 +6385,7 @@ function syncCatsAll() {
         await syncAfterCfg(false);
       },
       merge: (l, r) => ({ ...r, ...l, sites: sUnion(l.sites, r.sites, (x) => stableKey(x)), spaces: { ...sObj(r.spaces), ...sObj(l.spaces) } }),
+      merge3: (b, l, r) => ({ ...M3.map3(b, l, r), sites: M3.list3(b && b.sites, l.sites, r.sites, (x) => stableKey(x)), spaces: M3.map3(b && b.spaces, l.spaces, r.spaces) }),
       valid: (d) => d && typeof d === 'object',
       count: (d) => sArr(d.sites).length
     },
@@ -6448,6 +6405,13 @@ function syncCatsAll() {
         const extra = sArr(r.bookmarks).filter((b) => !sArr(l.bookmarks).some((a) => sameAs(a, b)));
         return { ...l, bookmarks: [...sArr(l.bookmarks), ...extra] };
       },
+      merge3: (b, l, r) => {
+        const sameAs = (a, c) => a.type === c.type && (a.space || 'general') === (c.space || 'general') && a.parent === c.parent && a.title === c.title && (a.url || '') === (c.url || '');
+        const list = M3.list3(b && b.bookmarks, l.bookmarks, r.bookmarks, (x) => x && x.id);
+        const out = [];
+        for (const x of list) if (!out.some((y) => y.id !== x.id && sameAs(y, x))) out.push(x); // the same bookmark made on both computers has two ids
+        return { ...M3.map3(b, l, r), bookmarks: out };
+      },
       valid: (d) => d && Array.isArray(d.bookmarks),
       count: (d) => sArr(d.bookmarks).filter((b) => b.type === 'bookmark').length
     },
@@ -6460,6 +6424,7 @@ function syncCatsAll() {
         await syncAfterCfg(false);
       },
       merge: (l, r) => ({ ...l, permissions: sUnion(l.permissions, r.permissions, (x) => [x.profile, x.origin, x.kind].join('|')) }),
+      merge3: (b, l, r) => ({ ...M3.map3(b, l, r), permissions: M3.list3(b && b.permissions, l.permissions, r.permissions, (x) => [x.profile, x.origin, x.kind].join('|')) }),
       valid: (d) => d && Array.isArray(d.permissions),
       count: (d) => sArr(d.permissions).length
     },
@@ -6475,6 +6440,15 @@ function syncCatsAll() {
         for (const [host, list] of Object.entries(sObj(l.rules))) rules[host] = sUnion(list, rules[host], (x) => x.sel);
         return { ...l, rules };
       },
+      merge3: (b, l, r) => {
+        const br = b && b.rules && typeof b.rules === 'object' ? b.rules : null;
+        const rules = {};
+        for (const host of new Set([...Object.keys(sObj(l.rules)), ...Object.keys(sObj(r.rules))])) {
+          const list = M3.list3(br ? sArr(br[host]) : null, sObj(l.rules)[host], sObj(r.rules)[host], (x) => x && x.sel);
+          if (list.length) rules[host] = list;
+        }
+        return { ...M3.map3(b, l, r), rules };
+      },
       valid: (d) => d && typeof d === 'object',
       count: (d) => Object.values(sObj(d.rules)).reduce((n, l) => n + sArr(l).length, 0)
     },
@@ -6488,6 +6462,7 @@ function syncCatsAll() {
         await syncAfterCfg(true);
       },
       merge: (l, r) => ({ proxySites: sUnion(l.proxySites, r.proxySites, (x) => x), directSites: sUnion(l.directSites, r.directSites, (x) => x) }),
+      merge3: (b, l, r) => ({ proxySites: M3.list3(b && b.proxySites, l.proxySites, r.proxySites, (x) => x), directSites: M3.list3(b && b.directSites, l.directSites, r.directSites, (x) => x) }),
       valid: (d) => d && Array.isArray(d.proxySites) && Array.isArray(d.directSites),
       count: (d) => sArr(d.proxySites).length + sArr(d.directSites).length
     },
@@ -6510,6 +6485,7 @@ function syncCatsAll() {
         await syncAfterCfg(false);
       },
       merge: (l, r) => sUnion(l, r, (x) => x.id),
+      merge3: (b, l, r) => M3.list3(b, l, r, (x) => x && x.id),
       valid: (d) => Array.isArray(d),
       count: (d) => sArr(d).length
     },
@@ -6556,6 +6532,17 @@ function syncCatsAll() {
         for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) out[key] = spaceKeys.mergeLists(b[key], a[key]);
         return out;
       },
+      merge3: (b, l, r) => {
+        const cb = b ? spaceKeys.canonCookies(b, cfg.profiles) : null;
+        const a = spaceKeys.canonCookies(l, cfg.profiles);
+        const c2 = spaceKeys.canonCookies(r, cfg.profiles);
+        const ck = (c) => [c.name, String(c.domain || '').replace(/^\./, ''), c.path || '/'].join('|');
+        const out = {};
+        for (const key of new Set([...Object.keys(a), ...Object.keys(c2)])) {
+          out[key] = M3.list3(cb ? sArr(cb[key]) : null, a[key], c2[key], ck, (x, y) => ((y.expirationDate || 0) > (x.expirationDate || 0) ? y : x));
+        }
+        return out;
+      },
       valid: (d) => d && typeof d === 'object' && !Array.isArray(d),
       count: (d) => Object.values(sObj(d)).reduce((n, l) => n + sArr(l).length, 0)
     },
@@ -6574,6 +6561,7 @@ function syncCatsAll() {
         }
         return { items: [...map.values()] };
       },
+      merge3: (b, l, r) => ({ items: M3.list3(b && b.items, l.items, r.items, (i) => (i.profile || '') + '|' + i.time + '|' + i.url, (x, y) => (x.dev || !y.dev ? x : { ...x, dev: y.dev })) }),
       valid: (d) => d && Array.isArray(d.items),
       count: (d) => sArr(d.items).length
     },
@@ -6824,36 +6812,10 @@ ipcMain.handle('dr:action', async (e, action) => {
   return { ok: false };
 });
 
-// v91.1: the list of computers (Spaces -> Computers)
-const computersView = () => ({ names: visibleComputerNames(), me: cfg.sync.deviceName });
-const computersChanged = () => {
-  writeCfg();
-  broadcast();
-  if (cfg.sync.enabled) syncLib.schedule(4000); // the part "computers" carries the list to the other computers
-};
-ipcMain.handle('cn:list', (e) => (fromSettings(e) ? computersView() : null));
-ipcMain.handle('cn:add', (e, name) => {
-  if (!fromSettings(e)) return { ok: false };
-  const n = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 40);
-  if (!n) return { ok: false, error: 'نام کامپیوتر را بنویس' };
-  if (visibleComputerNames().some((x) => x.toLowerCase() === n.toLowerCase())) return { ok: false, error: 'این نام از قبل هست' };
-  cfg.computerNames = cleanComputerNames([...cfg.computerNames.filter((x) => x.n.toLowerCase() !== n.toLowerCase()), { n, t: Date.now(), d: 0 }]);
-  computersChanged();
-  return { ok: true, ...computersView() };
-});
-ipcMain.handle('cn:remove', (e, name) => {
-  if (!fromSettings(e)) return { ok: false };
-  const n = String(name || '');
-  if (n === cfg.sync.deviceName) return { ok: false, error: 'این نام برای همین کامپیوتر انتخاب شده؛ اول در همگام‌سازی نام دیگری انتخاب کن' };
-  if (!visibleComputerNames().includes(n)) return { ok: false, error: 'پیدا نشد' };
-  cfg.computerNames = cleanComputerNames(cfg.computerNames.map((x) => (x.n === n ? { ...x, t: Date.now(), d: 1 } : x)));
-  computersChanged();
-  return { ok: true, ...computersView() };
-});
 ipcMain.handle('sy:state', async (e) => {
   if (!fromSettings(e)) return null;
   try { await syncLib.autoUnlock(); } catch { /* shown as locked */ }
-  return { cfg: { ...cfg.sync, computerNames: visibleComputerNames(), server: { url: cfg.sync.server.url, hasToken: !!cfg.sync.server.tokenEnc } }, view: syncLib.view(), candidates: syncCandidates(), master: !!masterLoad(), now: Date.now() };
+  return { cfg: { ...cfg.sync, server: { url: cfg.sync.server.url, hasToken: !!cfg.sync.server.tokenEnc } }, view: syncLib.view(), candidates: syncCandidates(), master: !!masterLoad(), now: Date.now() };
 });
 ipcMain.handle('sy:pickDir', async (e) => {
   if (!fromSettings(e)) return null;
@@ -6870,12 +6832,6 @@ ipcMain.handle('sy:save', (e, d) => {
       if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'ذخیرهٔ امن توکن روی این سیستم ممکن نیست' };
       s.server.tokenEnc = safeStorage.encryptString(String(d.server.token).trim().slice(0, 300)).toString('base64');
     }
-  }
-  if (d.deviceName !== undefined) {
-    // v91.1: the name of this computer is one of the list made in Spaces -> Computers
-    const want = String(d.deviceName || '').trim().replace(/\s+/g, ' ').slice(0, 40);
-    if (want && want !== s.deviceName && !visibleComputerNames().includes(want)) return { ok: false, error: 'این نام در فهرست کامپیوترها نیست؛ اول آن را در فضاها ← کامپیوترها بساز' };
-    s.deviceName = want || s.deviceName || String(os.hostname() || 'PC').slice(0, 40);
   }
   if (d.interval !== undefined) s.interval = Math.max(1, Math.min(240, parseInt(d.interval, 10) || 10));
   if (d.cats && typeof d.cats === 'object') {
@@ -7353,23 +7309,6 @@ ipcMain.handle('sd:clearPic', (e, url) => {
   const ok = sdSetPic(url, '');
   notifyNewtabs();
   return ok;
-});
-// take tiles of another computer into this one (urls = which ones; none = all); tiles that exist already are skipped
-ipcMain.handle('sd:copy', (e, fromId, urls) => {
-  if (!fromSettings(e) || typeof fromId !== 'string' || !cfg.sdDevices[fromId]) return -1;
-  const want = Array.isArray(urls) ? new Set(urls.map((u) => sdKey(String(u)))) : null;
-  let n = 0;
-  for (const a of sdCleanApps(cfg.sdDevices[fromId].apps)) {
-    if (want && !want.has(sdKey(a.url))) continue;
-    if (cfg.apps.some((x) => sdKey(x.url) === sdKey(a.url))) continue;
-    cfg.apps.push(a);
-    n++;
-  }
-  if (n) {
-    writeCfg();
-    notifyNewtabs();
-  }
-  return n;
 });
 ipcMain.handle('nt:siteIcon', (e, url) => (fromNewtab(e) ? siteIcon(url) : ''));
 const fromNewtab = (e) => isNewtabUrl(e.sender.getURL());

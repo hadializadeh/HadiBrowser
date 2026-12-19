@@ -382,42 +382,7 @@ let pf = { profiles: [], sites: [], avatars: [] };
 async function loadProfiles() {
   pf = await bapi.pfList();
   renderProfiles();
-  loadComputers();
 }
-
-// v91.1: the list of computers (names). It is saved in the sync part "computers"; Sync picks this computer's name from it.
-async function loadComputers() {
-  const r = await bapi.cnList();
-  const box = $('#cnList');
-  if (!r || !box) return;
-  box.textContent = '';
-  for (const n of r.names) {
-    const t = mk('span', 'tg' + (n === r.me ? ' on' : ''));
-    t.append(mk('span', '', n));
-    if (n === r.me) t.append(mk('small', '', '(این کامپیوتر)'));
-    const x = mk('button', 'x', '×');
-    x.type = 'button';
-    x.title = 'حذف از فهرست';
-    x.addEventListener('click', async () => {
-      if (!confirm(`«${n}» از فهرست کامپیوترها حذف شود؟`)) return;
-      const d = await bapi.cnRemove(n);
-      flash($('#cnStatus'), !!(d && d.ok), d && d.ok ? 'حذف شد' : (d && d.error) || 'حذف نشد');
-      loadComputers();
-    });
-    t.append(x);
-    box.append(t);
-  }
-  if (!r.names.length) box.append(mk('span', 'hint', 'هنوز کامپیوتری در فهرست نیست.'));
-}
-async function addComputer() {
-  const inp = $('#cnName');
-  const d = await bapi.cnAdd(inp.value);
-  flash($('#cnStatus'), !!(d && d.ok), d && d.ok ? 'اضافه شد' : (d && d.error) || 'اضافه نشد');
-  if (d && d.ok) inp.value = '';
-  loadComputers();
-}
-$('#cnAdd').addEventListener('click', addComputer);
-$('#cnName').addEventListener('keydown', (e) => { if (e.key === 'Enter') addComputer(); });
 
 // v16.2: «کلید میانبر» of a space (F5 / F12 are not offered)
 function fkeySelect(current, onChange) {
@@ -878,41 +843,13 @@ $('#dataDirCopy').addEventListener('click', async () => {
 });
 // ------------------------------------------------------------ v52: sync between computers
 const SY_ACTIONS = { run: 'اجرا', cleanup: 'پاک‌سازی ابر', send: 'ارسال به ابر', receive: 'دریافت از ابر', merge: 'ادغام', reset: 'ریست (جایگزین از ابر)', error: 'خطا' };
-const SY_NAMES = { computers: 'فهرست کامپیوترها', speeddial: 'اسپید دیال‌ها', sdpics: 'عکس اسپید دیال‌ها', general: 'تنظیمات عمومی', apps: 'برنامه‌ها', spaces: 'فضاها', passwords: 'رمزها', work: 'مدیریت پروژه‌ها', bookmarks: 'بوکمارک‌ها', permissions: 'مجوز سایت‌ها', blocker: 'مسدودسازی عناصر', vpn: 'سایت‌های VPN', servers: 'سرورهای محلی', cookies: 'کوکی‌ها و ورودها', history: 'تاریخچه', session: 'تب‌های باز', plays: 'آمار پخش پلیر', playerprefs: 'لایک و دیسلایک پلیر' };
+const SY_NAMES = { speeddial: 'اسپید دیال‌ها', sdpics: 'عکس اسپید دیال‌ها', general: 'تنظیمات عمومی', apps: 'برنامه‌ها', spaces: 'فضاها', passwords: 'رمزها', work: 'مدیریت پروژه‌ها', bookmarks: 'بوکمارک‌ها', permissions: 'مجوز سایت‌ها', blocker: 'مسدودسازی عناصر', vpn: 'سایت‌های VPN', servers: 'سرورهای محلی', cookies: 'کوکی‌ها و ورودها', history: 'تاریخچه', session: 'تب‌های باز', plays: 'آمار پخش پلیر', playerprefs: 'لایک و دیسلایک پلیر' };
 const syDate = (t) => (t ? new Date(t).toLocaleString('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 let syPoll = null;
 let syBuilt = false;
 function stopSyncPoll() { clearInterval(syPoll); syPoll = null; }
 
 let myApp = { v: '', b: '' };
-function syRenderComputers(c) {
-  const box = $('#syComputers');
-  if (!box) return;
-  box.textContent = '';
-  // one row per computer: an entry with this computer's name (an old id of it) is not another computer; the same name twice = one
-  const norm = (n) => String(n || '').trim().toLowerCase();
-  const others = new Map();
-  for (const x of c.computers || []) {
-    const k = norm(x.name) || x.id;
-    if (!k || (c.deviceName && k === norm(c.deviceName))) continue;
-    const ex = others.get(k);
-    if (!ex || (x.seen || 0) > (ex.seen || 0)) others.set(k, x);
-  }
-  const rows = [{ id: c.deviceId, name: c.deviceName, me: true, seen: 0 }, ...[...others.values()].map((x) => ({ ...x, me: false }))];
-  for (const r of rows) {
-    const d = mk('div', 'syc' + (r.me ? ' me' : ''));
-    const vr = r.me ? { v: myApp.v, b: myApp.b } : { v: r.ver || '', b: r.build || '' };
-    d.append(mk('b', '', r.name || r.id), mk('span', 'muted', r.me ? 'این کامپیوتر' : r.seen ? 'آخرین بار دیده شد: ' + syDate(r.seen) : ''));
-    if (vr.v) {
-      const diff = !r.me && myApp.v && (vr.v !== myApp.v || (vr.b && myApp.b && vr.b !== myApp.b));
-      const t = mk('span', 'syver' + (diff ? ' bad' : ''), 'نسخه ' + vr.v + (diff ? (vr.v !== myApp.v ? ' — با این کامپیوتر فرق دارد' : ' — شمارهٔ نسخه یکی است ولی ساختش (' + vr.b + ') فرق دارد') : ''));
-      t.title = vr.b ? 'تاریخ ساخت: ' + vr.b : '';
-      d.append(t);
-    } else if (!r.me) d.append(mk('span', 'syver', 'نسخه: نامشخص'));
-    box.append(d);
-  }
-  if (rows.length === 1) box.append(mk('p', 'hint', 'هنوز کامپیوتر دیگری با این پوشه همگام نشده است.'));
-}
 // the version column: this computer's program, and (receive / merge / errors) the program that wrote the file; red when they differ
 function syVerCell(e) {
   const td = mk('td', 'syver');
@@ -924,37 +861,13 @@ function syVerCell(e) {
   if (diff || unknown) td.classList.add('bad');
   return td;
 }
-// v91.1: the name of this computer is chosen (tag select) from the list made in Spaces -> Computers
-function syRenderDevTags(c) {
-  const box = $('#syDev');
-  if (!box) return;
-  const names = c.computerNames || [];
-  const key = JSON.stringify([names, c.deviceName]);
-  if (box.dataset.key === key) return;
-  box.dataset.key = key;
-  box.textContent = '';
-  const all = names.includes(c.deviceName) ? names : [c.deviceName, ...names];
-  for (const n of all) {
-    const b = mk('button', 'tg' + (n === c.deviceName ? ' on' : ''), n);
-    b.type = 'button';
-    b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', n === c.deviceName ? 'true' : 'false');
-    b.addEventListener('click', async () => {
-      if (n === c.deviceName) return;
-      await syPersist({ deviceName: n });
-    });
-    box.append(b);
-  }
-}
 function syRender(st) {
   const c = st.cfg;
   myApp = (st.view && st.view.app) || myApp;
-  syRenderComputers(c);
   $('#syOn').checked = !!c.enabled;
   $('#syMoved').hidden = !c.moved;
   $('#syDir').placeholder = 'مثلاً P:\\ یا C:\\Users\\...\\pCloudDrive';
   if (document.activeElement !== $('#syDir')) $('#syDir').value = c.dir || '';
-  syRenderDevTags(c);
   $('#syInt').value = String(c.interval || 10);
   if (![...$('#syInt').options].some((o) => o.value === String(c.interval))) {
     const o = mk('option', '', c.interval + ' دقیقه'); o.value = String(c.interval); $('#syInt').append(o); $('#syInt').value = String(c.interval);
@@ -1227,7 +1140,6 @@ $('#syOn').addEventListener('change', async () => {
   if (on && r && r.ok) toast(true, 'همگام‌سازی روشن شد');
 });
 $('#syDir').addEventListener('change', () => syPersist({ dir: $('#syDir').value }));
-$('#syGoComputers').addEventListener('click', (e) => { e.preventDefault(); const b = document.querySelector('#nav button[data-tab="profiles"]'); if (b) b.click(); });
 $('#syResetSeen').addEventListener('click', async () => { await bapi.syResetSeen(); toast(true, 'انجام شد'); });
 $('#syInt').addEventListener('change', () => syPersist({ interval: $('#syInt').value }));
 $('#syPick').addEventListener('click', async () => {

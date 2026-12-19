@@ -31,16 +31,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.ok(rec && rec.rver === '73' && rec.ver === '72' && rec.rbuild === '2026-12-09', 'receive line shows both versions');
   console.log('ok  a received file shows the version that wrote it next to this computer\'s version');
 
-  // heartbeat: the real time of the other computer, and it moves
+  // v91.6: there is no list of computers any more: no heartbeat file is written or read
   await a.sync.run('manual');
-  const s1 = a.box.seen.find((x) => x.id === 'PCB');
-  assert.ok(s1 && s1.ver === '72' && s1.build === '2026-12-07' && s1.name === 'PCB' && Math.abs(Date.now() - s1.seen) < 5000);
-  await sleep(30);
-  await b.sync.run('manual'); await a.sync.run('manual');
-  const s2 = a.box.seen.find((x) => x.id === 'PCB');
-  assert.ok(s2.seen > s1.seen, 'last seen moves forward at every sync (not once a day)');
-  assert.ok(!JSON.stringify(rf('dev-PCB.json')).includes('"name":"PCB"'), 'heartbeat name is sealed');
-  console.log('ok  heartbeat: name, version and the real time of the last sync of the other computer; the time moves');
+  assert.ok(!a.box.seen.length, 'no other computers are reported');
+  assert.ok(!fs.existsSync(path.join(dir, 'HadiBrowser-Sync', 'dev-PCB.json')), 'no dev-<id>.json is written');
+  console.log('ok  no heartbeat file and no list of computers (v91.6)');
 
   // a file of an older kind (enc 2) after enc 3 was seen: the message names both versions
   const kf = b.box.key, iv = crypto.randomBytes(12);
