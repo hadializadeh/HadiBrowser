@@ -20,10 +20,10 @@ function pc(name, items) {
 const both = async (a, b) => { await a.sync.run('manual'); await b.sync.run('manual'); await a.sync.run('manual'); await b.sync.run('manual'); };
 (async () => {
   const A = pc('A', ['x', 'y', 'z']);
-  const r = await A.sync.setPassword('correct horse battery staple', true);
+  await A.sync.setPassword('correct horse battery staple');
   await A.sync.run('manual');
   const Bc = pc('B', ['old']);
-  await Bc.sync.joinPassword('correct horse battery staple', r.secretKey);
+  await Bc.sync.joinPassword('correct horse battery staple');
   await both(A, Bc);
   assert.deepStrictEqual([...A.box.items].sort(), [...Bc.box.items].sort());
   console.log('ok  first contact: both computers hold the same list:', A.box.items.join(','));

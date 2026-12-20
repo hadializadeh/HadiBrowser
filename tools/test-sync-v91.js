@@ -16,7 +16,7 @@ function pc(name) {
 }
 (async () => {
   const A = pc('PCA');
-  const r = await A.sync.setPassword('correct horse battery staple', true);
+  await A.sync.setPassword('correct horse battery staple');
   await A.sync.run('manual');
   // every run leaves a line, also automatic ones that change nothing
   await A.sync.run('timer');
@@ -28,11 +28,11 @@ function pc(name) {
   console.log('ok  no per-computer file is written to the folder');
   // the second computer reads it in its report
   const Bc = pc('PCB');
-  await Bc.sync.joinPassword('correct horse battery staple', r.secretKey);
+  await Bc.sync.joinPassword('correct horse battery staple');
   await Bc.sync.run('manual');
   const rep = await Bc.sync.report({ system: ['os: test'], mainLog: 'main log line' });
   assert.ok(!/log of computer/.test(rep) && /notes\.hsync/.test(rep) && /step by step log/.test(rep) && /main log line/.test(rep));
-  assert.ok(!rep.includes('correct horse') && !rep.includes(r.secretKey) && !rep.includes('PCA1'));
+  assert.ok(!rep.includes('correct horse') && !rep.includes('PCA1'));
   console.log('ok  report: files, parts, step log; no password / key / data');
   assert.ok(fs.readFileSync(path.join(Bc.ud, 'logs', 'sync-debug.log'), 'utf8').includes('write notes'));
   // leftovers

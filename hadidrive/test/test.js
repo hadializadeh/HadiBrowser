@@ -52,13 +52,12 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
   let e = mk(data1);
   assert.strictEqual(e.state(), 'needs-setup');
   for (const bad of ['short', '12345678901234', 'aaaaaaaaaaaaaaaa', 'abababababab']) await assert.rejects(e.setupLocal(store, bad), (x) => x.code === 'weak-password', bad);
-  const made = await e.setupLocal(store, 'correct horse battery', { useSecretKey: true });
+  const made = await e.setupLocal(store, 'correct horse battery');
   assert.strictEqual(e.state(), 'ready');
-  const SK = made.newSecretKey;
-  assert.ok(/^([A-Z2-7]{4}-){6}[A-Z2-7]{2}$/.test(SK), 'secret key shown once: ' + SK);
-  assert.strictEqual(made.secretKey, true);
+  assert.ok(!made.newSecretKey && made.secretKey === undefined, 'no Secret Key exists any more');
+  assert.ok(!fs.existsSync(path.join(data1, 'secret.key')));
   assert.ok(C.parseSalt(Buffer.from(JSON.parse(fs.readFileSync(path.join(data1, 'config.json'), 'utf8')).salt, 'base64')).logN === 12);
-  ok('new drive: weak passwords refused, Secret Key made, cost recorded in the salt');
+  ok('new drive: weak passwords refused, only a password, cost recorded in the salt');
 
   const src = path.join(tmp, 'src'); fs.mkdirSync(path.join(src, 'photos', 'inner'), { recursive: true });
   const big = rnd(C.FRAME * 7 + 1234);
@@ -149,10 +148,8 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
 
   // another computer with the same storage
   const e2 = mk(path.join(tmp, 'pc2'));
-  await assert.rejects(e2.setupLocal(store, 'correct horse battery'), (x) => x.code === 'need-secret-key'); // password alone is not enough on a new computer
-  await assert.rejects(e2.setupLocal(store, 'correct horse battery', { secretKey: C.newSecretKey() }), (x) => x.code === 'wrong-password');
-  await assert.rejects(e2.setupLocal(store, 'not the password!!', { secretKey: SK }), (x) => x.code === 'wrong-password');
-  await e2.setupLocal(store, 'correct horse battery', { secretKey: SK });
+  await assert.rejects(e2.setupLocal(store, 'not the password!!'), (x) => x.code === 'wrong-password');
+  await e2.setupLocal(store, 'correct horse battery'); // the password alone is enough on a new computer
   assert.strictEqual(e2.list(f1.id).files[0].name, 'movie.mp4');
   const recB = e2.index.file(film.id);
   assert.deepStrictEqual(await collect(e2.readPlain(recB, 100, 200000)), big.subarray(100, 200001));
@@ -214,9 +211,9 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     e.nextTry = 0; tick();
     await e.unlock('brand new password', undefined, codeNow());
     // sensitive actions ask for the password and a fresh code
-    await assert.rejects(e.showSecretKey('brand new password'), (x) => x.code === 'totp-required');
+    await assert.rejects(e.confirmIdentity('brand new password'), (x) => x.code === 'totp-required');
     e.nextTry = 0; tick();
-    assert.strictEqual((await e.showSecretKey('brand new password', codeNow())).secretKey, SK);
+    await e.confirmIdentity('brand new password', codeNow());
     await assert.rejects(e.totpDisable('wrong password here', codeNow()), (x) => x.code === 'wrong-password');
     e.nextTry = 0; tick();
     await assert.rejects(e.totpDisable('brand new password', '111111'), (x) => x.code === 'totp-wrong');
@@ -281,36 +278,13 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
   assert.strictEqual(e.search('b.png').files.length, 1);
   ok('search by name');
 
-  // v58: one password + Secret Key for everything: the browser can hand over its Secret Key for a NEW drive,
-  // and an EXISTING drive (with its own Secret Key) can be re-keyed to it
-  {
-    const mySk = C.newSecretKey();
-    const e3 = mk(path.join(tmp, 'pc3'));
-    const m3 = await e3.setupLocal(path.join(tmp, 'store3'), 'one password for all', { secretKey: mySk });
-    assert.strictEqual(m3.newSecretKey, mySk);
-    await e3.lock(); e3.nextTry = 0;
-    await e3.unlock('one password for all', undefined, undefined, mySk);
-    assert.strictEqual(e3.state(), 'ready');
-    await assert.rejects(mk(path.join(tmp, 'pc3b')).setupLocal(path.join(tmp, 'store3b'), 'one password for all', { secretKey: 'nonsense' }), (x) => x.code === 'wrong-password');
-    const e4 = mk(path.join(tmp, 'pc4'));
-    const m4 = await e4.setupLocal(path.join(tmp, 'store4'), 'old drive password', { useSecretKey: true });
-    await e4.changePassword('old drive password', 'one password for all', undefined, mySk);
-    await e4.lock(); e4.nextTry = 0;
-    await assert.rejects(e4.unlock('one password for all', undefined, undefined, m4.newSecretKey), (x) => x.code === 'wrong-password');
-    e4.nextTry = 0;
-    await e4.unlock('one password for all', undefined, undefined, mySk);
-    assert.strictEqual(e4.state(), 'ready');
-    await e3.shutdown(); await e4.shutdown();
-    ok('one password + Secret Key: handed over for a new drive, and an old drive re-keyed to it');
-  }
-
   // v60: a missing index (e.g. Telegram search not answering) must never be replaced by an empty one
   {
     const e5 = mk(path.join(tmp, 'pc5'));
     const store5 = path.join(tmp, 'store5');
-    await e5.setupLocal(store5, 'index guard password', { useSecretKey: true });
+    await e5.setupLocal(store5, 'index guard password');
     await e5.lock(); e5.nextTry = 0;
-    await e5.unlock('index guard password', undefined, undefined, fs.readFileSync(path.join(tmp, 'pc5', 'secret.key'), 'utf8')); // remembers "this drive had an index"
+    await e5.unlock('index guard password'); // remembers "this drive had an index"
     await e5.lock(); e5.nextTry = 0;
     const idx = path.join(store5, 'index.bin');
     const keep = fs.readFileSync(idx);
@@ -355,7 +329,7 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     const eng = mk(dataDir, { retryMs: 5, ...extra });
     eng.makeBackend = (v) => new Flaky(new LocalBackend({ dir: v.dir }), ctl);
     const pw = 'offline mode password';
-    await eng.setupLocal(store, pw, { useSecretKey: true });
+    await eng.setupLocal(store, pw);
     if (unlockOnce) { await eng.lock(); eng.nextTry = 0; await eng.unlock(pw); } // from now on "this drive had an index"
     return { eng, ctl, dataDir, store, pw, bk: path.join(dataDir, 'index-local.bin') };
   }
@@ -441,7 +415,7 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     assert.ok(fs.readFileSync(D.bk).subarray(6 + raw2.readUInt16BE(4)).equals(fs.readFileSync(path.join(D.store, 'index.bin'))), 'unlock writes it');
     // refresh() (a change made on another computer) too
     const other = mk(path.join(tmp, 'o-bk-pc2'));
-    await other.setupLocal(D.store, D.pw, { secretKey: fs.readFileSync(path.join(D.dataDir, 'secret.key'), 'utf8').trim() });
+    await other.setupLocal(D.store, D.pw);
     await other.mkdir('root', 'ByOther');
     await D.eng.reload();
     assert.ok(fs.readFileSync(D.bk).subarray(6 + raw2.readUInt16BE(4)).equals(fs.readFileSync(path.join(D.store, 'index.bin'))), 'refresh writes it');
@@ -554,7 +528,7 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     await assert.rejects(eng.unlock('wrong password here', undefined, totp.codeAt(t.secret, totp.stepNow(clock))), (x) => x.code === 'wrong-password');
     assert.strictEqual(eng.state(), 'locked');
     await eng.shutdown();
-    ok('offline keeps the password, Secret Key and 2-step code requirements');
+    ok('offline keeps the password and 2-step code requirements');
   }
 
   // ---- no copy / no network: the old behaviour (an error), an empty index is never made
@@ -601,7 +575,7 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     assert.ok(eng.reconnectTimer, 'a reconnect timer is running');
     // meanwhile another computer changes the drive
     const other = mk(path.join(tmp, 'o-back-pc2'));
-    await other.setupLocal(D.store, D.pw, { secretKey: fs.readFileSync(path.join(D.dataDir, 'secret.key'), 'utf8').trim() });
+    await other.setupLocal(D.store, D.pw);
     await other.mkdir('root', 'FromOtherPC');
     // still no internet: the button says so and nothing changes
     let st = await eng.goOnline();
@@ -639,7 +613,7 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     const D = await makeDrive('pw');
     await putAll(D.eng);
     const old = fs.readFileSync(D.bk);
-    const oldKeys = await D.eng.keysFor(D.pw, old.subarray(6, 6 + old.readUInt16BE(4)), fs.readFileSync(path.join(D.dataDir, 'secret.key'), 'utf8').trim());
+    const oldKeys = await D.eng.keysFor(D.pw, old.subarray(6, 6 + old.readUInt16BE(4)));
     D.eng.nextTry = 0;
     await D.eng.changePassword(D.pw, 'brand new offline password');
     const now = fs.readFileSync(D.bk);
@@ -803,7 +777,7 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     const D = await makeDrive('pin5');
     await putAll(D.eng);
     const other = mk(path.join(tmp, 'o-pin5-pc2'));
-    await other.setupLocal(D.store, D.pw, { secretKey: fs.readFileSync(path.join(D.dataDir, 'secret.key'), 'utf8').trim() });
+    await other.setupLocal(D.store, D.pw);
     const doc = fileOf(D.eng, 'cached-doc.bin'); const tax = fileOf(D.eng, 'tax-papers.pdf');
     await D.eng.pin([{ kind: 'file', id: doc.id }, { kind: 'file', id: tax.id }]); await idle(D.eng);
     assert.strictEqual(D.eng.vault.pins.length, 2);
@@ -929,12 +903,9 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     const v = JSON.parse(C.open(eng.keys.vault, sealed, 'vault').toString('utf8'));
     assert.deepStrictEqual([...v.pins].sort(), [film.id, taxF.id].sort());
     assert.ok(!JSON.stringify(v.pins).includes('film') && !JSON.stringify(v.pins).includes('tax'));
-    const sk = fs.readFileSync(path.join(D.dataDir, 'secret.key'), 'utf8').trim();
     const cfgSalt = Buffer.from(JSON.parse(fs.readFileSync(path.join(D.dataDir, 'config.json'), 'utf8')).salt, 'base64');
-    const wrongPw = C.sub(await C.deriveMaster('some other password', cfgSalt, sk), 'vault');
+    const wrongPw = C.sub(await C.deriveMaster('some other password', cfgSalt), 'vault');
     assert.throws(() => C.open(wrongPw, sealed, 'vault'), 'the vault does not open with a wrong password');
-    const noSk = C.sub(await C.deriveMaster(D.pw, cfgSalt, C.newSecretKey()), 'vault');
-    assert.throws(() => C.open(noSk, sealed, 'vault'), 'nor with a wrong Secret Key');
     // removing every pin leaves no pinned piece behind
     await eng.pinClearAll();
     assert.deepStrictEqual(eng.vault.pins, []);
@@ -1108,7 +1079,7 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     ok('diary cards: save / tags / star, attachments, virtual cards for old files, search, move, flip rules, trash / restore / purge, folder delete, lock / unlock, offline read-only');
   }
 
-  // ---- v68: locked topics (key file on a flash + lock password + lock Secret Key, recovery code, auto close)
+  // ---- v68: locked topics (key file on a flash + lock password, auto close)
   {
     const D = await makeDrive('locks');
     const ed = D.eng;
@@ -1125,29 +1096,25 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     const reopen = async () => { await ed.lock(); ed.nextTry = 0; await ed.unlock(D.pw); };
     const attFile = () => ed.cardsList(top).cards.find((c) => c.id === c1.id).files[0];
 
-    // 1. prepare / key file / commit: nothing is locked until the recovery code is typed again from the paper
+    // 1. prepare / key file / commit: nothing is locked until the key file is saved and the lock is committed
     await assert.rejects(() => ed.lockPrepare(top, 'short'), (x) => x.code === 'weak-password');
     await assert.rejects(() => ed.lockPrepare('root', 'a long enough lock password'), (x) => x.code === 'not-found');
-    const pr = await ed.lockPrepare(top, 'lock password one', { legacy: true });
-    assert.ok(/^([A-Z2-7]{4}-){7}[A-Z2-7]{4}$/.test(pr.recovery), 'recovery code: 160 bits in 8 groups');
-    assert.ok(/^([A-Z2-7]{4}-){6}[A-Z2-7]{2}$/.test(pr.secretKey));
-    assert.deepStrictEqual(C.recoveryBytes(pr.recovery).length, 20);
-    await assert.rejects(() => ed.lockCommit(pr.pending, pr.recovery), (x) => x.code === 'lock-nofile');
+    const pr = await ed.lockPrepare(top, 'lock password one');
+    assert.ok(!pr.secretKey && !pr.recovery, 'no Secret Key and no recovery code exist');
+    await assert.rejects(() => ed.lockCommit(pr.pending), (x) => x.code === 'lock-nofile');
     await assert.rejects(() => ed.lockKeyfileSave(pr.pending, 'relative/path'), (x) => x.code === 'lock-drive');
     await assert.rejects(() => ed.lockKeyfileSave(pr.pending, path.join(tmp, 'no-such-drive')), (x) => x.code === 'lock-drive');
     await ed.lockKeyfileSave(pr.pending, flash);
     assert.strictEqual((await ed.lockKeyfileSave(pr.pending, flash2)).saved.length, 2, 'a second copy on another flash');
     const kfile = path.join(flash, 'HadiDrive', pr.keyName);
     const kraw = fs.readFileSync(kfile, 'utf8');
-    assert.ok(!kraw.includes('خصوصی') && !kraw.includes(SECRET) && !kraw.includes(pr.secretKey) && !kraw.includes(pr.recovery), 'the key file tells nothing');
-    await assert.rejects(() => ed.lockCommit(pr.pending, 'AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA'), (x) => x.code === 'lock-recovery');
-    await assert.rejects(() => ed.lockCommit(pr.pending, 'abc'), (x) => x.code === 'lock-recovery');
+    assert.ok(!kraw.includes('خصوصی') && !kraw.includes(SECRET), 'the key file tells nothing');
     assert.strictEqual(ed.index.d.locks[top], undefined, 'still not locked');
-    await ed.lockCommit(pr.pending, pr.recovery.toLowerCase().replace(/-/g, ' '));
+    await ed.lockCommit(pr.pending);
     assert.deepStrictEqual([ed.cardsList(top).lock.open, ed.cardsList(top).lock.self, ed.cardsList(top).lock.via], [true, true, 'file']);
     assert.ok(ed.status().locks.open.includes(top));
     await assert.rejects(() => ed.lockPrepare(sub, 'lock password one'), (x) => x.code === 'lock-nested', 'no lock inside a lock');
-    ok('locked topic: key + Secret Key + recovery code made, key file written and read back (two flashes), nothing changes until the code is retyped');
+    ok('locked topic: key file written and read back (two flashes), nothing changes until the lock is committed');
 
     // 2. closed: the content is not in the index at all
     await assert.rejects(() => ed.pin([{ kind: 'file', id: attFile().id }]), (x) => x.code === 'lock-pin');
@@ -1174,12 +1141,10 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     ok('closed topic: no content in the index, absent from search / tags / counts, nothing can be written, deleted or nested');
 
     // 3. opening: every wrong thing is refused, with a delay after a wrong try
-    const good = { path: flash, password: 'lock password one', secretKey: pr.secretKey };
+    const good = { path: flash, password: 'lock password one' };
     await assert.rejects(() => ed.lockOpen(top, { ...good, password: 'wrong password here' }), (x) => x.code === 'lock-wrong');
     await assert.rejects(() => ed.lockOpen(top, good), (x) => x.code === 'too-fast');
     ed.lockNext.clear();
-    await assert.rejects(() => ed.lockOpen(top, { ...good, secretKey: C.newSecretKey() }), (x) => x.code === 'lock-wrong'); ed.lockNext.clear();
-    await assert.rejects(() => ed.lockOpen(top, { ...good, secretKey: undefined }), (x) => x.code === 'lock-need-sk');
     const emptyFlash = path.join(tmp, 'flash-empty'); fs.mkdirSync(emptyFlash);
     await assert.rejects(() => ed.lockOpen(top, { ...good, path: emptyFlash }), (x) => x.code === 'lock-nokey');
     await assert.rejects(() => ed.lockOpen(top, { ...good, path: path.join(tmp, 'gone') }), (x) => x.code === 'lock-drive');
@@ -1195,22 +1160,22 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     assert.strictEqual(op.cards.length, 1); assert.strictEqual(op.cards[0].text, SECRET); assert.deepStrictEqual(op.folders.map((f) => f.id), [sub]);
     const rec = ed.index.file(attFile().id);
     assert.ok((await collect(ed.readPlain(rec, 0, rec.size - 1))).equals(attData), 'the attachment of a locked card is readable when open');
-    ok('opening: wrong password / Secret Key / drive / damaged key file refused, delay after a wrong try; right ones bring everything back');
+    ok('opening: wrong password / drive / damaged key file refused, delay after a wrong try; right ones bring everything back');
 
-    // 4. closing the drive closes every topic; the key file can be given as the file itself; the Secret Key can be remembered (inside the sealed vault)
+    // 4. closing the drive closes every topic; the key file can be given as the file itself; the password can be remembered (inside the sealed vault)
     await reopen();
     assert.deepStrictEqual([ed.cardsList(top).lock.open, ed.cardsList(top).cards.length], [false, 0], 'a locked drive keeps no topic open');
     await ed.lockOpen(top, { ...good, path: kfile, remember: true });
     assert.strictEqual(ed.cardsList(top).cards.length, 1);
-    assert.ok(!fs.readFileSync(path.join(D.dataDir, 'vault.bin')).includes(Buffer.from(pr.secretKey)), 'the remembered Secret Key is inside the sealed vault');
+    assert.ok(!fs.readFileSync(path.join(D.dataDir, 'vault.bin')).includes(Buffer.from('lock password one')), 'the remembered password is inside the sealed vault');
     await reopen();
-    await ed.lockOpen(top, { path: flash, password: 'lock password one' });
-    assert.strictEqual(ed.cardsList(top).cards.length, 1, 'remembered Secret Key');
+    await ed.lockOpen(top, { path: flash });
+    assert.strictEqual(ed.cardsList(top).cards.length, 1, 'remembered password');
     await ed.lockClose(top);
     await ed.lockOpen(top, { path: flash, password: 'lock password one', remember: false });
     await ed.lockClose(top);
-    await assert.rejects(() => ed.lockOpen(top, { path: flash, password: 'lock password one' }), (x) => x.code === 'lock-need-sk', 'forgotten again');
-    ok('drive lock closes all topics; key file as a file or a drive; remembered Secret Key lives in the sealed vault and can be forgotten');
+    await assert.rejects(() => ed.lockOpen(top, { path: flash }), (x) => x.code === 'lock-wrong', 'forgotten again'); ed.lockNext.clear();
+    ok('drive lock closes all topics; key file as a file or a drive; remembered password lives in the sealed vault and can be forgotten');
 
     // 5. auto close: flash pulled out (4 checks), idle time, settings
     await ed.lockOpen(top, good);
@@ -1240,23 +1205,18 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     assert.ok(ed.index.isOpen(top) && ed.cardsList(sub).cards.some((c) => c.id === c3.id), 'reload keeps the open topic');
     ok('auto close: flash pulled out, idle time, settings in the vault; changes made while open are sealed on close; reload keeps an open topic open');
 
-    // 6. recovery code, re-keying (the old key file and the old paper stop working)
+    // 6. re-keying (the old key file and the old password stop working)
     await ed.lockClose(top);
-    await assert.rejects(() => ed.lockOpen(top, { recovery: 'AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA' }), (x) => x.code === 'lock-wrong'); ed.lockNext.clear();
-    assert.strictEqual((await ed.lockOpen(top, { recovery: pr.recovery })).via, 'recovery');
-    fs.renameSync(kfile, kfile + '.gone'); await ed.lockTick(); await ed.lockTick(); assert.ok(ed.index.isOpen(top), 'opened with the paper: no flash to watch');
-    fs.renameSync(kfile + '.gone', kfile);
-    const pr2 = await ed.lockPrepare(top, 'lock password two', { legacy: true });
+    const pr2 = await ed.lockOpen(top, good).then(() => ed.lockPrepare(top, 'lock password two'));
     assert.strictEqual(pr2.rekey, true);
-    await ed.lockKeyfileSave(pr2.pending, flash); await ed.lockCommit(pr2.pending, pr2.recovery);
+    await ed.lockKeyfileSave(pr2.pending, flash); await ed.lockCommit(pr2.pending);
     assert.strictEqual(ed.cardsList(top).cards.length, 1);
     await ed.lockClose(top);
-    await assert.rejects(() => ed.lockOpen(top, { path: flash2, password: 'lock password one', secretKey: pr.secretKey }), (x) => x.code === 'lock-nokey', 'the old key file (second flash) is dead');
-    await assert.rejects(() => ed.lockOpen(top, { recovery: pr.recovery }), (x) => x.code === 'lock-wrong', 'the old paper is dead'); ed.lockNext.clear();
-    await ed.lockOpen(top, { path: flash, password: 'lock password two', secretKey: pr2.secretKey });
+    await assert.rejects(() => ed.lockOpen(top, { path: flash2, password: 'lock password one' }), (x) => x.code === 'lock-nokey', 'the old key file (second flash) is dead'); ed.lockNext.clear();
+    await assert.rejects(() => ed.lockOpen(top, { path: flash, password: 'lock password one' }), (x) => x.code === 'lock-wrong', 'the old password is dead'); ed.lockNext.clear();
+    await ed.lockOpen(top, { path: flash, password: 'lock password two' });
     assert.strictEqual(ed.cardsList(top).cards.length, 1);
-    await ed.lockClose(top); await ed.lockOpen(top, { recovery: pr2.recovery });
-    ok('recovery code opens without a flash; re-keying kills the old key file, the old password and the old paper');
+    ok('re-keying kills the old key file and the old password');
 
     // 7. HTTP
     const tok = crypto.randomBytes(24).toString('hex');
@@ -1274,10 +1234,10 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     const dr = (await call('GET', '/api/lock/drives')).json.drives;
     assert.ok(dr.some((d) => d.path === flash && d.ready === true));
     assert.strictEqual((await call('POST', '/api/lock/close', { folder: top })).json.locks.open.length, 0);
-    const bad = await call('POST', '/api/lock/open', { folder: top, path: flash, password: 'nope nope nope nope', secretKey: pr2.secretKey });
+    const bad = await call('POST', '/api/lock/open', { folder: top, path: flash, password: 'nope nope nope nope' });
     assert.deepStrictEqual([bad.status, bad.json.error], [403, 'lock-wrong']);
     ed.lockNext.clear();
-    assert.strictEqual((await call('POST', '/api/lock/open', { folder: top, path: flash, password: 'lock password two', secretKey: pr2.secretKey })).json.via, 'file');
+    assert.strictEqual((await call('POST', '/api/lock/open', { folder: top, path: flash, password: 'lock password two' })).json.via, 'file');
     assert.ok(!/"(key|prefix|parts|pf|blob|rec)"/.test(JSON.stringify((await call('GET', '/api/cards?folder=' + top)).json)), 'no keys in the answer');
     assert.strictEqual((await call('POST', '/api/lock/touch', {})).status, 200);
     assert.strictEqual((await call('GET', '/api/state')).json.locks.open[0], top);
@@ -1290,7 +1250,7 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     await reopen();
     assert.strictEqual(ed.cardsList(top).cards.length, 1, 'no lock any more: it opens by itself');
     const t2 = (await ed.mkdir('root', 'دوم')).id; await ed.cardSave({ folder: t2, text: 'دومی' });
-    const p2 = await ed.lockPrepare(t2, 'lock password three', { legacy: true }); await ed.lockKeyfileSave(p2.pending, flash2); await ed.lockCommit(p2.pending, p2.recovery);
+    const p2 = await ed.lockPrepare(t2, 'lock password three'); await ed.lockKeyfileSave(p2.pending, flash2); await ed.lockCommit(p2.pending);
     await ed.remove([{ kind: 'folder', id: t2 }]);
     assert.ok(!ed.index.d.locks[t2] && !ed.index.lockKeys.has(t2) && !ed.index.d.folders[t2], 'an open locked topic can be deleted');
     await reopen();
@@ -1299,14 +1259,15 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     ok('lock removed for good; an open locked topic can be deleted; no lock records left behind');
   }
 
-  // ---- v92.5: a new drive opens with the password alone; an old drive can drop its Secret Key
+  // ---- a drive opens with the password alone (also on a second computer)
   {
     const pwd = 'only a password here';
     const pcA = path.join(tmp, 'pc925a'); const storeA = path.join(tmp, 'store925a');
     const a = mk(pcA);
     const made = await a.setupLocal(storeA, pwd);
-    assert.ok(!made.newSecretKey && made.secretKey === false, 'no Secret Key is made by default');
+    assert.ok(!made.newSecretKey && made.secretKey === undefined, 'no Secret Key exists');
     assert.ok(!fs.existsSync(path.join(pcA, 'secret.key')));
+    assert.strictEqual(C.parseSalt(Buffer.from(JSON.parse(fs.readFileSync(path.join(pcA, 'config.json'), 'utf8')).salt, 'base64')).flags, 0);
     await a.lock(); a.nextTry = 0;
     await assert.rejects(a.unlock('some wrong password!'), (x) => x.code === 'wrong-password'); a.nextTry = 0;
     await a.unlock(pwd);
@@ -1314,31 +1275,11 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     const b = mk(path.join(tmp, 'pc925b'));
     await b.setupLocal(storeA, pwd); // a second computer: the password is enough
     assert.strictEqual(b.state(), 'ready');
-    // an old drive made with a Secret Key drops it
-    const pcC = path.join(tmp, 'pc925c'); const storeC = path.join(tmp, 'store925c');
-    const c = mk(pcC);
-    const mc = await c.setupLocal(storeC, pwd, { useSecretKey: true });
-    assert.strictEqual(mc.secretKey, true);
-    const stale = mk(path.join(tmp, 'pc925stale'));
-    await stale.setupLocal(storeC, pwd, { secretKey: mc.newSecretKey });
-    await c.changePassword(pwd, pwd, undefined, undefined, true);
-    assert.strictEqual(c.status().secretKey, false);
-    assert.ok(!fs.existsSync(path.join(pcC, 'secret.key')), 'the Secret Key file is removed');
-    await c.lock(); c.nextTry = 0;
-    await c.unlock(pwd);
-    assert.strictEqual(c.state(), 'ready');
-    const d = mk(path.join(tmp, 'pc925d'));
-    await d.setupLocal(storeC, pwd); // a new computer needs no key any more
-    assert.strictEqual(d.state(), 'ready');
-    await stale.lock(); stale.nextTry = 0; // the computer that still had the old key is told to type the password once more, then follows
-    await assert.rejects(stale.unlock(pwd), (x) => x.code === 'password-changed'); stale.nextTry = 0;
-    await stale.unlock(pwd, pwd);
-    assert.strictEqual(stale.state(), 'ready');
-    for (const x of [a, b, c, d, stale]) await x.shutdown();
-    ok('v92.5: a new drive needs only the password (also on a second computer); an old drive can drop its Secret Key and other computers follow');
+    for (const x of [a, b]) await x.shutdown();
+    ok('a drive needs only the password (also on a second computer)');
   }
 
-  // ---- v92.5: a locked topic = key file + lock password (no Secret Key, no recovery code); remembered once
+  // ---- a locked topic = key file + lock password; remembered once
   {
     const D = await makeDrive('locks925');
     const ed = D.eng;
@@ -1358,7 +1299,6 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     assert.ok(!ed.index.isOpen(top));
     await assert.rejects(() => ed.lockOpen(top, { path: flash, password: 'wrong wrong wrong!' }), (x) => x.code === 'lock-wrong'); ed.lockNext.clear();
     await assert.rejects(() => ed.lockOpen(top, { path: flash }), (x) => x.code === 'lock-wrong'); ed.lockNext.clear(); // no password typed, none remembered yet
-    await assert.rejects(() => ed.lockOpen(top, { recovery: 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH' }), (x) => x.code === 'lock-wrong'); ed.lockNext.clear(); // there is no recovery code for this topic
     await ed.lockOpen(top, { path: flash, password: LP, remember: true });
     assert.ok(ed.index.isOpen(top));
     assert.strictEqual(ed.lockPub(top).pw, true, 'the password is remembered');
@@ -1383,7 +1323,7 @@ async function collect(gen) { const a = []; for await (const b of gen) a.push(b)
     await ed.lockOpen(top, { path: flash, password: 'another lock password!' });
     assert.ok(ed.index.isOpen(top));
     await ed.shutdown();
-    ok('v92.5: topic lock = key file + password only; no Secret Key, no recovery code; remembered once; re-key forgets it; old locks still work');
+    ok('topic lock = key file + password only; remembered once; re-key forgets it');
   }
 
   await e.shutdown(); await e2.shutdown(); server.close();

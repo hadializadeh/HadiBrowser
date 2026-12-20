@@ -53,7 +53,6 @@ class Engine {
     fs.mkdirSync(this.tmpDir, { recursive: true });
     this.cfgFile = path.join(dataDir, 'config.json');
     this.vaultFile = path.join(dataDir, 'vault.bin');
-    this.secretFile = path.join(dataDir, 'secret.key');
     this.pendingTotp = null;
     this.cfg = null;
     this.readConfig();
@@ -101,7 +100,6 @@ class Engine {
   status() {
     const st = this.state();
     const out = { state: st, busy: this.busy(), allowLocal: this.allowLocal, proxy: this.proxy ? 'on' : 'off', totp: st === 'ready' ? !!this.vault.totp : !!(this.cfg && this.cfg.totp) };
-    if (this.cfg && this.cfg.salt) { const si = C.parseSalt(Buffer.from(this.cfg.salt, 'base64')); out.secretKey = !!(si.flags & 1); out.secretKeyHere = !!this.loadSecret(); }
     if (st === 'ready') {
       out.backend = this.vault.backend;
       out.channel = this.vault.channel ? this.vault.channel.title : this.vault.dir || '';
@@ -125,10 +123,10 @@ class Engine {
     } catch { /* nothing */ }
   }
 
-  // ---------------------------------------------------------------- password, Secret Key, 2-step code, vault, backend
-  // password (+ Secret Key) --scrypt--> master key --HKDF--> index key / vault key
-  async keysFor(password, saltBuf, secretKey) {
-    const master = await C.deriveMaster(password, saltBuf, secretKey);
+  // ---------------------------------------------------------------- password, 2-step code, vault, backend
+  // password --scrypt--> master key --HKDF--> index key / vault key
+  async keysFor(password, saltBuf) {
+    const master = await C.deriveMaster(password, saltBuf);
     return { master, index: C.sub(master, 'index'), vault: C.sub(master, 'vault') };
   }
   async writeVault(vault, keys, saltBuf) {
@@ -137,14 +135,6 @@ class Engine {
     fs.renameSync(this.vaultFile + '.tmp', this.vaultFile);
     fs.writeFileSync(this.cfgFile, JSON.stringify(cfg));
     this.cfg = cfg;
-  }
-  // The Secret Key stays on this computer (never uploaded): you type only the password here; a new computer needs the key typed once.
-  loadSecret() {
-    try { return fs.readFileSync(this.secretFile, 'utf8').trim() || null; } catch { return null; }
-  }
-  saveSecret(sk) {
-    if (!sk) { fs.rmSync(this.secretFile, { force: true }); return; }
-    fs.writeFileSync(this.secretFile, sk, { mode: 0o600 });
   }
   makeBackend(vault, client) {
     if (vault.backend === 'local') return new LocalBackend({ dir: vault.dir });
@@ -167,43 +157,33 @@ class Engine {
   async openOrCreate(vault, backend, password, opts) {
     const existing = await backend.getIndex();
     if (existing) {
-      const si = C.parseSalt(existing.salt);
-      const sk = si.flags & 1 ? String(opts.secretKey || '').trim() : null;
-      if (si.flags & 1 && !sk) throw this.err('need-secret-key', 'این درایو Secret Key دارد؛ آن را وارد کن');
       let keys;
       let index;
       try {
-        keys = await this.keysFor(password, existing.salt, sk);
+        keys = await this.keysFor(password, existing.salt);
         index = DriveIndex.open(keys.index, existing.blob);
-      } catch (e) {
-        throw this.err(e.code === 'need-secret-key' || e.message === 'bad-secret-key' ? 'wrong-password' : 'wrong-password', 'پسورد یا Secret Key درست نیست');
+      } catch {
+        throw this.err('wrong-password', 'پسورد درست نیست');
       }
-      this.saveSecret(sk);
-      return this.finish(vault, keys, existing.salt, backend, index, existing.ref, false, null);
+      return this.finish(vault, keys, existing.salt, backend, index, existing.ref, false);
     }
     this.checkPassword(password);
-    // v58: the browser can hand over the Secret Key of this computer (the same one the sync uses) so there is only one
-    const given = String(opts.secretKey || '').trim();
-    if (given) { try { C.secretKeyBytes(given); } catch { throw this.err('wrong-password', 'Secret Key درست نیست'); } }
-    // v92.5: a new drive opens with the password alone; a Secret Key is made only when asked for (useSecretKey: true) or handed over
-    const sk = given || (opts.useSecretKey === true ? C.newSecretKey() : null);
-    const salt = C.makeSalt(this.logN, sk ? 1 : 0);
-    const keys = await this.keysFor(password, salt, sk);
-    this.saveSecret(sk);
-    return this.finish(vault, keys, salt, backend, DriveIndex.empty(), null, true, sk);
+    const salt = C.makeSalt(this.logN);
+    const keys = await this.keysFor(password, salt);
+    return this.finish(vault, keys, salt, backend, DriveIndex.empty(), null, true);
   }
 
   // first run with a plain folder as the storage (tests / development only)
-  async setupLocal(dir, password, opts = {}) {
+  async setupLocal(dir, password) {
     if (!this.allowLocal) throw this.err('forbidden', 'فقط برای آزمایش');
     if (this.state() !== 'needs-setup') throw this.err('already', 'قبلاً راه‌اندازی شده');
     const vault = { backend: 'local', dir: path.resolve(dir) };
     const backend = this.makeBackend(vault);
     await backend.connect();
-    return this.openOrCreate(vault, backend, password, opts);
+    return this.openOrCreate(vault, backend, password);
   }
 
-  async finish(vault, keys, salt, backend, index, ref, saveNow, newSecretKey) {
+  async finish(vault, keys, salt, backend, index, ref, saveNow) {
     await this.writeVault(vault, keys, salt);
     this.keys = keys;
     this.salt = salt;
@@ -216,9 +196,7 @@ class Engine {
       await this.saveIndex();
     }
     this.log('info', 'drive ready: ' + vault.backend);
-    const st = this.status();
-    if (newSecretKey) st.newSecretKey = newSecretKey; // shown once
-    return st;
+    return this.status();
   }
 
   // ---- Telegram first run: login -> channel -> password
@@ -241,7 +219,7 @@ class Engine {
     return this.login.channels();
   }
   // channel: { id, accessHash, title } or { create: 'title' }
-  async tgFinish({ channel, password, secretKey, useSecretKey }) {
+  async tgFinish({ channel, password }) {
     if (!this.login || this.login.status().step !== 'done') throw this.err('no-login', 'اول وارد تلگرام شو');
     let ch = channel;
     if (channel && channel.create) ch = await this.login.createChannel(String(channel.create).slice(0, 100) || 'Hadi Drive');
@@ -250,13 +228,13 @@ class Engine {
     const backend = this.makeBackend(vault, this.login.client);
     this.login.handedOver = true;
     await backend.connect();
-    const result = await this.openOrCreate(vault, backend, password, { secretKey, useSecretKey });
+    const result = await this.openOrCreate(vault, backend, password);
     this.login = null;
     return result;
   }
 
   // ---- 2-step code (Authenticator app). It is a lock on the app: the secret lives inside the encrypted vault.
-  // (It does not make stolen files harder to open: for that the password and the Secret Key are what count.)
+  // (It does not make stolen files harder to open: for that the password is what counts.)
   checkTotp(vault, code) {
     if (!vault.totp) return;
     if (!code) throw this.err('totp-required', 'کد برنامهٔ Authenticator را وارد کن');
@@ -269,25 +247,19 @@ class Engine {
     this.nextTry = Date.now() + Math.min(30000, 500 * 2 ** Math.min(this.fails, 6));
   }
 
-  async unlock(password, newPassword, code, secretKeyIn) {
+  async unlock(password, newPassword, code) {
     if (this.state() === 'ready') return this.status();
     if (this.state() !== 'locked') throw this.err('needs-setup', 'اول راه‌اندازی کن');
     if (Date.now() < this.nextTry) throw this.err('too-fast', 'کمی صبر کن و دوباره امتحان کن');
     const salt = Buffer.from(this.cfg.salt, 'base64');
-    const si = C.parseSalt(salt);
-    let sk = null;
-    if (si.flags & 1) {
-      sk = String(secretKeyIn || '').trim() || this.loadSecret();
-      if (!sk) throw this.err('need-secret-key', 'Secret Key این درایو را وارد کن');
-    }
     let keys;
     let vault;
     try {
-      keys = await this.keysFor(password, salt, sk);
+      keys = await this.keysFor(password, salt);
       vault = JSON.parse(C.open(keys.vault, fs.readFileSync(this.vaultFile), 'vault').toString('utf8'));
     } catch {
       this.fail();
-      throw this.err('wrong-password', 'پسورد (یا Secret Key) درست نیست');
+      throw this.err('wrong-password', 'پسورد درست نیست');
     }
     try {
       this.checkTotp(vault, code); // before anything else is touched
@@ -313,7 +285,7 @@ class Engine {
     } catch (e) {
       await backend.close().catch(() => {});
       // v63: no network (not a Telegram refusal such as an expired session): open from the encrypted copy of the index on this disk
-      if (this.isNetworkError(e)) return this.openOffline(vault, keys, salt, sk, secretKeyIn, e);
+      if (this.isNetworkError(e)) return this.openOffline(vault, keys, salt, e);
       if (phase === 'connect') throw this.err('offline', 'به تلگرام وصل نشد: ' + (e.message || e));
       throw e;
     }
@@ -337,7 +309,7 @@ class Engine {
         }
         let k2;
         try {
-          k2 = await this.keysFor(newPassword, remote.salt, sk);
+          k2 = await this.keysFor(newPassword, remote.salt);
           index = DriveIndex.open(k2.index, remote.blob);
         } catch {
           await backend.close();
@@ -349,7 +321,6 @@ class Engine {
         await this.writeVault(vault, keys, useSalt); // this computer now uses the new password
       }
     }
-    if (secretKeyIn) this.saveSecret(sk);
     this.keys = keys;
     this.salt = useSalt;
     this.vault = vault;
@@ -401,7 +372,7 @@ class Engine {
     if (Date.now() < this.nextTry) throw this.err('too-fast', 'کمی صبر کن و دوباره امتحان کن');
     let ok = false;
     try {
-      const k = await this.keysFor(password, this.salt, C.parseSalt(this.salt).flags & 1 ? this.loadSecret() : null);
+      const k = await this.keysFor(password, this.salt);
       ok = crypto.timingSafeEqual(k.master, this.keys.master);
     } catch { ok = false; }
     if (!ok) { this.fail(); throw this.err('wrong-password', 'پسورد فعلی درست نیست'); }
@@ -410,26 +381,12 @@ class Engine {
     if (this.vault.totp) await this.writeVault(this.vault, this.keys, this.salt);
   }
 
-  // newSecretKey (v58, optional): the drive is re-keyed with this Secret Key too (used to make the drive follow the one password + Secret Key of this computer)
-  // dropSecretKey (v92.5): the drive is re-keyed with the password alone; the Secret Key is no longer needed anywhere
-  async changePassword(oldPassword, newPassword, code, newSecretKey, dropSecretKey) {
+  async changePassword(oldPassword, newPassword, code) {
     this.assertOnline(); // the new index has to be saved in Telegram
     await this.confirmIdentity(oldPassword, code);
     this.checkPassword(newPassword);
-    let sk = null;
-    let flags = C.parseSalt(this.salt).flags;
-    if (dropSecretKey) {
-      flags = 0;
-      sk = null;
-    } else if (newSecretKey) {
-      sk = String(newSecretKey).trim();
-      try { C.secretKeyBytes(sk); } catch { throw this.err('wrong-password', 'Secret Key درست نیست'); }
-      flags = 1;
-    } else if (flags & 1) {
-      sk = this.loadSecret();
-    }
-    const salt = C.makeSalt(this.logN, flags);
-    const keys = await this.keysFor(newPassword, salt, flags & 1 ? sk : null);
+    const salt = C.makeSalt(this.logN);
+    const keys = await this.keysFor(newPassword, salt);
     await this.exclusive(async () => {
       this.keys = keys;
       this.salt = salt;
@@ -438,16 +395,7 @@ class Engine {
       this.dirty = true;
       await this.saveIndex();
     });
-    if (dropSecretKey) this.saveSecret(null);
-    else if (newSecretKey) this.saveSecret(sk);
     return this.status();
-  }
-
-  async showSecretKey(password, code) {
-    await this.confirmIdentity(password, code);
-    const sk = this.loadSecret();
-    if (!sk) throw this.err('no-secret-key', 'این درایو Secret Key ندارد');
-    return { secretKey: sk };
   }
 
   totpStart() {
@@ -480,7 +428,7 @@ class Engine {
 
   // ---------------------------------------------------------------- offline mode (v63)
   // If Telegram can not be reached, the drive opens from an encrypted copy of the index on this disk. That copy is EXACTLY the
-  // sealed bytes (AES-256-GCM, key from password + Secret Key) that are in Telegram: file names and file keys are only inside it.
+  // sealed bytes (AES-256-GCM, key from the password) that are in Telegram: file names and file keys are only inside it.
   // Offline: the list, search and the pieces that are in the encrypted cache work; everything that changes something says "offline".
   timed(fn, ms) {
     return new Promise((resolve, reject) => {
@@ -499,7 +447,7 @@ class Engine {
     if (this.offline) throw this.err('offline', 'آفلاین است؛ این کار فقط وقتی به تلگرام وصل باشی ممکن است');
   }
   // the local copy: one file, written atomically (temporary file + rename), mode 0600, newest + the one before it.
-  // format: "HDL1" | salt length (2 bytes) | salt | sealed index. Nothing in it is readable without the password (and Secret Key).
+  // format: "HDL1" | salt length (2 bytes) | salt | sealed index. Nothing in it is readable without the password.
   writeLocalIndex(salt, blob) {
     try {
       const head = Buffer.alloc(6);
@@ -535,7 +483,7 @@ class Engine {
   }
   // called by unlock() when Telegram could not be reached. Without a usable copy (or when this drive never had an index) the old
   // behaviour stays: an "offline" error. An empty index is never made here.
-  openOffline(vault, keys, salt, sk, secretKeyIn, cause) {
+  openOffline(vault, keys, salt, cause) {
     const msg = (cause && cause.message) || String(cause);
     const fail = () => this.err('offline', 'به تلگرام وصل نشد: ' + msg);
     if (!vault.hadIndex) throw fail();
@@ -544,7 +492,6 @@ class Engine {
       try { index = DriveIndex.open(keys.index, c.blob); break; } catch { /* wrong key (password changed elsewhere) or damaged: try the older copy */ }
     }
     if (!index) throw fail();
-    if (secretKeyIn) this.saveSecret(sk);
     this.keys = keys;
     this.salt = salt;
     this.vault = vault;
@@ -858,15 +805,15 @@ class Engine {
   // A topic (a folder of the diary, with everything below it) can be locked with its own random 256-bit key. The content of a locked topic
   // is sealed with that key and kept inside the encrypted index as one blob; it is NOT in the index while the topic is closed.
   // The topic key is wrapped twice and never stored in the clear:
-  //   1. in a KEY FILE (*.hdlock) that you keep on a USB flash: AES-256-GCM, the wrapping key comes from scrypt(lock password) + the lock Secret Key
-  //   2. under a RECOVERY CODE (160 random bits, written on paper): kept in the index, so a lost / damaged key file is not the end
-  // To open a topic you need the drive to be unlocked, the key file (flash plugged in), the lock password and the lock Secret Key.
+  //   in a KEY FILE (*.hdlock) that you keep on a USB flash: AES-256-GCM, the wrapping key comes from scrypt(lock password)
+  // To open a topic you need the drive to be unlocked, the key file (flash plugged in) and the lock password. Nothing else (no Secret Key, no recovery code).
+  // Lose every copy of the key file or the password and the content of that topic is gone: keep the file on two flash drives.
   // The key lives only in memory and is wiped when the topic closes: flash pulled out, idle for a while, drive locked, engine closed.
   lockPub(id) {
     const l = this.index.lockOf(id);
     if (!l) return null;
     const info = this.lockInfo.get(l) || {};
-    return { id: l, self: l === id, open: this.index.isOpen(l), via: this.index.isOpen(l) ? info.via || null : null, sk: this.hasLockSecret(l), pw: this.hasLockPassword(l) };
+    return { id: l, self: l === id, open: this.index.isOpen(l), via: this.index.isOpen(l) ? info.via || null : null, pw: this.hasLockPassword(l) };
   }
   lockCfg() {
     const c = (this.vault && this.vault.lockCfg) || {};
@@ -884,16 +831,13 @@ class Engine {
   lockTouch() {
     this.lockTouchAt = this.now();
   }
-  hasLockSecret(id) {
-    return !!(this.vault && this.vault.lockSk && this.vault.lockSk[id]);
-  }
   hasLockPassword(id) {
     return !!(this.vault && this.vault.lockPw && this.vault.lockPw[id]);
   }
-  // the remembered Secret Key / password of a topic (kept only in the sealed vault)
+  // the remembered password of a topic (kept only in the sealed vault)
   async forgetLockMemory(folder) {
     let ch = false;
-    for (const k of ['lockSk', 'lockPw']) if (this.vault[k] && this.vault[k][folder]) { const m = { ...this.vault[k] }; delete m[folder]; this.vault[k] = m; ch = true; }
+    for (const k of ['lockPw']) if (this.vault[k] && this.vault[k][folder]) { const m = { ...this.vault[k] }; delete m[folder]; this.vault[k] = m; ch = true; }
     if (ch) await this.writeVault(this.vault, this.keys, this.salt);
   }
   keyName(kid) {
@@ -902,12 +846,9 @@ class Engine {
   checkLockPassword(password) {
     try { this.checkPassword(password); } catch (e) { throw this.err('weak-password', e.message.replace('پسورد', 'رمز قفل')); }
   }
-  recWrap(code, lk, folder) {
-    return C.seal(C.recoveryKey(code), lk, 'lockrec:' + folder).toString('base64');
-  }
-  async makeKeyfile(kid, folder, lk, password, sk) {
-    const salt = C.makeSalt(this.logN, sk ? 1 : 0); // v92.5: no Secret Key -> flag 0, the password alone opens the file
-    const wrap = C.sub(await C.deriveMaster(password, salt, sk), 'lockfile');
+  async makeKeyfile(kid, folder, lk, password) {
+    const salt = C.makeSalt(this.logN);
+    const wrap = C.sub(await C.deriveMaster(password, salt), 'lockfile');
     const ct = C.seal(wrap, lk, 'hdkey:' + kid + ':' + folder);
     return Buffer.from(JSON.stringify({ hadidrive: 'lock', v: 1, kid, folder, salt: salt.toString('base64'), ct: ct.toString('base64') }, null, 1) + '\n', 'utf8');
   }
@@ -966,10 +907,9 @@ class Engine {
     throw this.err('lock-nokey', cands.length ? 'روی این درایو فایل کلید هست ولی مال این تاپیک نیست (یا نسخهٔ قدیمی است)' : 'روی این درایو فایل کلید پیدا نشد');
   }
 
-  // step 1 of locking (or re-keying) a topic: makes the key, the Secret Key and the recovery code; nothing is changed in the drive yet
-  // v92.5: by default a lock = key file + lock password (no Secret Key, no recovery code). opts.legacy brings the old extras back (tests only).
-  async lockPrepare(folder, password, opts) {
-    opts = opts || {};
+  // step 1 of locking (or re-keying) a topic: makes the key and the key file; nothing is changed in the drive yet
+  // a lock = key file + lock password, nothing else
+  async lockPrepare(folder, password) {
     this.need();
     this.assertOnline();
     const ix = this.index;
@@ -981,16 +921,12 @@ class Engine {
     if (cur === folder && !ix.isOpen(folder)) throw this.err('lock-closed', 'برای کلید جدید اول تاپیک را باز کن');
     this.checkLockPassword(password);
     const lk = C.randomBytes(32);
-    const sk = opts.legacy ? C.newSecretKey() : null;
     const kid = C.randomBytes(8).toString('hex');
-    const recovery = opts.legacy ? C.newRecoveryCode() : null;
-    const keyfile = await this.makeKeyfile(kid, folder, lk, String(password), sk);
+    const keyfile = await this.makeKeyfile(kid, folder, lk, String(password));
     for (const [id, p] of this.pendingLocks) if (this.now() - p.at > 3600000) { p.lk.fill(0); this.pendingLocks.delete(id); }
     const pid = crypto.randomBytes(8).toString('hex');
-    this.pendingLocks.set(pid, { folder, lk, kid, rec: recovery ? this.recWrap(recovery, lk, folder) : '', recovery, keyfile, saved: [], at: this.now() });
-    const out = { pending: pid, keyName: this.keyName(kid), rekey: cur === folder };
-    if (opts.legacy) { out.secretKey = sk; out.recovery = recovery; }
-    return out;
+    this.pendingLocks.set(pid, { folder, lk, kid, keyfile, saved: [], at: this.now() });
+    return { pending: pid, keyName: this.keyName(kid), rekey: cur === folder };
   }
   // step 2: write the key file into <drive>/HadiDrive/ and read it back (the same bytes must come out). Can be done on several drives.
   async lockKeyfileSave(pid, target) {
@@ -1012,30 +948,25 @@ class Engine {
     if (!p.saved.includes(file)) p.saved.push(file);
     return { saved: [...p.saved] };
   }
-  // step 3: the recovery code is typed again from the paper, then the lock is made (a pending lock changes nothing until here)
-  async lockCommit(pid, recoveryTyped) {
+  // step 3: the lock is made (a pending lock changes nothing until here)
+  async lockCommit(pid) {
     this.need();
     this.assertOnline();
     const p = this.pendingLocks.get(pid);
     if (!p) throw this.err('lock-pending', 'این مرحله دیگر معتبر نیست؛ دوباره از اول شروع کن');
     if (!p.saved.length) throw this.err('lock-nofile', 'اول فایل کلید را روی یک درایو (مثلاً فلش) ذخیره کن');
-    if (p.recovery) {
-      let typed;
-      try { typed = C.recoveryBytes(recoveryTyped); } catch { throw this.err('lock-recovery', 'کد بازیابی کامل و درست نوشته نشده'); }
-      if (!typed.equals(C.recoveryBytes(p.recovery))) throw this.err('lock-recovery', 'کد بازیابی با چیزی که نشان داده شد یکی نیست؛ دوباره از روی برگه بنویس');
-    }
     const folder = p.folder;
     const files = this.index.filesUnder(folder).map((x) => x.file).filter((f) => this.isPinned(f.id));
     if (files.length) await this.dropPins(files, true); // pinned pieces of a locked topic would stay readable on this computer
     await this.mutate((ix) => {
       const cur = ix.lockOf(folder);
       if (!ix.folder(folder) || (cur && cur !== folder) || (cur === folder && !ix.isOpen(folder))) throw this.err('lock-nested', 'در این فاصله وضع تاپیک عوض شد؛ دوباره امتحان کن');
-      ix.setLock(folder, { id: folder, v: p.rec ? 1 : 2, kid: p.kid, ...(p.rec ? { rec: p.rec } : {}), created: this.now() }, p.lk);
+      ix.setLock(folder, { id: folder, v: 2, kid: p.kid, created: this.now() }, p.lk);
     });
     this.lockInfo.set(folder, { via: 'file', keyPath: p.saved[0], miss: 0 });
     this.lockTouch();
     this.ensureLockWatch();
-    await this.forgetLockMemory(folder); // a re-key makes the old remembered Secret Key / password useless
+    await this.forgetLockMemory(folder); // a re-key makes the old remembered password useless
     p.lk.fill(0);
     this.pendingLocks.delete(pid);
     return { ok: true, folder, saved: p.saved.length };
@@ -1045,7 +976,7 @@ class Engine {
     if (p) { p.lk.fill(0); this.pendingLocks.delete(pid); }
     return { ok: true };
   }
-  // open a topic: with the key file (drive / folder / file) + lock password + lock Secret Key, or with the recovery code alone
+  // open a topic: the key file (drive / folder / file) + the lock password
   async lockOpen(folder, o) {
     this.need();
     o = o || {};
@@ -1061,34 +992,24 @@ class Engine {
       return this.err(code, msg);
     };
     let lk;
-    let via = 'file';
+    const via = 'file';
     let keyPath = null;
-    let sk = '';
     let pwd = '';
     let usedMemory = false;
-    if (o.recovery) {
-      via = 'recovery';
-      try { lk = C.open(C.recoveryKey(o.recovery), Buffer.from(L.rec || '', 'base64'), 'lockrec:' + folder); } catch { throw bad('lock-wrong', 'کد بازیابی درست نیست'); }
-    } else {
+    {
       const found = this.findKeyfile(o.path || o.drive, L.kid);
       keyPath = found.file;
-      // v92.5: a key file made now needs only the password; an old one (made with a Secret Key) still asks for it
       const salt = Buffer.from(found.kf.salt, 'base64');
-      const needSk = !!(C.parseSalt(salt).flags & 1);
-      if (needSk) {
-        sk = String(o.secretKey || '').trim() || (this.vault.lockSk && this.vault.lockSk[folder]) || '';
-        if (!sk) throw this.err('lock-need-sk', 'Secret Key این قفل را وارد کن');
-      }
       const typedPw = String(o.password || '');
       pwd = typedPw || (this.vault.lockPw && this.vault.lockPw[folder]) || '';
       usedMemory = !typedPw && !!pwd;
       if (!pwd) throw this.err('lock-wrong', 'رمز قفل را وارد کن');
       try {
-        const wrap = C.sub(await C.deriveMaster(pwd, salt, needSk ? sk : null), 'lockfile');
+        const wrap = C.sub(await C.deriveMaster(pwd, salt), 'lockfile');
         lk = C.open(wrap, Buffer.from(found.kf.ct, 'base64'), 'hdkey:' + found.kf.kid + ':' + folder);
       } catch {
         if (usedMemory) await this.forgetLockMemory(folder); // the remembered password does not fit any more: ask again
-        throw bad('lock-wrong', needSk ? 'رمز یا Secret Key درست نیست' : 'رمز درست نیست');
+        throw bad('lock-wrong', 'رمز درست نیست');
       }
     }
     const ix = this.index; // (it can have been reloaded while the password was being worked out)
@@ -1099,10 +1020,7 @@ class Engine {
     this.lockInfo.set(folder, { via, keyPath, miss: 0 });
     this.lockTouch();
     this.ensureLockWatch();
-    if (via === 'file' && typeof o.remember === 'boolean') {
-      const m = { ...(this.vault.lockSk || {}) };
-      if (o.remember && sk) m[folder] = sk; else delete m[folder];
-      this.vault.lockSk = m;
+    if (typeof o.remember === 'boolean') {
       const pm = { ...(this.vault.lockPw || {}) };
       if (o.remember && pwd) pm[folder] = pwd; else delete pm[folder];
       this.vault.lockPw = pm;
@@ -1173,7 +1091,7 @@ class Engine {
 
   // ---------------------------------------------------------------- encrypted disk cache (v59)
   // What is cached is EXACTLY what Telegram stores: AES-256-GCM frames, still encrypted with the file's own random key.
-  // That key only exists inside the encrypted index (opened by password + Secret Key), so the cache folder alone is
+  // That key only exists inside the encrypted index (opened by the password), so the cache folder alone is
   // useless: no plaintext of any file is ever written to disk. The cache file names are HMAC-SHA256 values made with a
   // random key that lives in the encrypted vault, so a name tells nothing about the file or its position.
   // Every cached frame is checked again (GCM tag) when it is read; a damaged or swapped piece is deleted and downloaded again.

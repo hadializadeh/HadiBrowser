@@ -21,66 +21,14 @@ const FRAME_ENC = FRAME + TAG;
 const LOGN = 17;
 const KDF = { N: 1 << LOGN, r: 8, p: 1 };
 
-// "salt" as stored: 16 random bytes + logN + flags (bit 0 = a Secret Key is mixed in). Old drives have 16 bytes (logN 15, no flags).
-function makeSalt(logN = LOGN, flags = 0) {
-  return Buffer.concat([randomBytes(16), Buffer.from([logN, flags])]);
+// "salt" as stored: 16 random bytes + logN + a flags byte (always 0 now: the password is the only secret). Old 16-byte salts: logN 15.
+function makeSalt(logN = LOGN) {
+  return Buffer.concat([randomBytes(16), Buffer.from([logN, 0])]);
 }
 function parseSalt(buf) {
   if (buf.length >= 18) return { salt: buf.subarray(0, 16), logN: buf[16], flags: buf[17], raw: buf };
   return { salt: buf.subarray(0, 16), logN: 15, flags: 0, raw: buf };
 }
-
-// Secret Key: 128 random bits, shown once, never uploaded. It is mixed into the key, so even a very weak password
-// cannot be guessed from the copy of the data that sits in the cloud / Telegram.
-const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-function newSecretKey() {
-  const raw = randomBytes(16);
-  let bits = 0, val = 0, out = '';
-  for (const b of raw) {
-    val = (val << 8) | b; bits += 8;
-    while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; }
-  }
-  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
-  return out.slice(0, 26).match(/.{1,4}/g).join('-'); // 26 letters/digits
-}
-function secretKeyBytes(text) {
-  const clean = String(text || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
-  if (clean.length !== 26) throw new Error('bad-secret-key');
-  let bits = 0, val = 0;
-  const out = [];
-  for (const ch of clean) {
-    val = (val << 5) | B32.indexOf(ch); bits += 5;
-    if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; }
-  }
-  return Buffer.from(out.slice(0, 16));
-}
-
-// v68: the recovery code of a locked topic: 160 random bits written on paper (32 letters/digits in 8 groups of 4).
-// It is random and long, so it needs no slow KDF: a plain HKDF makes the key that wraps the topic key.
-function b32(raw) {
-  let bits = 0, val = 0, out = '';
-  for (const b of raw) {
-    val = ((val << 8) | b) & 0xffff; bits += 8;
-    while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; }
-  }
-  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
-  return out;
-}
-function newRecoveryCode() {
-  return b32(randomBytes(20)).match(/.{1,4}/g).join('-');
-}
-function recoveryBytes(text) {
-  const clean = String(text || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
-  if (clean.length !== 32) throw new Error('bad-recovery');
-  let bits = 0, val = 0;
-  const out = [];
-  for (const ch of clean) {
-    val = ((val << 5) | B32.indexOf(ch)) & 0xffff; bits += 5;
-    if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; }
-  }
-  return Buffer.from(out.slice(0, 20));
-}
-const recoveryKey = (text) => Buffer.from(crypto.hkdfSync('sha256', recoveryBytes(text), Buffer.alloc(0), 'HadiDrive/lock-recovery', 32));
 
 function scryptAsync(pw, salt, logN) {
   return new Promise((resolve, reject) => {
@@ -88,14 +36,11 @@ function scryptAsync(pw, salt, logN) {
     crypto.scrypt(pw, salt, 32, { N, r: 8, p: 1, maxmem: 160 * N * 8 + 64 * 1024 * 1024 }, (err, key) => (err ? reject(err) : resolve(key)));
   });
 }
-// password (+ Secret Key) -> master key
-async function deriveMaster(password, saltBuf, secretKey) {
+// password -> master key
+async function deriveMaster(password, saltBuf) {
   const si = parseSalt(saltBuf);
   const pw = Buffer.from(String(password).normalize('NFKC'), 'utf8');
-  const k = await scryptAsync(pw, si.salt, si.logN);
-  if (!(si.flags & 1)) return k;
-  if (!secretKey) throw Object.assign(new Error('need-secret-key'), { code: 'need-secret-key' });
-  return Buffer.from(crypto.hkdfSync('sha256', Buffer.concat([k, secretKeyBytes(secretKey)]), si.salt, 'HadiDrive/master+secretkey', 32));
+  return scryptAsync(pw, si.salt, si.logN);
 }
 const sub = (master, label) => Buffer.from(crypto.hkdfSync('sha256', master, Buffer.alloc(0), 'HadiDrive/' + label, 32));
 
@@ -210,4 +155,4 @@ function decryptRange(key, prefix, size, start, end, enc) {
   return all.subarray(skip, skip + (end - start + 1));
 }
 
-module.exports = { newRecoveryCode, recoveryBytes, recoveryKey, FRAME, TAG, FRAME_ENC, KDF, LOGN, makeSalt, parseSalt, newSecretKey, secretKeyBytes, randomBytes, deriveMaster, sub, seal, open, FrameEncryptor, frameCount, encryptedSize, planRange, decryptRange, decryptFrame };
+module.exports = { FRAME, TAG, FRAME_ENC, KDF, LOGN, makeSalt, parseSalt, randomBytes, deriveMaster, sub, seal, open, FrameEncryptor, frameCount, encryptedSize, planRange, decryptRange, decryptFrame };

@@ -892,27 +892,6 @@ async function caRefresh() {
 }
 // v57: the password of the sync
 let spBusy = false;
-function spSecretDialog(key) {
-  const m = mk('div', '');
-  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;z-index:99;padding:14px';
-  const card = mk('div', 'box');
-  card.style.cssText = 'max-width:460px;width:100%';
-  const box = mk('div', '', key);
-  box.dir = 'ltr';
-  box.style.cssText = 'font:600 15px Consolas,monospace;letter-spacing:.5px;padding:12px;border:1px dashed var(--acc,#2f6fed);border-radius:10px;text-align:center;user-select:all;margin:10px 0';
-  const ok = mk('input'); ok.type = 'checkbox';
-  const done = mk('button', '', 'ادامه'); done.type = 'button'; done.disabled = true;
-  ok.addEventListener('change', () => { done.disabled = !ok.checked; });
-  done.addEventListener('click', () => m.remove());
-  const cp = mk('button', '', 'کپی'); cp.type = 'button';
-  cp.addEventListener('click', async () => { try { await navigator.clipboard.writeText(key); toast(true, 'کپی شد'); } catch { toast(false, 'کپی نشد؛ دستی بنویس'); } });
-  const lab = mk('label', 'check'); lab.append(ok, mk('span', '', 'Secret Key را جای امن ذخیره کردم'));
-  card.append(mk('h3', '', 'Secret Key همگام‌سازی'),
-    mk('p', 'hint', 'این کلید با پسورد ترکیب می‌شود. روی هر کامپیوتر دیگر یک بار پسورد و این کلید را می‌زنی و بعد دیگر چیزی نمی‌پرسد. آن را در مدیر رمز یا روی کاغذ هم نگه دار؛ اگر پسورد و کلید هر دو گم شوند، اطلاعات همگام‌شده برای همیشه از دست می‌رود. (روی همین کامپیوتر بعداً هم با «نمایش Secret Key» دیده می‌شود.)'),
-    box, cp, mk('p', 'hint warn', 'بدون آن، کامپیوتر دیگری نمی‌تواند وصل شود.'), lab, done);
-  m.append(card);
-  document.body.append(m);
-}
 async function spRefresh() {
   const box = $('#spRow');
   if (!box || spBusy || box.contains(document.activeElement)) return;
@@ -927,15 +906,12 @@ async function spRefresh() {
     spRefresh();
   });
   const stat = (cls, text) => { const d = mk('div', 'stat'); d.append(mk('span', 'dot ' + cls), mk('span', '', text)); return d; };
-  const joinForm = (needKey, label) => {
+  const joinForm = (label) => {
     const pw = inp('پسورد');
-    const sk = mk('input'); sk.type = 'text'; sk.dir = 'ltr'; sk.placeholder = 'Secret Key'; sk.autocomplete = 'off'; sk.spellcheck = false;
     const b = mk('button', '', label); b.type = 'button';
-    const f = mk('div', 'kvrow'); f.append(pw);
-    if (needKey) f.append(sk);
-    f.append(b);
+    const f = mk('div', 'kvrow'); f.append(pw, b);
     go(b, async () => {
-      const r = await bapi.syProtJoin({ password: pw.value, secretKey: needKey ? sk.value : '' });
+      const r = await bapi.syProtJoin({ password: pw.value });
       if (!r.ok) return toast(false, r.error || 'انجام نشد');
       toast(true, 'ذخیره شد؛ از این به بعد چیزی نمی‌پرسد');
     });
@@ -943,42 +919,39 @@ async function spRefresh() {
   };
   if (pr.mode === 'legacy') {
     box.append(stat('wait', 'هنوز رمزی ساخته نشده'));
-    box.append(mk('p', 'hint', 'فقط روی اولین کامپیوتر: یک پسورد بلند بنویس (حداقل ۱۲ حرف؛ یک جمله بهتر از یک کلمه است). برنامه یک Secret Key هم می‌سازد و یک بار نشان می‌دهد. روی کامپیوترهای دیگر همین پسورد و Secret Key را یک بار می‌زنی. این دو، همگام‌سازی را باز می‌کنند (Hadi Drive پسورد خودش را دارد).'));
+    box.append(mk('p', 'hint', 'فقط روی اولین کامپیوتر: یک پسورد بلند بنویس (حداقل ۱۲ حرف؛ یک جمله بهتر از یک کلمه است). روی کامپیوترهای دیگر همین پسورد را یک بار می‌زنی. همین پسورد، همگام‌سازی و Hadi Drive را باز می‌کند.'));
     if (!(st.cfg && st.cfg.dir)) box.append(mk('p', 'hint warn', 'اول پوشهٔ pCloud را در بخش بالا انتخاب کن.'));
     const pw = inp('پسورد'); const pw2 = inp('تکرار پسورد');
     const b = mk('button', '', 'ساخت رمز'); b.type = 'button';
     const f = mk('div', 'kvrow'); f.append(pw, pw2, b);
     go(b, async () => {
       if (pw.value !== pw2.value) return toast(false, 'تکرار پسورد با پسورد یکی نیست');
-      const r = await bapi.syProtSet({ password: pw.value, useSecretKey: true });
+      const r = await bapi.syProtSet({ password: pw.value });
       if (!r.ok) return toast(false, r.error || 'انجام نشد');
       toast(true, 'رمز ساخته و روی این کامپیوتر ذخیره شد');
-      if (r.secretKey) spSecretDialog(r.secretKey);
     });
     box.append(f);
   } else if (pr.mode === 'protected') {
-    box.append(stat(st.master ? 'ok' : 'wait', st.master ? 'فعال است؛ روی این کامپیوتر ذخیره شده' : 'همگام‌سازی باز است، ولی پسورد و Secret Key روی این کامپیوتر ذخیره نشده'));
+    box.append(stat(st.master ? 'ok' : 'wait', st.master ? 'فعال است؛ روی این کامپیوتر ذخیره شده' : 'همگام‌سازی باز است، ولی پسورد روی این کامپیوتر ذخیره نشده'));
     if (st.master) {
       box.append(mk('p', 'hint', 'همگام‌سازی و Hadi Drive هر بار خودکار باز می‌شوند؛ دوباره نمی‌پرسد.'));
       const act = mk('div', 'btns');
-      const show = mk('button', 'sm', 'نمایش Secret Key'); show.type = 'button';
-      go(show, async () => { const r = await bapi.syMasterShow(); if (r && r.secretKey) spSecretDialog(r.secretKey); else toast(false, 'Secret Key ذخیره نشده است'); });
       const fg = mk('button', 'sm danger', 'فراموش کردن رمز روی این کامپیوتر'); fg.type = 'button';
       go(fg, async () => {
-        if (!confirm('پسورد و Secret Key از این کامپیوتر پاک شوند؟ بعد از آن باید دوباره بزنی تا همگام‌سازی کار کند. پسورد Hadi Drive جداست و پاک نمی‌شود.')) return;
+        if (!confirm('پسورد از این کامپیوتر پاک شود؟ بعد از آن باید دوباره بزنی تا همگام‌سازی و Hadi Drive کار کنند.')) return;
         await bapi.syProtForget();
         toast(true, 'پاک شد');
       });
-      act.append(show, fg);
+      act.append(fg);
       box.append(act);
     } else {
-      box.append(mk('p', 'hint', 'یک بار پسورد و Secret Key را بزن تا ذخیره شود و همگام‌سازی بدون پرسیدن کار کند.'));
-      box.append(joinForm(pr.secretKey !== false, 'ذخیره'));
+      box.append(mk('p', 'hint', 'یک بار پسورد را بزن تا ذخیره شود و همگام‌سازی و Hadi Drive بدون پرسیدن کار کنند.'));
+      box.append(joinForm('ذخیره'));
     }
   } else if (pr.mode === 'locked') {
-    const why = { 'needs-password': 'این کامپیوتر هنوز پسورد و Secret Key را نمی‌داند. یک بار بزن؛ ذخیره می‌شود و دیگر نمی‌پرسد.', 'key-changed': 'رمز در کامپیوتر دیگری عوض شده؛ پسورد (و Secret Key) جدید را بزن.', 'key-missing': 'فایل key.json در پوشهٔ همگام‌سازی نیست (حذف شده یا pCloud هنوز آن را نیاورده). برای امنیت چیزی ارسال نمی‌شود.' }[pr.reason] || 'قفل است.';
+    const why = { 'needs-password': 'این کامپیوتر هنوز پسورد را نمی‌داند. یک بار بزن؛ ذخیره می‌شود و دیگر نمی‌پرسد.', 'key-changed': 'رمز در کامپیوتر دیگری عوض شده؛ پسورد جدید را بزن.', 'key-missing': 'فایل key.json در پوشهٔ همگام‌سازی نیست (حذف شده یا pCloud هنوز آن را نیاورده). برای امنیت چیزی ارسال نمی‌شود.' }[pr.reason] || 'قفل است.';
     box.append(stat('bad', 'قفل'), mk('p', 'hint', why));
-    if (pr.reason !== 'key-missing') box.append(joinForm(pr.secretKey !== false, 'وصل شدن'));
+    if (pr.reason !== 'key-missing') box.append(joinForm('وصل شدن'));
   } else {
     box.append(stat('bad', 'خطا'), mk('p', 'hint', pr.reason || ''));
   }
@@ -1027,7 +1000,7 @@ async function drRefresh() {
   prow.append(mk('span', 'lbl', 'پروکسی تلگرام'), prx);
   box.append(prow, mk('p', 'hint', 'auto = همان پروکسی SOCKS خود مرورگر؛ off = بدون پروکسی.'));
   // the password: the one of this computer
-  box.append(mk('p', 'hint ' + (st.cfg.master ? '' : 'warn'), st.cfg.master ? 'پسورد درایو روی این کامپیوتر ذخیره شده؛ درایو بدون پرسیدن باز می‌شود.' : 'پسورد درایو هنوز ذخیره نشده؛ Hadi Drive را باز کن و یک بار پسورد را بزن.'));
+  box.append(mk('p', 'hint ' + (st.cfg.master ? '' : 'warn'), st.cfg.master ? 'رمز همگام‌سازی روی این کامپیوتر ذخیره شده؛ Hadi Drive با همان بدون پرسیدن باز می‌شود.' : 'Hadi Drive با رمز همگام‌سازی باز می‌شود؛ اول در بخش «رمز همگام‌سازی» رمز را بزن.'));
   // advanced: the program file
   const exe = mk('input'); exe.type = 'text'; exe.dir = 'ltr'; exe.spellcheck = false;
   exe.placeholder = s.exe ? s.exe : 'HadiDrive.exe پیدا نشد؛ مسیرش را انتخاب کن';
@@ -1223,7 +1196,7 @@ function stRender(box, c) {
   const open = mk('button', 'sm', 'باز کردن پوشه'); open.type = 'button';
   open.addEventListener('click', async () => { const r = await bapi.drCache('open'); if (!r || !r.ok) toast(false, (r && r.error) || 'باز نشد'); });
   box.append(dir, open);
-  box.append(mk('p', 'hint', 'نام و محتوای فایل‌های این پوشه بی‌معنی و رمزشده است (همان قاب‌های AES-256-GCM تلگرام)؛ بدون پسورد و Secret Key خوانده نمی‌شود، پس دستی چیزی را آنجا پاک یا جابه‌جا نکن.'));
+  box.append(mk('p', 'hint', 'نام و محتوای فایل‌های این پوشه بی‌معنی و رمزشده است (همان قاب‌های AES-256-GCM تلگرام)؛ بدون پسورد خوانده نمی‌شود، پس دستی چیزی را آنجا پاک یا جابه‌جا نکن.'));
 }
 
 // ------------------------------------------------------------ permissions
