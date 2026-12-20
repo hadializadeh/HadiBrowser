@@ -17,7 +17,7 @@ const cp = require('child_process');
 const EXE = process.platform === 'win32' ? 'HadiDrive.exe' : 'HadiDrive';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function create({ app, getCfg, dataDir, log, notify, credentials }) {
+function create({ app, getCfg, dataDir, log, notify, credentials, onUnlocked }) {
   const dir = path.join(dataDir, 'HadiDrive');
   fs.mkdirSync(dir, { recursive: true });
   const logFile = path.join(dir, 'engine.log');
@@ -199,7 +199,8 @@ function create({ app, getCfg, dataDir, log, notify, credentials }) {
     const cr = credentials();
     if (!cr || !cr.pw) return;
     const r = await once(() => call(c, 'POST', '/api/unlock', { password: cr.pw, secretKey: cr.sk || undefined }, 60000));
-    if (!r.ok) log('warn', 'drive: the password of this computer was refused (' + ((r.body && r.body.error) || r.status) + ')');
+    if (!r.ok) log('warn', 'drive: the saved password was refused (' + ((r.body && r.body.error) || r.status) + ')');
+    else if (onUnlocked) { try { onUnlocked(cr); } catch { /* not important */ } }
   }
 
   // the page asks: open the lock with the password + Secret Key of this computer (and the 2-step code, if the drive has one)
@@ -208,6 +209,7 @@ function create({ app, getCfg, dataDir, log, notify, credentials }) {
     const cr = credentials();
     if (!cr || !cr.pw) return { error: 'no-saved', message: 'رمزی روی این کامپیوتر ذخیره نشده' };
     const r = await once(() => call(conn, 'POST', '/api/unlock', { password: cr.pw, secretKey: cr.sk || undefined, totp: code || undefined }, 60000));
+    if (r.body && !r.body.error && onUnlocked) { try { onUnlocked(cr); } catch { /* not important */ } }
     return r.body || { error: 'down', message: 'پاسخی نیامد' };
   }
 

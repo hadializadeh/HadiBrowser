@@ -39,7 +39,7 @@ const save = () => {
   if (!timer) timer = setTimeout(flush, 4000);
 };
 
-function add(url, title, profile, max) {
+function add(url, title, profile) {
   if (!/^https?:\/\//i.test(url)) return;
   const now = Date.now();
   const p = profile || null;
@@ -48,9 +48,7 @@ function add(url, title, profile, max) {
     last.time = now;
     if (title) last.title = title;
   } else {
-    items.push({ id: nextId++, url, title: title || '', time: now, profile: p });
-    const cap = Math.max(500, max || 20000);
-    if (items.length > cap) items.splice(0, items.length - cap);
+    items.push({ id: nextId++, url, title: title || '', time: now, profile: p }); // v92.6: no limit on the number of entries any more
   }
   save();
 }
@@ -167,11 +165,10 @@ function mergePurges(...lists) {
 function snapshot() {
   return items.map((i) => ({ url: i.url, title: i.title || '', time: i.time, profile: i.profile || null }));
 }
-function replaceAll(list, max) {
+function replaceAll(list) {
   if (!Array.isArray(list)) return;
   const sorted = list.filter((i) => i && /^https?:\/\//i.test(i.url) && i.time).sort((a, b) => a.time - b.time);
-  const cap = Math.max(500, max || 20000);
-  items = sorted.slice(-cap).map((i, n) => ({ id: n + 1, url: i.url, title: i.title || '', time: i.time, profile: i.profile || null }));
+  items = sorted.map((i, n) => ({ id: n + 1, url: i.url, title: i.title || '', time: i.time, profile: i.profile || null }));
   nextId = items.length + 1;
   flush();
 }

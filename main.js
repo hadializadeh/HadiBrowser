@@ -185,7 +185,7 @@ const DEFAULTS = {
   defaultReg: '', // v54: the browser path that was last registered with Windows as an installed browser
   // v46: the built-in Downloader app: connections per file, files at once, which browser downloads it takes over (only files of at least minMB)
   downloader: { takeOver: true, connections: 8, maxActive: 3, minMB: 20, autoOpen: true, dir: '', excludeSites: ['chatgpt.com', 'claude.ai', 'instagram.com'] },
-  history: { enabled: true, max: 20000 },
+  history: { enabled: true }, // v92.6: the number of entries is not limited
   historyPurges: [], // v91.10: synced deletions of history, see history.js (purged / mergePurges)
   suggest: { history: true, google: true }, // address-bar suggestions
   bookmarks: [], // see bookmarks.js
@@ -5959,18 +5959,34 @@ app.on('before-quit', () => { if (playsTimer) savePlaysNow(); });
 // "r:0" is kept (a removed like/dislike must reach the other computers too); the newest change (t) of a song wins when two computers meet.
 // set.every = after how many songs one of the liked songs is played (0 = off); set.order = the order of the music list when shuffle is off.
 const PREFS_ORDERS = ['folder', 'new', 'title', 'search', 'artist'];
+const TAG_ID = /^[A-Za-z0-9_-]{1,40}$/;
+const tagName = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 40);
 const prefsFile = () => path.join(app.getPath('userData'), 'player-prefs.json');
 let prefsData = null;
 let prefsTimer = null;
 function normPrefs(d) {
-  const out = { v: 1, songs: {}, set: { every: 10, order: 'folder', t: 0 } };
+  const out = { v: 1, songs: {}, set: { every: 10, order: 'folder', t: 0 }, tags: {} };
   const songs = d && typeof d === 'object' && d.songs && typeof d.songs === 'object' ? d.songs : {};
+  const tsOf = (v) => Math.max(0, Math.floor(Number(v)) || 0);
   let n = 0;
   for (const id of Object.keys(songs)) {
     const x = songs[id];
     if (!x || typeof x !== 'object' || !id || id.length > 600) continue;
-    out.songs[id] = { r: x.r === 1 ? 1 : x.r === -1 ? -1 : 0, t: Math.max(0, Math.floor(Number(x.t)) || 0), n: String(x.n || '').slice(0, 300), a: String(x.a || '').slice(0, 300) };
+    out.songs[id] = { r: x.r === 1 ? 1 : x.r === -1 ? -1 : 0, t: tsOf(x.t), n: String(x.n || '').slice(0, 300), a: String(x.a || '').slice(0, 300) };
+    // v92.6: the tags of a song (ids of the tags) and the time of their last change (`gt`); the likes (`r`, `t`) are merged on their own
+    if (Array.isArray(x.g)) { out.songs[id].g = [...new Set(x.g.filter((g) => typeof g === 'string' && TAG_ID.test(g)))].slice(0, 50); out.songs[id].gt = tsOf(x.gt); }
     if (++n >= 50000) break;
+  }
+  // v92.6: the tags themselves: id -> { n: name, t: time of the last change, x: 1 = removed (kept so that the removal reaches the other computers) }
+  const tg = d && typeof d === 'object' && d.tags && typeof d.tags === 'object' ? d.tags : {};
+  let nt = 0;
+  for (const id of Object.keys(tg)) {
+    const x = tg[id];
+    if (!x || typeof x !== 'object' || !TAG_ID.test(id)) continue;
+    const name = tagName(x.n);
+    if (!name) continue;
+    out.tags[id] = { n: name, t: tsOf(x.t), x: x.x ? 1 : 0 };
+    if (++nt >= 500) break;
   }
   const st = d && typeof d === 'object' && d.set && typeof d.set === 'object' ? d.set : {};
   const every = Math.floor(Number(st.every));
@@ -5992,8 +6008,18 @@ function mergePrefs(l, r) {
   const a = normPrefs(l), b = normPrefs(r);
   for (const id of Object.keys(b.songs)) {
     const s = b.songs[id], t = a.songs[id];
-    if (!t || s.t > t.t || (s.t === t.t && s.r > t.r)) a.songs[id] = { ...s, n: s.n || (t && t.n) || '', a: s.a || (t && t.a) || '' };
-    else { if (!t.n && s.n) t.n = s.n; if (!t.a && s.a) t.a = s.a; }
+    if (!t) { a.songs[id] = s; continue; }
+    // the like and the tags of a song are two separate things: the newer change of each one wins
+    const w = s.t > t.t || (s.t === t.t && s.r > t.r) ? s : t;
+    const m = { r: w.r, t: w.t, n: w.n || s.n || t.n || '', a: w.a || s.a || t.a || '' };
+    const gs = s.g ? s : null, gt = t.g ? t : null;
+    const g = gs && gt ? ((s.gt || 0) > (t.gt || 0) ? gs : gt) : gs || gt;
+    if (g) { m.g = g.g; m.gt = g.gt || 0; }
+    a.songs[id] = m;
+  }
+  for (const id of Object.keys(b.tags)) {
+    const x = b.tags[id], y = a.tags[id];
+    if (!y || x.t > y.t || (x.t === y.t && x.x > y.x)) a.tags[id] = x;
   }
   if (b.set.t > a.set.t) a.set = b.set;
   return a;
@@ -6013,6 +6039,36 @@ ipcMain.handle('prefs:song', (e, p) => {
   s.t = Math.max(Date.now(), s.t + 1);
   if (p.name) s.n = String(p.name).slice(0, 300);
   if (p.artist) s.a = String(p.artist).slice(0, 300);
+  savePrefsSoon();
+  return d;
+});
+// v92.6: tags. op: add | ren | del (a removed tag is kept with x:1 so the removal reaches the other computers)
+ipcMain.handle('prefs:tag', (e, p) => {
+  if (!fromPlayerPage(e) || !p || typeof p !== 'object' || typeof p.id !== 'string' || !TAG_ID.test(p.id)) return null;
+  const d = loadPrefs();
+  const cur = d.tags[p.id];
+  const now = Math.max(Date.now(), ((cur && cur.t) || 0) + 1);
+  if (p.op === 'add' || p.op === 'ren') {
+    const name = tagName(p.name);
+    if (!name) return null;
+    if (p.op === 'add' && !cur && Object.keys(d.tags).length >= 500) return null;
+    d.tags[p.id] = { n: name, t: now, x: 0 };
+  } else if (p.op === 'del') {
+    if (!cur) return d;
+    d.tags[p.id] = { n: cur.n, t: now, x: 1 };
+  } else return null;
+  savePrefsSoon();
+  return d;
+});
+// the tags of one song (the full list of tag ids it has now)
+ipcMain.handle('prefs:songTags', (e, p) => {
+  if (!fromPlayerPage(e) || !p || typeof p.id !== 'string' || !p.id || p.id.length > 600 || !Array.isArray(p.tags)) return null;
+  const d = loadPrefs();
+  const s = d.songs[p.id] || (d.songs[p.id] = { r: 0, t: 0, n: '', a: '' });
+  s.g = [...new Set(p.tags.filter((g) => typeof g === 'string' && TAG_ID.test(g)))].slice(0, 50);
+  s.gt = Math.max(Date.now(), (s.gt || 0) + 1);
+  if (p.name && !s.n) s.n = String(p.name).slice(0, 300);
+  if (p.artist && !s.a) s.a = String(p.artist).slice(0, 300);
   savePrefsSoon();
   return d;
 });
@@ -6177,8 +6233,8 @@ function syncCats() {
     count: (d) => Object.keys((d && (d.s || d.songs)) || {}).length
   };
   all.playerprefs = {
-    label: 'لایک و دیسلایک پلیر',
-    hint: 'آهنگ‌های لایک و دیسلایک‌شده و تنظیمات پلیر (هر چند آهنگ یک لایک، ترتیب پخش)',
+    label: 'لایک، دیسلایک و تگ‌های پلیر',
+    hint: 'آهنگ‌های لایک و دیسلایک‌شده، تگ‌ها و تگ هر آهنگ و تنظیمات پلیر (هر چند آهنگ یک لایک، ترتیب پخش)',
     get: () => clone(loadPrefs()),
     apply: async (d) => { prefsData = normPrefs(d); savePrefsNow(); notifyPlayerPrefs(); },
     merge: (l, r) => mergePrefs(l, r),
@@ -6579,6 +6635,24 @@ function masterSave(pw, sk) {
     return true;
   } catch (e) { logger.log('warn', 'master credentials not saved: ' + e.message); return false; }
 }
+// v92.5: Hadi Drive keeps its OWN password (typed once, kept here encrypted by Windows). Changing or forgetting the sync password no longer touches the drive.
+// Drives that still follow the sync password keep working: the first time the sync one opens the drive it is copied here.
+const driveCredFile = () => path.join(app.getPath('userData'), 'drive-cred.bin');
+function driveCredLoad() {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return null;
+    const j = JSON.parse(safeStorage.decryptString(fs.readFileSync(driveCredFile())));
+    return j && typeof j.pw === 'string' && j.pw ? { pw: j.pw, sk: typeof j.sk === 'string' ? j.sk : '' } : null;
+  } catch { return null; }
+}
+function driveCredSave(pw, sk) {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) { logger.log('warn', 'drive password: Windows encryption is not available, not saved'); return false; }
+    fs.writeFileSync(driveCredFile(), safeStorage.encryptString(JSON.stringify({ pw: String(pw), sk: String(sk || '') })));
+    return true;
+  } catch (e) { logger.log('warn', 'drive password not saved: ' + e.message); return false; }
+}
+function driveCredClear() { try { fs.rmSync(driveCredFile(), { force: true }); } catch { /* gone */ } }
 const syncMirrorDir = () => path.join(app.getPath('userData'), 'server-mirror');
 function serverToken() {
   try { return cfg.sync.server.tokenEnc && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(cfg.sync.server.tokenEnc, 'base64')) : ''; } catch { return ''; }
@@ -6632,7 +6706,8 @@ const driveMgr = new Proxy({}, {
         dataDir: app.getPath('userData'),
         log: (lvl, msg) => logger.log(lvl, msg),
         notify: (st) => { for (const wc of allWebContents.getAllWebContents()) { try { if (!wc.isDestroyed() && DRIVE_RE.test(wc.getURL())) wc.send('hdrive:engine', st); } catch { /* closing */ } } },
-        credentials: () => masterLoad() // v58: { pw, sk } of this computer
+        credentials: () => driveCredLoad() || masterLoad(), // v92.5: the drive's own password first; the old shared one only if the drive has none yet
+        onUnlocked: (cr) => { if (cr && cr.pw && !driveCredLoad()) driveCredSave(cr.pw, cr.sk); }
       });
     }
     return driveReal[k];
@@ -6731,7 +6806,9 @@ ipcMain.handle('hdrive:pickExe', async (e) => {
 });
 // v58: the password + Secret Key of this computer. The drive page asks for them to make or re-key a drive; they go no further than the local engine.
 ipcMain.handle('hdrive:master', (e) => { if (!fromDrive(e)) return null; return masterLoad(); });
-ipcMain.handle('hdrive:hasSaved', (e) => fromDrive(e) && !!masterLoad());
+ipcMain.handle('hdrive:hasSaved', (e) => fromDrive(e) && !!(driveCredLoad() || masterLoad()));
+ipcMain.handle('hdrive:saveCred', (e, pw, sk) => fromDrive(e) && typeof pw === 'string' && !!pw && driveCredSave(pw, typeof sk === 'string' ? sk.trim() : ''));
+ipcMain.handle('hdrive:forgetCred', (e) => { if (!fromDrive(e)) return false; driveCredClear(); return true; });
 ipcMain.handle('hdrive:unlockSaved', async (e, code) => (fromDrive(e) ? driveMgr.unlockSaved(String(code || '')) : { error: 'not allowed' }));
 ipcMain.handle('hdrive:engine', async (e, action) => {
   if (!fromDrive(e)) return false;
@@ -6742,7 +6819,7 @@ ipcMain.handle('hdrive:engine', async (e, action) => {
 // settings page
 ipcMain.handle('dr:state', async (e) => {
   if (!fromSettings(e)) return null;
-  return { cfg: { auto: !!cfg.drive.auto, exe: cfg.drive.exe, proxy: cfg.drive.proxy, master: !!masterLoad() }, status: await driveMgr.status() };
+  return { cfg: { auto: !!cfg.drive.auto, exe: cfg.drive.exe, proxy: cfg.drive.proxy, master: !!(driveCredLoad() || masterLoad()) }, status: await driveMgr.status() };
 });
 ipcMain.handle('dr:save', (e, d) => {
   if (!fromSettings(e) || !d || typeof d !== 'object') return false;

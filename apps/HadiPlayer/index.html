@@ -120,6 +120,14 @@ input[type=range]{width:100%;accent-color:var(--or);direction:ltr;height:28px;ma
 #lyt{max-height:56vh;overflow:auto;text-align:center;padding:6px 6px 14px;line-height:2.1;font-size:16px;-webkit-user-select:text;user-select:text;scroll-behavior:smooth}
 #lyt .l{padding:1px 0;color:var(--tx)}#lyt .l.sp{height:14px}
 #lyt.sy .l{color:var(--sub);transition:color .2s,font-size .2s}#lyt.sy .l.on{color:var(--or);font-weight:700;font-size:18px}
+/* v92.6: tags, play mode */
+.fhb{display:flex;gap:8px;min-width:76px}.fhb .ib{width:38px;height:38px}
+.tgp{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px}
+.tgi{padding:8px 14px;border-radius:18px;background:var(--card2);font-size:13px;border:1px solid transparent}.tgi.on{background:var(--or);color:#fff;font-weight:700}
+.pmo{display:flex;gap:12px;align-items:center;width:100%;text-align:start;padding:12px 12px;border-radius:14px;background:var(--card2);margin-bottom:8px;border:1px solid transparent;font-size:15px}.pmo.on{border-color:var(--or);color:var(--or)}.pmo small{display:block;color:var(--sub);font-size:11px;margin-top:2px;font-weight:400}.pmo svg{flex:none}
+.tbar{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 10px}.tbar .chip{border:0}
+.tgrow{display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #2a2a2d;font-size:14px}.tgrow .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.tgrow .c{font-size:11px;color:var(--sub)}.tgrow button{padding:5px 12px;border-radius:14px;background:var(--card2);font-size:12px}.tgrow button.dg{background:#5a1d1d}
+.tgadd{display:flex;gap:8px;margin:6px 0 10px}.tgadd input{flex:1;min-width:0;background:var(--card);border:1px solid #2f2f33;color:var(--tx);border-radius:16px;padding:9px 12px;font:inherit;font-size:13px;outline:none}.tgadd input:focus{border-color:var(--or)}
 /* v3: search + singers */
 #tools{flex:none;order:0;display:none;gap:8px;align-items:center;padding:0 16px 8px;width:100%;max-width:760px;margin:0 auto}#tools.show{display:flex}
 #q{flex:1;min-width:0;background:var(--card);border:1px solid #2f2f33;color:var(--tx);border-radius:20px;padding:9px 14px;font:inherit;font-size:13px;outline:none;-webkit-user-select:text;user-select:text}
@@ -180,14 +188,14 @@ input[type=range]{width:100%;accent-color:var(--or);direction:ltr;height:28px;ma
 </div>
 
 <div id="full" class="k-podcast">
-  <div class="fh"><span></span><span id="fk">در حال پخش</span>
+  <div class="fh"><div class="fhb"><button class="ib" id="lyb" title="متن آهنگ" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h16v2H4zm0 4h16v2H4zm0 4h10v2H4zm13.5 0v4.6a2 2 0 1 0 1.5 1.9V15h2v-2z"/></svg></button><button class="ib mus" id="tgb" title="تگ‌ها"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M21.41 11.58l-9-9C12.05 2.22 11.55 2 11 2H4c-1.1 0-2 .9-2 2v7c0 .55.22 1.05.59 1.41l9 9c.36.36.86.59 1.41.59.55 0 1.05-.23 1.41-.59l7-7c.37-.36.59-.86.59-1.41 0-.55-.23-1.06-.59-1.42zM5.5 7C4.67 7 4 6.33 4 5.5S4.67 4 5.5 4 7 4.67 7 5.5 6.33 7 5.5 7z"/></svg></button></div><span id="fk">در حال پخش</span>
     <button class="ib" id="vtog" style="display:none"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6" width="14" height="12" rx="2"/><path d="m17 10 4-2v8l-4-2z"/></svg></button></div>
   <div class="stage" id="stage"><div class="art" id="art"></div><video id="m" class="hid" playsinline preload="metadata"></video></div>
   <div id="ft"></div><div id="fs2"></div><div id="fpl"></div>
   <input type="range" id="seek" min="0" max="1000" value="0">
   <div class="tm"><span id="cur">0:00</span><span id="rem">0:00</span></div>
   <div class="ctl">
-    <button class="sk mus" id="shuf"><svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><path d="M10.6 9.2L5.4 4 4 5.4l5.2 5.2 1.4-1.4zM14.5 4l2 2L4 18.6 5.4 20 18 7.5l2 2V4h-5.5zm.3 9.4l-1.4 1.4 3.1 3.1-2 2H20v-5.5l-2 2-3.2-3z"/></svg></button>
+    <button class="sk mus" id="pm" title="نحوه پخش"></button>
     <button class="sk" id="prev"><svg width="30" height="30" viewBox="0 0 24 24" fill="#fff"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
     <button class="sk pod" id="b15"><svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4.5h4.5"/></svg><span>15</span></button>
     <button class="big" id="pp"></button>
@@ -198,11 +206,13 @@ input[type=range]{width:100%;accent-color:var(--or);direction:ltr;height:28px;ma
   <div class="vol"><svg width="18" height="18" viewBox="0 0 24 24" fill="#9a9a9f"><path d="M3 9v6h4l5 5V4L7 9H3z"/></svg><input type="range" id="vol" min="0" max="1" step="0.01" value="1"></div>
   <div class="row2">
     <button class="pill pod" id="spd">سرعت 1x</button>
-    <button class="pill" id="eqb">اکولایزر</button><button class="pill mus lk" id="likeb" title="لایک"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z"/></svg>لایک</button><button class="pill mus dk" id="disb" title="دیسلایک: تا برداشتن دیسلایک پخش نمی‌شود"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5c0-1.1-.9-2-2-2zm4 0v12h4V3h-4z"/></svg>دیسلایک</button><button class="pill mus" id="lpb" title="آهنگ‌هایی که کمتر پخش شده‌اند اول پخش می‌شوند">کم‌پخش‌ها</button><button class="pill" id="qb">فهرست پخش</button><button class="pill" id="lyb" hidden>متن آهنگ</button>
+    <button class="pill" id="eqb">اکولایزر</button><button class="pill mus lk" id="likeb" title="لایک"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z"/></svg>لایک</button><button class="pill mus dk" id="disb" title="دیسلایک: تا برداشتن دیسلایک پخش نمی‌شود"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5c0-1.1-.9-2-2-2zm4 0v12h4V3h-4z"/></svg>دیسلایک</button>
   </div>
 </div>
 
-<div class="sheet" id="qs"><div class="pan"><h2><span id="qt">فهرست پخش</span></h2><div id="ql"></div></div></div>
+<div class="sheet" id="tgs"><div class="pan"><h2><span id="tgt">تگ‌های آهنگ</span></h2><div id="tgl"></div><div class="bt2"><button class="btn" id="tgc">تأیید</button></div></div></div>
+
+<div class="sheet" id="pms"><div class="pan"><h2><span>نحوه پخش</span></h2><div id="pml"></div><div class="bt2"><button class="btn" id="pmc">تأیید</button></div></div></div>
 
 <div class="sheet" id="srcs"><div class="pan">
   <h2><span>پوشه‌ها و منابع</span></h2><div id="rl"></div>
@@ -287,20 +297,28 @@ async function renderStats(){
   const L=top(pred),mx=L.length?L[0].n:1,tot=L.reduce((a,b)=>a+b.n,0);
   h+='<div class="sec"><span>'+(SY===-1?'همه‌ی زمان‌ها':SM===0?'سال '+fd(SY):MN[SM-1]+' '+fd(SY))+' · '+fd(tot)+' پخش · '+fd(L.length)+' آهنگ</span></div>';
   if(!L.length)h+='<div class="empty">در این ماه آهنگی پخش نشده است.</div>';
-  L.slice(0,200).forEach((r,i)=>{const k=items.findIndex(x=>x.id===r.id);h+='<div class="strow'+(k>=0?'" data-p="'+k:'')+'"><span class="rk">'+fd(i+1)+'</span><div class="sti"><div class="nm">'+esc(r.art?r.art+' – '+r.name:r.name)+'</div><div class="bar"><i style="width:'+Math.max(3,r.n/mx*100)+'%"></i></div></div><b class="cnt">'+fd(r.n)+'</b></div>'});
+  L.forEach((r,i)=>{const k=items.findIndex(x=>x.id===r.id);h+='<div class="strow'+(k>=0?'" data-p="'+k:'')+'"><span class="rk">'+fd(i+1)+'</span><div class="sti"><div class="nm">'+esc(r.art?r.art+' – '+r.name:r.name)+'</div><div class="bar"><i style="width:'+Math.max(3,r.n/mx*100)+'%"></i></div></div><b class="cnt">'+fd(r.n)+'</b></div>'});
   if(SY!==-1){h+='<div class="sec" style="margin-top:14px"><span>برترین آهنگ هر ماه ('+fd(SY)+')</span></div><div class="stm">';
     for(let m=1;m<=12;m++){const t=top(ym=>ym===pk(m))[0];h+='<button class="mrow'+(SM===m?' on':'')+'" data-sm="'+m+'"><span class="mn">'+MN[m-1]+'</span>'+(t?'<span class="mt2">'+esc(t.name)+'</span><b>'+fd(t.n)+'</b>':'<span class="mt2 dim">—</span>')+'</button>'}
     h+='</div>'}
   A.innerHTML=h+'</div>'}
 /* ---------- v90: settings tab: how often a liked song is played, the order, the lists of liked / disliked songs ---------- */
 let STL=1;   // the list that is shown: 1 liked, -1 disliked
+let TGE=null,TGD=null;   // tag being renamed / tag waiting for the second tap of "delete"
 function renderSettings(){
   const A=$('#app'),top=A.scrollTop,ev=PR.set.every,od=PR.set.order;
   const ix=new Map(items.map((x,i)=>[x.id,i]));
   const rows=Object.entries(PR.songs).filter(([,x])=>x.r===STL).map(([id,x])=>{const i=ix.get(id),it=i>=0?items[i]:null;
     return{id,i,name:it?disp(it):(x.a?x.a+' – '+x.n:x.n||cln(id.split('/').pop()))}}).sort((a,b)=>COL.compare(a.name,b.name));
   const nL=Object.values(PR.songs).filter(x=>x.r===1).length,nD=Object.values(PR.songs).filter(x=>x.r===-1).length;
-  let h='<div class="stg"><div class="sec"><span>لایک‌ها در پخش</span></div><div class="card2">'
+  const TL=tagList();
+  let h='<div class="stg"><div class="sec"><span>تگ‌ها</span></div><div class="card2">'
+   +'<div class="tgadd"><input id="tgn" placeholder="نام تگ جدید (مثلاً عشق)" maxlength="40" autocomplete="off" spellcheck="false"><button class="btn" data-tga="1" style="margin:0;padding:9px 18px">ساخت تگ</button></div>'
+   +(TL.length?TL.map(t=>TGE===t.id?'<div class="tgrow"><input class="n" id="tgen" value="'+esc(t.n)+'" maxlength="40" style="background:var(--card);border:1px solid var(--or);color:var(--tx);border-radius:12px;padding:6px 10px;font:inherit;font-size:13px;outline:none"><button data-tgs2="'+t.id+'">ذخیره</button><button data-tgx="1">لغو</button></div>'
+     :'<div class="tgrow"><span class="n">'+esc(t.n)+'</span><span class="c">'+fd(tagCount(t.id))+' آهنگ</span><button data-tgr="'+t.id+'">تغییر نام</button>'+(TGD===t.id?'<button class="dg" data-tgd="'+t.id+'">مطمئنی؟ حذف</button>':'<button data-tgd="'+t.id+'">حذف</button>')+'</div>').join('')
+    :'<div class="hint">هنوز تگی نساخته‌ای. نمونه:</div><div class="tgp">'+['عشق','سمفونی','ناعشق','غم'].map(n=>'<button class="tgi" data-tgq="'+n+'">+ '+n+'</button>').join('')+'</div>')
+   +'<div class="hint">تگ‌ها بین کامپیوترها همگام می‌شوند (در همگام‌سازی: «لایک، دیسلایک و تگ‌های پلیر»). در صفحهٔ پلیر با دکمهٔ برچسب بالای کاور به هر آهنگ تگ می‌دهی و در «نحوه پخش ← تگ‌ها» فقط آهنگ‌های آن تگ پخش می‌شود.</div></div>'
+   +'<div class="sec"><span>لایک‌ها در پخش</span></div><div class="card2">'
    +'<div class="lb" style="margin:0"><span>از هر چند آهنگ، یکی از آهنگ‌های لایک‌شده پخش شود؟</span></div>'
    +'<div class="stp"><button data-ev="-1">−</button><input id="evn" type="number" min="0" max="100" inputmode="numeric" value="'+ev+'"><button data-ev="1">+</button></div>'
    +'<div class="hint" style="margin-top:4px">'+(ev>0?'الان: از هر '+fd(ev)+' آهنگی که پخش می‌شود یکی از لایک‌هاست'+(nL?'.':' (هنوز آهنگی لایک نشده).'):'الان خاموش است.')+' عدد ۰ یعنی خاموش. مثلاً ۱۰ یعنی از هر ۱۰ آهنگ یکی از لایک‌ها.</div></div>'
@@ -316,16 +334,32 @@ function renderSettings(){
 {const setEv=(n,later)=>{n=Math.max(0,Math.min(100,Math.floor(+n)||0));if(n!==PR.set.every){prSet({every:n})}if(later)setTimeout(()=>{if(tab==='settings')renderSettings()},0);else renderSettings()};
 document.addEventListener('click',e=>{
   if(tab!=='settings')return;
+  const addTag=n=>{n=tname(n);if(!n)return toast('نام تگ را بنویس');if(tagList().some(t=>nrm(t.n)===nrm(n)))return toast('این تگ از قبل هست');prTag('add',nid(),n);renderSettings()};
+  const T=e.target.closest('[data-tga],[data-tgq],[data-tgr],[data-tgd],[data-tgs2],[data-tgx]');
+  if(T){const d=T.dataset;
+    if(d.tga!==undefined)addTag($('#tgn').value);
+    else if(d.tgq!==undefined)addTag(d.tgq);
+    else if(d.tgr!==undefined){TGE=d.tgr;TGD=null;renderSettings();const i=$('#tgen');if(i){i.focus();i.select()}}
+    else if(d.tgs2!==undefined){const n=tname($('#tgen').value);if(!n)return toast('نام تگ را بنویس');if(tagList().some(t=>t.id!==d.tgs2&&nrm(t.n)===nrm(n)))return toast('این تگ از قبل هست');prTag('ren',d.tgs2,n);TGE=null;renderSettings()}
+    else if(d.tgx!==undefined){TGE=null;renderSettings()}
+    else if(d.tgd!==undefined){if(TGD===d.tgd){prTag('del',d.tgd);TGD=null;likeUi();renderSettings();toast('تگ حذف شد')}else{TGD=d.tgd;renderSettings()}}
+    return}
   const ev=e.target.closest('[data-ev]'),od=e.target.closest('[data-ord]'),sl=e.target.closest('[data-stl]'),rm=e.target.closest('[data-rm]');
   if(ev)setEv(PR.set.every+ +ev.dataset.ev);
   else if(od){prSet({order:od.dataset.ord});needDates();renderSettings();toast('ترتیب: '+ORDERS.find(x=>x[0]===od.dataset.ord)[1])}
   else if(sl){STL=+sl.dataset.stl;renderSettings()}
   else if(rm){const x=PR.songs[rm.dataset.rm];prSongRaw(rm.dataset.rm,0,x&&x.n,x&&x.a);likeUi();renderSettings()}
 });
-document.addEventListener('change',e=>{if(e.target&&e.target.id==='evn')setEv(e.target.value,true)})}
+document.addEventListener('change',e=>{if(e.target&&e.target.id==='evn')setEv(e.target.value,true)});
+document.addEventListener('keydown',e=>{if(e.key!=='Enter'||tab!=='settings')return;if(e.target&&e.target.id==='tgn'){e.preventDefault();document.querySelector('[data-tga]').click()}else if(e.target&&e.target.id==='tgen'){e.preventDefault();const b=document.querySelector('[data-tgs2]');if(b)b.click()}})}
 document.addEventListener('click',e=>{const y=e.target.closest('[data-sy]'),m=e.target.closest('[data-sm]');if(y){SY=+y.dataset.sy;if(SY!==-1&&SM<0)SM=0;renderStats()}else if(m){SM=+m.dataset.sm;renderStats()}});
 let S={shuf:false,rep:1,vol:1,least:false,srvKind:'podcast'};try{Object.assign(S,JSON.parse(localStorage.getItem('hadipod:set')||'{}'))}catch(e){}
 const saveS=()=>{try{localStorage.setItem('hadipod:set',JSON.stringify(S))}catch(e){}};
+// v92.6: how the music is played: sort (the order chosen in the settings), shuffle, least played first, tags (only the songs with the chosen tags)
+if(!['sort','shuffle','least','tag'].includes(S.mode))S.mode=S.least?'least':S.shuf?'shuffle':'sort';
+if(!Array.isArray(S.tags))S.tags=[];if(typeof S.tagRand!=='boolean')S.tagRand=true;
+const syncMode=()=>{S.shuf=S.mode==='shuffle';S.least=S.mode==='least'};syncMode();
+const tagRnd=()=>S.mode==='tag'&&S.tagRand;
 const saveState=()=>{try{localStorage.setItem('hadipod:state',JSON.stringify(state))}catch(e){}};
 const gs=it=>state[it.id]||state[it.name];
 const fmt=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),mi=Math.floor(s%3600/60),se=s%60;return (h?h+':'+String(mi).padStart(2,'0'):mi)+':'+String(se).padStart(2,'0')};
@@ -341,17 +375,36 @@ const pct=s=>s&&s.d?Math.min(100,s.t/s.d*100):0;
 const HPR=window.hprefs||null;
 const ORDERS=[['folder','ترتیب پوشه و نام فایل','همان ترتیب قبلی: به‌تفکیک پوشه، بر اساس نام فایل'],['new','از جدید به قدیم','بر اساس تاریخ فایل؛ تازه‌ترین آهنگ‌ها اول'],['title','بر اساس نام آهنگ','الفبایی'],['search','بر اساس جستجو','آهنگ‌ها به‌ترتیب ارتباط با عبارتی که جستجو شده؛ بدون جستجو الفبایی'],['artist','بر اساس خواننده','الفبایی بر اساس نام خواننده، بعد نام آهنگ']];
 const ORD_SHORT={folder:'ترتیب پوشه',new:'جدید به قدیم',title:'نام آهنگ',search:'نتیجهٔ جستجو',artist:'خواننده'};
-const prDef=()=>({v:1,songs:{},set:{every:10,order:'folder',t:0}});
+const prDef=()=>({v:1,songs:{},set:{every:10,order:'folder',t:0},tags:{}});
 let PR=prDef();
 const prOk=d=>!!d&&typeof d==='object'&&!!d.songs&&!!d.set;
 const prSaveLs=()=>{try{localStorage.setItem('hadipod:prefs',JSON.stringify(PR))}catch(e){}};
 async function prLoad(){
-  if(HPR){const d=await HPR.get().catch(()=>null);if(prOk(d))PR=d}
+  if(HPR){const d=await HPR.get().catch(()=>null);if(prOk(d))PR=d;if(!PR.tags)PR.tags={}}
   else{try{const d=JSON.parse(localStorage.getItem('hadipod:prefs')||'null');if(prOk(d))PR=d}catch(e){}}
   // the old "newest first" button (v85) becomes the order "new" once
   try{if(!localStorage.getItem('hadipod:ordmig')){localStorage.setItem('hadipod:ordmig','1');if(localStorage.getItem('hp_dsort')==='1'&&!PR.set.t)prSet({order:'new'})}}catch(e){}
 }
 const rOf=it=>{const x=PR.songs[it.id];return x?x.r:0};
+// v92.6: tags (synced together with the likes)
+const TG=()=>PR.tags||{};
+const tagList=()=>Object.entries(TG()).filter(([,x])=>!x.x).map(([id,x])=>({id,n:x.n})).sort((a,b)=>COL.compare(a.n,b.n));
+const tagsOf=it=>{const x=PR.songs[it.id];return x&&x.g?x.g.filter(g=>TG()[g]&&!TG()[g].x):[]};
+const activeTags=()=>S.tags.filter(i=>TG()[i]&&!TG()[i].x);
+const hasAnyTag=(it,ids)=>{const g=tagsOf(it);return ids.some(i=>g.includes(i))};
+const tagCount=id=>Object.values(PR.songs).filter(x=>x.g&&x.g.includes(id)).length;
+const nid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const tname=v=>String(v||'').replace(/\s+/g,' ').trim().slice(0,40);
+function prTag(op,id,name){
+  const T=PR.tags||(PR.tags={}),cur=T[id],now=Math.max(Date.now(),((cur&&cur.t)||0)+1);
+  if(op==='del'){if(!cur)return;T[id]={n:cur.n,t:now,x:1};S.tags=S.tags.filter(x=>x!==id);saveS()}else T[id]={n:name,t:now,x:0};
+  if(HPR&&HPR.tag)HPR.tag({op,id,name}).catch(()=>{});else prSaveLs();
+}
+function prSongTags(it,ids){
+  const t=meta.get(it.id)||{},x=PR.songs[it.id]||(PR.songs[it.id]={r:0,t:0,n:'',a:''});
+  x.g=ids.slice();x.gt=Math.max(Date.now(),(x.gt||0)+1);if(!x.n)x.n=t.t||cln(it.name);if(!x.a&&t.a)x.a=t.a;
+  if(HPR&&HPR.songTags)HPR.songTags({id:it.id,tags:ids,name:x.n,artist:x.a}).catch(()=>{});else prSaveLs();
+}
 const isLike=it=>it.kind==='music'&&rOf(it)===1, isDis=it=>it.kind==='music'&&rOf(it)===-1;
 function prSongRaw(id,r,name,artist){
   const x=PR.songs[id]||(PR.songs[id]={r:0,t:0,n:'',a:''});x.r=r;x.t=Math.max(Date.now(),x.t+1);if(name)x.n=name;if(artist)x.a=artist;
@@ -775,7 +828,7 @@ const title=it=>disp(it);
 function epRow(it,i){
   const s=gs(it),st=s?(s.done?'done':s.t>3?'prog':'new'):'new',pod=it.kind==='podcast',now=i===cur;
   const rr=it.kind==='music'?rOf(it):0;
-  return `<div class="it ${now?'cur':''}${rr===-1?' dis':''}" data-p="${i}"><div class="cov" data-cv="${it.sh.i}" style="${bg(it.sh)}">${it.sh.cover?'':ico(it.kind)}</div><div class="info"><div class="nm">${esc(title(it))}</div><div class="mt">${now&&!m.paused?'<span class="done">▶ در حال پخش</span>':st==='done'?'<span class="done">✓ پخش شد</span>':st==='prog'?`<div class="bar"><i style="width:${pct(s)}%"></i></div><span>${fmt(s.d-s.t)} مانده</span>`:`<span>${s&&s.d?fmt(s.d):(it.video?'ویدئو':pod?'قسمت جدید':'')}</span>`}<span class="pc">${pod?'':nPlays(it)?'· '+faN(nPlays(it))+' بار':'· ۰ بار'}</span>${rr===1?'<span class="mk" title="لایک">👍</span>':rr===-1?'<span class="mk" title="دیسلایک: پخش نمی‌شود">🚫</span>':''}</div></div></div>`;
+  return `<div class="it ${now?'cur':''}${rr===-1?' dis':''}" data-p="${i}"><div class="cov" data-cv="${it.sh.i}" style="${bg(it.sh)}">${it.sh.cover?'':ico(it.kind)}</div><div class="info"><div class="nm">${esc(title(it))}</div><div class="mt">${now&&!m.paused?'<span class="done">▶ در حال پخش</span>':st==='done'?'<span class="done">✓ پخش شد</span>':st==='prog'?`<div class="bar"><i style="width:${pct(s)}%"></i></div><span>${fmt(s.d-s.t)} مانده</span>`:`<span>${s&&s.d?fmt(s.d):(it.video?'ویدئو':pod?'قسمت جدید':'')}</span>`}<span class="pc">${pod?'':nPlays(it)?'· '+faN(nPlays(it))+' بار':'· ۰ بار'}</span>${rr===1?'<span class="mk" title="لایک">👍</span>':rr===-1?'<span class="mk" title="دیسلایک: پخش نمی‌شود">🚫</span>':''}${it.kind==='music'&&tagsOf(it).length?'<span class="pc">🏷 '+esc(tagsOf(it).map(g=>TG()[g].n).join('، '))+'</span>':''}</div></div></div>`;
 }
 function setTab(t){tab=t;render();if(t!=='player')$('#app').scrollTop=0}
 let DSORT=false;try{DSORT=localStorage.getItem('hp_dsort')==='1'}catch(e){}   // podcasts only: newest file first
@@ -807,6 +860,12 @@ async function fillMt(list){
   try{for(const it of list){if(mtc.has(it.id))continue;let t=0;try{const f=it.file||(it.handle?await it.handle.getFile():null);if(f)t=f.lastModified||0}catch(e){}mtc.set(it.id,t)}}finally{mtBusy=false}
   if(PR.set.order==='new'||DSORT)render();
 }
+function tagBar(){const T=tagList();if(!T.length)return '<div class="tbar"><span class="hint" style="margin:0">هنوز تگی نساخته‌ای؛ در تنظیمات ← تگ‌ها بساز.</span></div>';
+  return '<div class="tbar">'+T.map(t=>'<button class="chip'+(S.tags.includes(t.id)?' on':'')+'" data-tg="'+t.id+'">'+esc(t.n)+'</button>').join('')+'</div>'}
+// the "play" button: shuffle / random tags start with a random song, the other modes with the first one of the list
+function pickStart(L,nx){const ok=L.filter(i=>!isDis(items[i]));
+  if((S.mode==='shuffle'||tagRnd())&&tab==='music'&&ok.length)return ok[Math.floor(Math.random()*ok.length)];
+  return nx===undefined?L[0]:nx}
 function render(){
   const pl=tab==='player',A=$('#app'),top=A.scrollTop;
   document.querySelectorAll('#nav button,header [data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
@@ -816,7 +875,7 @@ function render(){
   {const T=$('#tools'),on=!pl&&tab!=='stats'&&tab!=='settings';T.classList.toggle('show',on);document.body.classList.toggle('tmus',tab==='music');
    $('#q').placeholder=tab==='music'?'جستجوی آهنگ یا خواننده…':'جستجوی قسمت…';
    $('#sgb').hidden=tab!=='music';
-   {const d=$('#dsb');if(tab==='music'){d.textContent=ORD_SHORT[PR.set.order]||'ترتیب';d.classList.toggle('on',PR.set.order!=='folder');d.title='ترتیب آهنگ‌ها (وقتی شافل خاموش است)؛ بزن تا عوض شود'}else{d.textContent='جدید به قدیم';d.classList.toggle('on',DSORT);d.title='جدیدترین فایل‌ها اول (بر اساس تاریخ فایل)'}}
+   {const d=$('#dsb');if(tab==='music'){const MS={shuffle:'شافل',least:'کم‌پخش‌ها',tag:'تگ‌ها'};d.textContent=MS[S.mode]||ORD_SHORT[PR.set.order]||'ترتیب';d.classList.toggle('on',S.mode!=='sort'||PR.set.order!=='folder');d.title=S.mode==='sort'?'ترتیب آهنگ‌ها؛ بزن تا عوض شود':'نحوه پخش؛ بزن تا عوض شود'}else{d.textContent='جدید به قدیم';d.classList.toggle('on',DSORT);d.title='جدیدترین فایل‌ها اول (بر اساس تاریخ فایل)'}}
    const c=$('#sgc');c.hidden=!(tab==='music'&&ART);if(!c.hidden)c.textContent='خواننده: '+artName(ART)+'  ×';
    if(tab!=='music'&&sgOpen)sgShow(false);else if(sgOpen&&tab==='music')sgRender()}
   if(pl)return;
@@ -827,15 +886,21 @@ function render(){
   if(!L.length){A.innerHTML=`<div class="empty">چیزی پیدا نشد.${ART||Q?'<br><button class="btn g" data-clr="1">پاک کردن جستجو و فیلتر</button>':''}</div>`;return}
   // v85: podcasts: newest file first (the date of the file, read once in the background). v90: music: the order chosen in the settings
   if(k==='podcast'&&DSORT){const miss=L.filter(i=>!mtc.has(items[i].id));if(miss.length)fillMt(miss.map(i=>items[i]));L.sort((a,b)=>(mtc.get(items[b].id)||0)-(mtc.get(items[a].id)||0))}
-  if(k==='music'){needDates();const ix=new Map(items.map((x,i)=>[x.id,i]));const sorted=sortMusic(L.map(i=>items[i]));L.length=0;sorted.forEach(x=>L.push(ix.get(x.id)))}
+  if(k==='music'){needDates();const ix=new Map(items.map((x,i)=>[x.id,i]));let sorted=sortMusic(L.map(i=>items[i]));
+    if(S.mode==='tag'&&activeTags().length)sorted=sorted.filter(x=>hasAnyTag(x,activeTags()));   // tags: only the songs with the chosen tags
+    if(S.mode==='least'){const o=new Map(sorted.map((x,i)=>[x.id,i]));sorted=sorted.slice().sort((a,b)=>nPlays(a)-nPlays(b)||o.get(a.id)-o.get(b.id))}   // least played first
+    L.length=0;sorted.forEach(x=>L.push(ix.get(x.id)))}
+  const tbar=k==='music'&&S.mode==='tag'?tagBar():'';
+  if(!L.length){A.innerHTML=tbar+'<div class="empty">آهنگی با این تگ‌ها پیدا نشد.<br>روی آهنگ‌ها با دکمهٔ برچسب تگ بزن.</div>';return}
   const nx=k==='podcast'?L.find(i=>{const g=gs(items[i]);return !g||!g.done}):(L.find(i=>!isDis(items[i]))??L[0]);
-  let h=`<div class="sec"><span>${L.length} ${k==='music'?'آهنگ':'قسمت'}</span><button class="chip on" style="padding:7px 16px;border-radius:20px;background:var(--or);color:#fff;font-weight:700" data-p="${nx===undefined?L[0]:nx}">${k==='podcast'?'ادامه / پخش':'پخش'}</button></div>`;
-  let last=null;const multi=!(k==='podcast'&&DSORT)&&!(k==='music'&&PR.set.order!=='folder')&&!ART&&!Q&&new Set(L.map(i=>items[i].sh)).size>1;
+  let h=tbar+`<div class="sec"><span>${L.length} ${k==='music'?'آهنگ':'قسمت'}</span><button class="chip on" style="padding:7px 16px;border-radius:20px;background:var(--or);color:#fff;font-weight:700" data-p="${pickStart(L,nx)}">${k==='podcast'?'ادامه / پخش':'پخش'}</button></div>`;
+  let last=null;const multi=!(k==='podcast'&&DSORT)&&!(k==='music'&&PR.set.order!=='folder')&&S.mode!=='least'&&!ART&&!Q&&new Set(L.map(i=>items[i].sh)).size>1;
   L.forEach(i=>{const it=items[i];if(multi&&it.sh!==last){last=it.sh;h+=`<div class="sub">${esc(it.sh.name)}</div>`}h+=epRow(it,i)});
   A.innerHTML=h;A.scrollTop=top;
 }
-$('#app').onclick=e=>{const p=e.target.closest('[data-p]'),a=e.target.closest('[data-add2]');if(e.target.closest('[data-clr]')){Q='';ART='';$('#q').value='';render();return}if(p)play(+p.dataset.p,true);else if(a)pickDir(a.dataset.add2)};
+$('#app').onclick=e=>{const tg=e.target.closest('[data-tg]');if(tg){const i=S.tags.indexOf(tg.dataset.tg);if(i<0)S.tags.push(tg.dataset.tg);else S.tags.splice(i,1);saveS();render();return}const p=e.target.closest('[data-p]'),a=e.target.closest('[data-add2]');if(e.target.closest('[data-clr]')){Q='';ART='';$('#q').value='';render();return}if(p)play(+p.dataset.p,true);else if(a)pickDir(a.dataset.add2)};
 $('#dsb').onclick=()=>{
+  if(tab==='music'&&S.mode!=='sort'){pmOpen();return}
   if(tab==='music'){const k=ORDERS.map(x=>x[0]),n=k[(k.indexOf(PR.set.order)+1)%k.length];prSet({order:n});toast('ترتیب: '+ORDERS.find(x=>x[0]===n)[1]);render();return}
   DSORT=!DSORT;try{localStorage.setItem('hp_dsort',DSORT?'1':'0')}catch(e){}render()};
 $('#nav').onclick=e=>{const b=e.target.closest('button');if(b)setTab(b.dataset.t)};
@@ -931,7 +996,7 @@ function goBack(){
   return false;
 }
 // v90: the order of the music follows the setting (shuffle off); inside a singer / a search the order stays inside that list
-const pool_=it=>{const K0=items.filter(x=>x.kind===it.kind);if(it.kind!=='music')return K0;const K=scope&&scope.has(it.id)?K0.filter(x=>scope.has(x.id)):K0;needDates();return sortMusic(K,scope&&scope.has(it.id)?scopeQ:undefined)};
+const pool_=it=>{const K0=items.filter(x=>x.kind===it.kind);if(it.kind!=='music')return K0;const K=scope&&scope.has(it.id)?K0.filter(x=>scope.has(x.id)):K0;needDates();let R=sortMusic(K,scope&&scope.has(it.id)?scopeQ:undefined);if(S.mode==='tag'&&activeTags().length)R=R.filter(x=>hasAnyTag(x,activeTags()));return R};
 // the place in the list from which "next" continues: after a liked song that was put in between, the list goes on where it was
 const baseOf=(K,it)=>{if(injected){const b=K.find(x=>x.id===anchorId);if(b)return b}return it};
 const likeDue=()=>{const e=PR.set.every;return e>0&&sinceLike>=e-1};
@@ -949,11 +1014,12 @@ const hasNext=()=>{
 function go(d){
   if(cur<0)return false;const it=items[cur],K=pool_(it),music=it.kind==='music';
   const ok=x=>x!==it&&!(music&&isDis(x));
-  if(music&&d<0&&(S.shuf||injected)&&goBack())return true;
+  if(music&&d<0&&(S.shuf||tagRnd()||injected)&&goBack())return true;
   if(music&&d>0){
     // v90: "of every N songs one is a liked one" (settings)
     if(likeDue()){const L=pickLiked(K,it);if(L){load_track(items.indexOf(L),true,true);return true}}
     if(S.least){const L=K.filter(ok);if(L.length){const mn=Math.min(...L.map(nPlays)),C=L.filter(x=>nPlays(x)===mn);load_track(items.indexOf(C[Math.floor(Math.random()*C.length)]),true);return true}return false}
+    if(tagRnd()){const L=K.filter(ok);if(L.length){load_track(items.indexOf(L[Math.floor(Math.random()*L.length)]),true);return true}return false}
     if(S.shuf){const pool=K.filter(x=>ok(x)&&!(gs(x)||{}).done),L=pool.length?pool:K.filter(ok);if(L.length){load_track(items.indexOf(L[Math.floor(Math.random()*L.length)]),true);return true}return false}
   }
   const idx=K.indexOf(music?baseOf(K,it):it);
@@ -969,7 +1035,7 @@ function ui(){
   $('#cur').textContent=fmt(t);$('#rem').textContent='-'+fmt(d-t);
   if(!seeking)$('#seek').value=d?t/d*1000:0;
   $('#mpg').style.width=(d?t/d*100:0)+'%';$('#mmt').textContent=d?fmt(d-t)+' مانده':'';
-  likeUi();$('#shuf').classList.toggle('on',S.shuf);$('#lpb').classList.toggle('on',S.least);$('#rep').classList.toggle('on',S.rep>0);$('#repn').textContent=S.rep===2?'1':'';
+  likeUi();$('#rep').classList.toggle('on',S.rep>0);$('#repn').textContent=S.rep===2?'1':'';
 }
 function persist(){
   if(cur<0)return;const it=items[cur],d=m.duration;if(!d||!isFinite(d))return;
@@ -983,7 +1049,7 @@ m.addEventListener('ended',()=>{
   if(cur<0)return;const it=items[cur];if(it.kind==='music'&&heardEnough())bump();state[it.id]={t:0,d:m.duration,done:true,ts:Date.now()};saveState();
   counted=false;heard=0;lastT=0; // repeat-one starts the same file again: it counts again
   if(it.kind==='music'&&S.rep===2){m.currentTime=0;m.play();return}
-  if(it.kind==='music'&&S.rep===0&&!S.shuf&&!S.least&&!hasNext()){ui();render();return}
+  if(it.kind==='music'&&S.rep===0&&!S.shuf&&!S.least&&!tagRnd()&&!hasNext()){ui();render();return}
   go(1);
 });
 m.addEventListener('error',()=>{if(m.getAttribute('src'))$('#stat').textContent='این فایل توسط مرورگر پخش نمی‌شود.'});
@@ -996,10 +1062,8 @@ $('#b15').onclick=()=>m.currentTime=Math.max(0,m.currentTime-15);
 $('#f30').onclick=()=>m.currentTime=Math.min(m.duration||1e9,m.currentTime+30);
 $('#prev').onclick=()=>prevT();
 $('#next').onclick=()=>go(1);
-$('#shuf').onclick=()=>{S.shuf=!S.shuf;saveS();ui()};
-$('#lpb').onclick=()=>{S.least=!S.least;saveS();ui();toast(S.least?'کم‌پخش‌ها روشن: آهنگ‌هایی که کمتر پخش شده‌اند اول می‌آیند':'کم‌پخش‌ها خاموش')};
 $('#rep').onclick=()=>{S.rep=(S.rep+1)%3;saveS();ui()};
-function likeUi(){const it=cur>=0?items[cur]:null;$('#likeb').classList.toggle('on',!!it&&isLike(it));$('#disb').classList.toggle('on',!!it&&isDis(it))}
+function likeUi(){const it=cur>=0?items[cur]:null;$('#likeb').classList.toggle('on',!!it&&isLike(it));$('#disb').classList.toggle('on',!!it&&isDis(it));$('#tgb').classList.toggle('on',!!it&&tagsOf(it).length>0)}
 function rateSong(r){   // like / dislike the song that is playing (the same button again takes it back)
   if(cur<0)return;const it=items[cur];if(it.kind!=='music')return;
   const nr=rOf(it)===r?0:r;prSong(it,nr);likeUi();if(nr===1)sinceLike=0;   // a liked song is playing right now
@@ -1012,9 +1076,36 @@ $('#mini').onclick=()=>setTab('player');
 
 $('#vtog').onclick=()=>setVid(!showVid);
 m.volume=S.vol;$('#vol').value=S.vol;$('#vol').oninput=e=>{m.volume=+e.target.value;S.vol=m.volume;saveS()};
-$('#qb').onclick=()=>{if(cur<0)return;const k=items[cur].kind;$('#qt').textContent=k==='music'?'فهرست موزیک':'فهرست پادکست';{const K=k==='music'?pool_(items[cur]):items.filter(x=>x.kind===k),ix=new Map(items.map((x,i)=>[x.id,i]));$('#ql').innerHTML=K.map(x=>epRow(x,ix.get(x.id))).join('')}$('#qs').classList.add('show')};
-$('#ql').onclick=e=>{const p=e.target.closest('[data-p]');if(p){play(+p.dataset.p);$('#qs').classList.remove('show')}};
-$('#qs').onclick=e=>{if(e.target.id==='qs')$('#qs').classList.remove('show')};
+/* ---------- v92.6: tags of the playing song, and the way of playing ---------- */
+const PMI={sort:'M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z',shuffle:'M10.6 9.2L5.4 4 4 5.4l5.2 5.2 1.4-1.4zM14.5 4l2 2L4 18.6 5.4 20 18 7.5l2 2V4h-5.5zm.3 9.4l-1.4 1.4 3.1 3.1-2 2H20v-5.5l-2 2-3.2-3z',least:'M16 18l2.29-2.29-4.88-4.88-4 4L2 7.41 3.41 6l6 6 4-4 6.3 6.29L22 12v6z',tag:'M21.41 11.58l-9-9C12.05 2.22 11.55 2 11 2H4c-1.1 0-2 .9-2 2v7c0 .55.22 1.05.59 1.41l9 9c.36.36.86.59 1.41.59.55 0 1.05-.23 1.41-.59l7-7c.37-.36.59-.86.59-1.41 0-.55-.23-1.06-.59-1.42zM5.5 7C4.67 7 4 6.33 4 5.5S4.67 4 5.5 4 7 4.67 7 5.5 6.33 7 5.5 7z'};
+const PMN={sort:['به ترتیب (سورت)','به ترتیبی که در تنظیمات یا با دکمهٔ ترتیب انتخاب کرده‌ای'],shuffle:['شافل','پخش تصادفی'],least:['کم‌پخش‌ها','آهنگ‌هایی که کمتر پخش شده‌اند اول می‌آیند'],tag:['تگ‌ها','فقط آهنگ‌هایی که تگ انتخاب‌شده را دارند']};
+function pmUi(){const b=$('#pm');b.innerHTML='<svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><path d="'+PMI[S.mode]+'"/></svg>';b.classList.toggle('on',S.mode!=='sort');b.title='نحوه پخش: '+PMN[S.mode][0]}
+function pmRender(){let h=Object.keys(PMN).map(k=>'<button class="pmo'+(S.mode===k?' on':'')+'" data-pm="'+k+'"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="'+PMI[k]+'"/></svg><span>'+PMN[k][0]+'<small>'+PMN[k][1]+'</small></span></button>').join('');
+  if(S.mode==='sort')h+='<div class="hint">ترتیب فعلی: <b>'+(ORD_SHORT[PR.set.order]||'')+'</b>؛ در لیست موزیک با دکمهٔ ترتیب عوضش کن.</div>';
+  if(S.mode==='tag'){const T=tagList();
+    h+=T.length?'<div class="lb"><span>تگ‌ها (چند تا هم می‌شود)</span></div><div class="tgp">'+T.map(t=>'<button class="tgi'+(S.tags.includes(t.id)?' on':'')+'" data-pt="'+t.id+'">'+esc(t.n)+'<span style="font-size:11px;opacity:.7"> '+fd(tagCount(t.id))+'</span></button>').join('')+'</div>'
+      +'<div class="lb"><span>پخش تصادفی بین آن‌ها</span><button class="sw2'+(S.tagRand?' on':'')+'" data-pr="1"></button></div>'
+      :'<div class="hint">هنوز تگی نساخته‌ای. در تنظیمات ← تگ‌ها بساز، بعد روی آهنگ‌ها با دکمهٔ برچسب تگ بزن.</div><div class="bt2"><button class="btn g" data-gs="1">رفتن به تنظیمات</button></div>'}
+  $('#pml').innerHTML=h}
+function pmOpen(){pmRender();$('#pms').classList.add('show')}
+function pmClose(){$('#pms').classList.remove('show');render()}
+$('#pm').onclick=pmOpen;$('#pmc').onclick=pmClose;
+$('#pms').onclick=e=>{if(e.target.id==='pms'){pmClose();return}
+  const m_=e.target.closest('[data-pm]'),t=e.target.closest('[data-pt]'),r=e.target.closest('[data-pr]'),g=e.target.closest('[data-gs]');
+  if(m_){S.mode=m_.dataset.pm;syncMode();saveS();pmUi();ui();pmRender();toast('نحوه پخش: '+PMN[S.mode][0]);if(S.mode!=='tag')setTimeout(pmClose,250)}
+  else if(t){const i=S.tags.indexOf(t.dataset.pt);if(i<0)S.tags.push(t.dataset.pt);else S.tags.splice(i,1);saveS();pmRender()}
+  else if(r){S.tagRand=!S.tagRand;saveS();pmRender()}
+  else if(g){$('#pms').classList.remove('show');setTab('settings')}};
+function tgRender(){const it=cur>=0?items[cur]:null;if(!it)return;const T=tagList(),on=tagsOf(it);
+  $('#tgt').textContent='تگ‌های «'+disp(it)+'»';
+  $('#tgl').innerHTML=T.length?'<div class="tgp">'+T.map(t=>'<button class="tgi'+(on.includes(t.id)?' on':'')+'" data-t2="'+t.id+'">'+esc(t.n)+'</button>').join('')+'</div>':'<div class="hint">هنوز تگی نساخته‌ای. در تنظیمات ← تگ‌ها بساز (مثلاً عشق، غم، سمفونی).</div><div class="bt2"><button class="btn g" data-gs="1">رفتن به تنظیمات</button></div>'}
+$('#tgb').onclick=()=>{if(cur<0||items[cur].kind!=='music')return;tgRender();$('#tgs').classList.add('show')};
+function tgClose(){$('#tgs').classList.remove('show');likeUi();if(tab==='music')render()}
+$('#tgc').onclick=tgClose;
+$('#tgs').onclick=e=>{if(e.target.id==='tgs'){tgClose();return}
+  if(e.target.closest('[data-gs]')){$('#tgs').classList.remove('show');setTab('settings');return}
+  const b=e.target.closest('[data-t2]');if(!b||cur<0)return;const it=items[cur],g=tagsOf(it),i=g.indexOf(b.dataset.t2);if(i<0)g.push(b.dataset.t2);else g.splice(i,1);prSongTags(it,g);tgRender();likeUi()};
+pmUi();
 
 /* speed */
 const rates=[1,1.25,1.5,1.75,2,0.75];

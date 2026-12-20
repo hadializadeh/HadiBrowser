@@ -239,7 +239,7 @@ if (location.protocol === 'hadidl:' && window.top === window) {
 if (location.protocol === 'hadiplayer:' && window.top === window) {
   contextBridge.exposeInMainWorld('hplays', { get: call('plays:get'), add: call('plays:add'), addOld: call('plays:addOld') });
   // v90: likes / dislikes + player settings (stored and synced by the main process)
-  contextBridge.exposeInMainWorld('hprefs', { get: call('prefs:get'), song: call('prefs:song'), set: call('prefs:set'), onChange: (cb) => ipcRenderer.on('prefs:changed', () => cb()) });
+  contextBridge.exposeInMainWorld('hprefs', { get: call('prefs:get'), song: call('prefs:song'), set: call('prefs:set'), tag: call('prefs:tag'), songTags: call('prefs:songTags'), onChange: (cb) => ipcRenderer.on('prefs:changed', () => cb()) });
 }
 
 // v56: the Hadi Drive page (hadidrive://app/): the engine's address and secret token, file dialogs, the password of this computer.
@@ -258,6 +258,8 @@ if (location.protocol === 'hadidrive:' && window.top === window) {
     master: call('hdrive:master'), // v58: the password + Secret Key of this computer
     hasSaved: call('hdrive:hasSaved'),
     unlockSaved: call('hdrive:unlockSaved'),
+    saveCred: call('hdrive:saveCred'), // v92.5: the drive's own password (+ Secret Key of an old drive), kept encrypted by Windows
+    forgetCred: call('hdrive:forgetCred'),
     engine: call('hdrive:engine'),
     pathsOf: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } }, // dropped files -> their path on disk
     onEngine: (cb) => ipcRenderer.on('hdrive:engine', (_e, st) => cb(st))

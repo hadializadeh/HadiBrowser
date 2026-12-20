@@ -148,7 +148,7 @@
     const code = r && r.error;
     if (code === 'totp-required' || code === 'totp-wrong') return unlockScreen(code === 'totp-wrong' ? r.message : '', { ...base, totp: true, master: true });
     lockInfo.autoFailed = true; // do not try the same words again by themselves
-    if (code === 'wrong-password' || code === 'need-secret-key') return unlockScreen('رمز و Secret Key این کامپیوتر با رمز این درایو یکی نیستند. رمز قبلی درایو را یک بار وارد کن؛ بعد درایو هم با رمز اصلی این کامپیوتر یکی می‌شود و دیگر چیزی نمی‌پرسد.', { ...base, convert: true, secretKey: base.secretKey });
+    if (code === 'wrong-password' || code === 'need-secret-key') return unlockScreen('رمز ذخیره‌شده با رمز این درایو یکی نیست. پسورد درایو را یک بار وارد کن؛ ذخیره می‌شود و دیگر نمی‌پرسد.', { ...base, secretKey: !!st.secretKey });
     if (code === 'password-changed') return unlockScreen(r.message, { ...base, needNew: true });
     return unlockScreen((r && (r.message || r.error)) || 'باز نشد', { ...base, retry: true });
   }
@@ -162,10 +162,10 @@
   function unlockScreen(note, opts) {
     Object.assign(lockInfo, { master: false, convert: false, needNew: false, retry: false, hasMaster: false }, opts || {});
     const L = lockInfo;
-    const pw = L.master ? null : h('input', { type: 'password', placeholder: L.convert ? 'رمز قبلی درایو' : 'پسورد', autofocus: true });
+    const pw = L.master ? null : h('input', { type: 'password', placeholder: 'پسورد درایو', autofocus: true });
     const pw2 = L.needNew ? h('input', { type: 'password', placeholder: 'پسورد جدید درایو' }) : null;
     const code = L.totp ? h('input', { class: 'ltr', inputmode: 'numeric', maxlength: 7, placeholder: 'کد ۶ رقمی برنامهٔ Authenticator' }) : null;
-    const sk = !L.master && L.secretKey ? h('input', { class: 'ltr', placeholder: 'Secret Key (روی این کامپیوتر فقط یک بار)' }) : null;
+    const sk = !L.master && L.secretKey ? h('input', { class: 'ltr', placeholder: 'Secret Key (فقط درایو قدیمی که Secret Key دارد؛ یک بار)' }) : null;
     const err = h('div', { class: 'err', text: note || '' });
     const go = async () => {
       err.textContent = '';
@@ -178,47 +178,29 @@
         }
         const typed = pw2 && pw2.value ? pw2.value : pw.value;
         const st = await api('POST', '/api/unlock', { password: pw.value, newPassword: pw2 ? pw2.value : undefined, totp: code ? code.value : undefined, secretKey: sk ? sk.value : undefined });
-        if (L.convert) await toMaster(typed, code ? code.value : undefined);
+        if (host && host.saveCred) await host.saveCred(typed, sk ? sk.value.trim() : ''); // typed once, kept on this computer
         L.needNew = false;
         L.autoFailed = false;
         route(st);
       } catch (e) {
-        if (e.code === 'password-changed') return unlockScreen(e.message, { needNew: true, totp: L.totp, secretKey: L.secretKey, convert: L.convert });
-        if (e.code === 'totp-required' || e.code === 'totp-wrong') return unlockScreen(e.message, { totp: true, secretKey: L.secretKey, convert: L.convert });
-        if (e.code === 'need-secret-key') return unlockScreen(e.message, { secretKey: true, totp: L.totp, convert: L.convert });
+        if (e.code === 'password-changed') return unlockScreen(e.message, { needNew: true, totp: L.totp, secretKey: L.secretKey });
+        if (e.code === 'totp-required' || e.code === 'totp-wrong') return unlockScreen(e.message, { totp: true, secretKey: L.secretKey });
+        if (e.code === 'need-secret-key') return unlockScreen(e.message, { secretKey: true, totp: L.totp });
         err.textContent = e.message;
       }
     };
     [pw, code, sk, pw2].forEach((i) => i && i.addEventListener('keydown', (e) => e.key === 'Enter' && go()));
-    const title = L.master ? 'کد دومرحله‌ای' : L.convert ? 'Hadi Drive: یکی کردن رمز' : 'Hadi Drive قفل است';
-    const intro = L.master ? 'رمز این کامپیوتر درست است؛ فقط کد برنامهٔ Authenticator را وارد کن.' : L.convert ? null : 'فایل‌ها با پسورد تو (و Secret Key) رمز شده‌اند. بدون آن‌ها هیچ‌کس، حتی تلگرام، نمی‌تواند آن‌ها را بخواند.';
+    const title = L.master ? 'کد دومرحله‌ای' : 'Hadi Drive قفل است';
+    const intro = L.master ? 'رمز درست است؛ فقط کد برنامهٔ Authenticator را وارد کن.' : 'فایل‌ها با پسورد تو رمز شده‌اند. بدون آن هیچ‌کس، حتی تلگرام، نمی‌تواند آن‌ها را بخواند. پسورد را یک بار می‌زنی و روی همین کامپیوتر ذخیره می‌شود.';
     screen(h('div', { class: 'center' }, h('div', { class: 'card' },
       h('h1', {}, icon('lock'), title),
       intro ? h('p', { text: intro }) : null,
       pw, pw2, code, sk,
       err,
       h('div', { class: 'row' }, btn(L.master || L.retry ? 'باز کردن' : 'باز کردن قفل', 'lock', '', go),
-        L.hasMaster && !L.master && !L.convert && !L.retry ? btn('با رمز این کامپیوتر', 'lock', 'ghost', () => { L.autoFailed = false; lockedRoute({ state: 'locked', totp: L.totp, secretKey: L.secretKey }); }) : null))));
+        L.hasMaster && !L.master && !L.retry ? btn('با رمز ذخیره‌شده', 'lock', 'ghost', () => { L.autoFailed = false; lockedRoute({ state: 'locked', totp: L.totp, secretKey: L.secretKey }); }) : null))));
     setTimeout(() => (pw || code || { focus() {} }).focus(), 50);
   }
-  // an old drive that has its own password: after one successful unlock it follows the password + Secret Key of this computer
-  async function toMaster(typed, totpCode) {
-    try {
-      const m = host && host.master ? await host.master() : null;
-      if (!m || !m.pw) return;
-      for (let i = 0; i < 2; i++) {
-        try {
-          await api('POST', '/api/password', { old: typed, new: m.pw, totp: totpCode || undefined, secretKey: m.sk || undefined });
-          toast('درایو هم با رمز اصلی این کامپیوتر یکی شد');
-          return;
-        } catch (e) {
-          if (e.code === 'too-fast' && i === 0) { await sleep(1800); continue; }
-          throw e;
-        }
-      }
-    } catch (e) { toast('یکی کردن رمز درایو انجام نشد: ' + ((e && e.message) || e)); }
-  }
-
   // the Secret Key is shown once: it must be kept somewhere safe (a password manager, a paper)
   function secretKeyScreen(key, next) {
     const done = h('input', { type: 'checkbox' });
@@ -302,34 +284,29 @@
       const addOpt = (val, label, checked) => { const r = h('input', { type: 'radio', name: 'ch', value: val, checked }); radios.push(r); list.append(h('label', {}, r, h('span', { text: label }))); };
       addOpt('new', 'ساخت کانال خصوصی جدید «Hadi Drive»', true);
       chans.forEach((c, i) => addOpt(String(i), 'استفاده از کانال: ' + c.title, false));
-      let mc = null; // v58: the password + Secret Key of this computer (typed once in Settings -> Sync) are used: nothing to type here
-      try { mc = host && host.master ? await host.master() : null; } catch { mc = null; }
+      // v92.5: the drive has its OWN password (12+ letters), typed once and kept on this computer (encrypted by Windows). No Secret Key is made.
       const pw = h('input', { type: 'password', placeholder: 'پسورد درایو (حداقل ۱۲ حرف؛ یک جملهٔ بلند بهتر است)' });
       const pw2 = h('input', { type: 'password', placeholder: 'تکرار پسورد (فقط برای درایو جدید)' });
-      const useSk = h('input', { type: 'checkbox', checked: true });
-      const skIn = h('input', { class: 'ltr', placeholder: 'Secret Key (فقط اگر این کانال از قبل درایو بوده)' });
+      const skIn = h('input', { class: 'ltr', placeholder: 'Secret Key (فقط اگر این کانال یک درایو قدیمی با Secret Key است)' });
       err.textContent = '';
       box.replaceChildren(
         h('h1', {}, icon('cloud'), 'کانال و پسورد'),
         h('p', { text: 'فایل‌ها در این کانال ذخیره می‌شوند. کانال را خصوصی نگه دار و کسی را به آن اضافه نکن.' }),
         list,
-        ...(mc
-          ? [h('p', { text: 'رمز و Secret Key همین کامپیوتر برای درایو هم استفاده می‌شود (همان‌ها که در تنظیمات ← همگام‌سازی زدی)؛ اینجا چیزی لازم نیست بنویسی.' })]
-          : [h('label', { text: 'پسورد رمزنگاری' }), pw, pw2,
-            h('label', { class: 'check' }, useSk, 'یک Secret Key بساز (قوی‌تر؛ پیشنهاد می‌شود)'),
-            skIn,
-            h('p', { class: 'warn', text: 'بهتر است اول در تنظیمات ← همگام‌سازی «رمز و Secret Key» را بزنی تا برای همه‌چیز یکی باشد. اگر پسورد (یا Secret Key) را فراموش کنی، فایل‌ها برای همیشه از دست می‌روند. اگر کانال از قبل درایو بوده، همان پسورد قبلی و Secret Key را وارد کن.' })]),
+        h('label', { text: 'پسورد درایو' }), pw, pw2, skIn,
+        h('p', { class: 'warn', text: 'پسورد را یک بار می‌زنی و روی همین کامپیوتر (رمزشده با ویندوز) ذخیره می‌شود؛ دیگر نمی‌پرسد. اگر کانال از قبل درایو بوده، همان پسورد قبلی را بزن (و اگر درایو قدیمی Secret Key داشت، آن را هم یک بار). اگر پسورد را فراموش کنی، فایل‌ها برای همیشه از دست می‌روند.' }),
         err,
         h('div', { class: 'row' }, btn('ساخت / اتصال درایو', 'lock', '', async () => {
           const sel = radios.find((r) => r.checked).value;
-          if (sel === 'new' && !mc) {
+          if (sel === 'new') {
             if (pw.value.length < 12) { err.textContent = 'پسورد باید حداقل ۱۲ حرف باشد'; return; }
             if (pw.value !== pw2.value) { err.textContent = 'تکرار پسورد با پسورد یکی نیست'; return; }
-          }
+          } else if (!pw.value) { err.textContent = 'پسورد درایو را بنویس'; return; }
+          const sk = sel === 'new' ? '' : skIn.value.trim();
           try {
             wait('در حال آماده‌سازی درایو (چند ثانیه)…');
-            const st2 = await api('POST', '/api/setup/finish', { channel: sel === 'new' ? { create: 'Hadi Drive' } : chans[Number(sel)], password: mc ? mc.pw : pw.value, useSecretKey: mc ? true : useSk.checked, secretKey: mc ? mc.sk : skIn.value });
-            if (st2.newSecretKey && !mc) return secretKeyScreen(st2.newSecretKey, () => route(st2));
+            const st2 = await api('POST', '/api/setup/finish', { channel: sel === 'new' ? { create: 'Hadi Drive' } : chans[Number(sel)], password: pw.value, useSecretKey: false, secretKey: sk || undefined });
+            if (host && host.saveCred) await host.saveCred(pw.value, sk);
             route(st2);
           } catch (e) { await stepChannel(); err.textContent = e.message; }
         })));
@@ -987,14 +964,15 @@
     const codeField = totpOn ? [{ k: 'code', ph: 'کد ۶ رقمی Authenticator', type: 'text', ltr: true, num: true }] : [];
     const m = h('div', { class: 'modal', onclick: (e) => e.target === m && m.remove() }, h('div', { class: 'card' },
       h('h1', {}, icon('gear'), 'تنظیمات و امنیت'),
-      hasMaster ? h('p', { class: 'meta', text: 'رمز و Secret Key این درایو همان رمز اصلی این کامپیوتر است (تنظیمات ← همگام‌سازی)؛ هر بار خودکار باز می‌شود.' }) : null,
+      h('p', { class: 'meta', text: hasMaster ? 'پسورد این درایو یک بار روی این کامپیوتر ذخیره شده؛ هر بار خودکار باز می‌شود.' : 'پسورد این درایو روی این کامپیوتر ذخیره نیست؛ هر بار باید بزنی.' }),
       h('p', { class: 'meta', text: `رمز دومرحله‌ای: ${totpOn ? 'روشن' : 'خاموش'} — Secret Key: ${st.secretKey ? 'دارد' : 'ندارد'}` }),
-      hasMaster ? null : h('div', { class: 'row' },
+      h('div', { class: 'row' },
         btn('عوض کردن پسورد', 'lock', 'ghost', () => form({ title: 'عوض کردن پسورد', fields: [{ k: 'old', ph: 'پسورد فعلی' }, { k: 'n1', ph: 'پسورد جدید (حداقل ۱۲ حرف)' }, { k: 'n2', ph: 'تکرار پسورد جدید' }, ...codeField], label: 'عوض کن',
           warn: 'بعد از تغییر، در کامپیوترهای دیگر یک بار باید پسورد جدید را وارد کنی.',
           run: async (v) => {
             if (v.n1 !== v.n2) throw new Error('تکرار پسورد جدید یکی نیست');
             await api('POST', '/api/password', { old: v.old, new: v.n1, totp: v.code });
+            if (host && host.saveCred) await host.saveCred(v.n1, '');
             toast('پسورد عوض شد');
           } }))),
       h('div', { class: 'row' },
@@ -1010,6 +988,12 @@
                 run: async (v) => { await api('POST', '/api/2fa/enable', { code: v.code }); toast('روشن شد'); } });
             } catch (e) { toast(e.message); }
           })),
+      st.secretKey ? h('div', { class: 'row' }, btn('حذف Secret Key (فقط پسورد کافی باشد)', 'x', 'ghost', () => form({ title: 'حذف Secret Key', intro: 'بعد از این فقط پسورد درایو لازم است و Secret Key دیگر جایی خواسته نمی‌شود. امنیت درایو به قوی بودن پسورد (حداقل ۱۲ حرف) بستگی پیدا می‌کند. در کامپیوترهای دیگر یک بار پسورد را دوباره می‌زنی.', fields: [{ k: 'pw', ph: 'پسورد درایو' }, ...codeField], label: 'حذف کن', run: async (v) => {
+        await api('POST', '/api/password', { old: v.pw, new: v.pw, totp: v.code, dropSecretKey: true });
+        if (host && host.saveCred) await host.saveCred(v.pw, '');
+        toast('Secret Key حذف شد؛ از حالا فقط پسورد کافی است');
+      } }))) : null,
+      hasMaster ? h('div', { class: 'row' }, btn('فراموش کردن پسورد روی این کامپیوتر', 'x', 'ghost', async () => { if (host && host.forgetCred) { await host.forgetCred(); toast('پاک شد؛ دفعهٔ بعد پسورد را می‌پرسد'); m.remove(); } })) : null,
       st.secretKey ? h('div', { class: 'row' }, btn('نمایش Secret Key', 'file', 'ghost', () => form({ title: 'نمایش Secret Key', fields: [{ k: 'pw', ph: 'پسورد درایو' }, ...codeField], label: 'نشان بده', run: async (v) => {
         const r = await api('POST', '/api/secret/show', { password: v.pw, totp: v.code });
         secretKeyScreenModal(r.secretKey);
