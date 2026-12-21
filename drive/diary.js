@@ -1,7 +1,7 @@
 'use strict';
 // Hadi Drive v68: the diary. Like a Telegram group with topics: the topics (with sub-topics) are in the side column, the chosen topic
 // is shown in the display pane as a feed (Telegram posts) or as cards (Pinterest). Entering a card is "blind" (nothing old is shown);
-// seeing is by flipping pages. A topic can be locked: key file on a flash + lock password (v92.5: no Secret Key, no recovery code; old locks keep theirs).
+// seeing is by flipping pages. A topic can be locked: key file on a flash + lock password (nothing else: no Secret Key, no recovery code).
 // The old file explorer is still there (button "پوشه‌ها").
 (() => {
   const P = {
@@ -92,41 +92,34 @@
       pwBox.hidden = remembered;
       const rem = h('input', { type: 'checkbox' });
       rem.checked = true;
-      // v92.5: a lock made now needs only the key file and the password. An OLD lock (made with a Secret Key) asks for it once it says so.
-      const sk = h('input', { class: 'ltr', placeholder: lk.sk ? 'Secret Key روی این کامپیوتر یادداشت شده (خالی بگذار)' : 'Secret Key این قفل (XXXX-XXXX-…)', autocomplete: 'off', spellcheck: 'false' });
-      const skBox = h('div', { hidden: !lk.sk }, h('label', { text: 'Secret Key قفل (این قفل قدیمی است)' }), sk);
-      const rec = h('input', { class: 'ltr', placeholder: 'کد بازیابی (۸ گروه چهارتایی)', autocomplete: 'off', spellcheck: 'false' });
-      const recBox = h('div', { hidden: true }, h('label', { text: 'کد بازیابی روی برگه' }), rec, h('p', { class: 'hint', text: 'با این کد بدون فلش و رمز باز می‌شود؛ بعد از باز شدن بهتر است «کلید جدید» بسازی.' }));
-      const mainBox = h('div', {}, h('label', { text: 'فلش / درایوی که فایل کلید رویش است' }), pick.el, pwBox, skBox,
+      const mainBox = h('div', {}, h('label', { text: 'فلش / درایوی که فایل کلید رویش است' }), pick.el, pwBox,
         h('label', { class: 'check' }, rem, h('span', { text: 'رمز را روی این کامپیوتر نگه دار تا دفعهٔ بعد فقط فلش لازم باشد (داخل خزانهٔ رمزشدهٔ درایو)' })));
       const note = remembered ? h('p', { class: 'hint', text: 'رمز این قفل روی این کامپیوتر یادداشت شده؛ فقط فلش را وصل کن و «باز کن» را بزن.' }) : null;
       let busy = false;
       const openBtn = h('button', { onclick: () => doOpen() }, ic('lockopen'), 'باز کن');
-      const swap = h('button', { class: 'ghost', hidden: !lk.sk, onclick: () => { const on = recBox.hidden; recBox.hidden = !on; mainBox.hidden = on; swap.textContent = on ? 'با فلش و رمز' : 'کد بازیابی دارم'; (on ? rec : pw).focus(); } }, 'کد بازیابی دارم');
       async function doOpen() {
         if (busy) return;
         busy = true; openBtn.disabled = true; err.textContent = '';
         try {
-          const body = !recBox.hidden ? { folder: lk.id, recovery: rec.value } : { folder: lk.id, path: pick.value(), password: pw.value, secretKey: sk.value.trim(), remember: rem.checked };
+          const body = { folder: lk.id, path: pick.value(), password: pw.value, remember: rem.checked };
           await api('POST', '/api/lock/open', body);
-          pw.value = ''; sk.value = ''; rec.value = '';
+          pw.value = '';
           await onOpened();
         } catch (e) {
           if (e.code === 'locked') { ctx.lock(); return; }
           err.textContent = e.message;
           if (e.code === 'lock-nokey' || e.code === 'lock-drive') pick.refresh();
-          if (e.code === 'lock-need-sk') { skBox.hidden = false; swap.hidden = false; sk.focus(); }
           if (e.code === 'lock-wrong' && pwBox.hidden) { pwBox.hidden = false; pw.focus(); } // the remembered password does not fit any more
         } finally { busy = false; openBtn.disabled = false; }
       }
-      for (const i of [pw, sk, rec]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') doOpen(); });
+      for (const i of [pw]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') doOpen(); });
       setTimeout(() => (remembered ? openBtn : pw).focus(), 50);
       return h('div', { class: 'lockscreen' }, h('div', { class: 'lcard' },
         h('div', { class: 'lbig' }, ic('lock')),
         h('h2', { text: f.name || 'تاپیک قفل‌دار', dir: 'auto' }),
         h('p', { class: 'hint', text: 'این تاپیک قفل است. فلش را وصل کن (اگر BitLocker دارد اول بازش کن)، درایو را انتخاب کن و رمز قفل را بزن.' }),
         note,
-        h('div', { class: 'lform' }, mainBox, recBox, err, h('div', { class: 'row' }, openBtn, swap))));
+        h('div', { class: 'lform' }, mainBox, err, h('div', { class: 'row' }, openBtn))));
     }
     return { drivePicker, lockScreen };
   }
@@ -489,7 +482,7 @@
         h('div', { class: 'ttl' }, h('b', { text: crumbs.length ? crumbs[crumbs.length - 1].name : 'عمومی (بدون تاپیک)', dir: 'auto' }),
           crumbs.length > 1 ? h('span', { class: 'hint', text: crumbs.slice(0, -1).map((p) => p.name).join(' › ') }) : null),
         h('span', { class: 'sp' }),
-        lk && lk.open ? h('span', { class: 'lkchip', title: lk.via === 'recovery' ? 'با کد بازیابی باز شده؛ فلشی برای پایش نیست' : 'تا وقتی فلش وصل است و بی‌کار نشده‌ای باز می‌ماند' }, ic('lockopen'), lk.via === 'recovery' ? 'باز (کد بازیابی)' : 'باز') : null,
+        lk && lk.open ? h('span', { class: 'lkchip', title: 'تا وقتی فلش وصل است و بی‌کار نشده‌ای باز می‌ماند' }, ic('lockopen'), 'باز') : null,
         lk && lk.open ? h('button', { class: 'ghost', onclick: () => closeTopic(lk.id) }, ic('lock'), 'قفل کن') : null,
         shut ? null : h('button', { class: 'ghost ib', title: nw ? 'جدیدترین بالا' : 'قدیمی‌ترین بالا', onclick: () => { localStorage.setItem('hd.dsort', nw ? 'old' : 'new'); render(); } }, ic('sort')),
         shut ? null : h('div', { class: 'seg' },

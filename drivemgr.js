@@ -17,7 +17,7 @@ const cp = require('child_process');
 const EXE = process.platform === 'win32' ? 'HadiDrive.exe' : 'HadiDrive';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function create({ app, getCfg, dataDir, log, notify, credentials, onUnlocked }) {
+function create({ app, getCfg, dataDir, log, notify, credentials }) {
   const dir = path.join(dataDir, 'HadiDrive');
   fs.mkdirSync(dir, { recursive: true });
   const logFile = path.join(dir, 'engine.log');
@@ -190,7 +190,7 @@ function create({ app, getCfg, dataDir, log, notify, credentials, onUnlocked }) 
     monitor.unref();
   }
 
-  // v58: the password + Secret Key of THIS computer (the same ones the browser sync uses; kept encrypted by Windows) open the drive by themselves
+  // the sync password of THIS computer (kept encrypted by Windows) opens the drive by itself
   let unlockP = null;
   const once = (fn) => (unlockP || (unlockP = fn().finally(() => { unlockP = null; })));
   async function unlockSaved(c) {
@@ -198,18 +198,16 @@ function create({ app, getCfg, dataDir, log, notify, credentials, onUnlocked }) 
     if (!st.ok || !st.body || st.body.state !== 'locked') return;
     const cr = credentials();
     if (!cr || !cr.pw) return;
-    const r = await once(() => call(c, 'POST', '/api/unlock', { password: cr.pw, secretKey: cr.sk || undefined }, 60000));
+    const r = await once(() => call(c, 'POST', '/api/unlock', { password: cr.pw }, 60000));
     if (!r.ok) log('warn', 'drive: the saved password was refused (' + ((r.body && r.body.error) || r.status) + ')');
-    else if (onUnlocked) { try { onUnlocked(cr); } catch { /* not important */ } }
   }
 
-  // the page asks: open the lock with the password + Secret Key of this computer (and the 2-step code, if the drive has one)
+  // the page asks: open the lock with the sync password of this computer (and the 2-step code, if the drive has one)
   async function unlockWithSaved(code) {
     if (!conn) return { error: 'down', message: 'موتور اجرا نیست' };
     const cr = credentials();
     if (!cr || !cr.pw) return { error: 'no-saved', message: 'رمزی روی این کامپیوتر ذخیره نشده' };
-    const r = await once(() => call(conn, 'POST', '/api/unlock', { password: cr.pw, secretKey: cr.sk || undefined, totp: code || undefined }, 60000));
-    if (r.body && !r.body.error && onUnlocked) { try { onUnlocked(cr); } catch { /* not important */ } }
+    const r = await once(() => call(conn, 'POST', '/api/unlock', { password: cr.pw, totp: code || undefined }, 60000));
     return r.body || { error: 'down', message: 'پاسخی نیامد' };
   }
 

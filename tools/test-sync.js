@@ -21,9 +21,9 @@ const lastErr = (p) => p.sync.view().lastError;
   console.log('ok  no password yet: NOTHING is written (the built-in key is public)');
 
   assert.rejects ? 0 : 0;
-  await assert.rejects(pc1.sync.setPassword('short', true), /۱۲/);
-  const r = await pc1.sync.setPassword('correct horse battery staple', true);
-  assert.ok(/^([A-Z2-7]{4}-){6}[A-Z2-7]{2}$/.test(r.secretKey));
+  await assert.rejects(pc1.sync.setPassword('short'), /۱۲/);
+  const r = await pc1.sync.setPassword('correct horse battery staple');
+  assert.ok(r && !r.secretKey, 'no Secret Key exists');
   await pc1.sync.run('manual');
   const f = rf(); assert.strictEqual(f.enc, 3);
   // the old built-in key (public in the source) can not open it any more
@@ -39,13 +39,11 @@ const lastErr = (p) => p.sync.view().lastError;
   assert.strictEqual(fs.readFileSync(path.join(dir, 'HadiBrowser-Sync', 'notes.hsync'), 'utf8'), before);
   console.log('ok  a computer without the password is locked and writes nothing');
 
-  await assert.rejects(pc2.sync.joinPassword('wrong password here!', r.secretKey), /درست نیست/);
-  await assert.rejects(pc2.sync.joinPassword('correct horse battery staple'), (e) => e.code === 'need-secret-key');
-  await assert.rejects(pc2.sync.joinPassword('correct horse battery staple', 'AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AA'), /درست نیست/);
-  await pc2.sync.joinPassword('correct horse battery staple', r.secretKey);
+  await assert.rejects(pc2.sync.joinPassword('wrong password here!'), /درست نیست/);
+  await pc2.sync.joinPassword('correct horse battery staple');
   await pc2.sync.run('manual');
   assert.deepStrictEqual(pc2.box.data, { text: 'old local' }.text ? pc2.box.data : null);
-  console.log('ok  join needs the password AND the Secret Key; wrong ones refused; PC2 state:', JSON.stringify(pc2.box.data));
+  console.log('ok  join needs only the password; a wrong one is refused; PC2 state:', JSON.stringify(pc2.box.data));
 
   pc1.box.data = { text: 'a new note' };
   await pc1.sync.run('manual');
@@ -73,8 +71,8 @@ const lastErr = (p) => p.sync.view().lastError;
   // rollback: an old (valid) file put back is refused
   fs.writeFileSync(kj, keep);
   const F = path.join(dir, 'HadiBrowser-Sync', 'notes.hsync'); fs.rmSync(F, { force: true });
-  const pcw = pc('PC1b', { text: 'start' }); await pcw.sync.joinPassword('correct horse battery staple', r.secretKey);
-  const pc3 = pc('PC3', { text: 'x' }); await pc3.sync.joinPassword('correct horse battery staple', r.secretKey);
+  const pcw = pc('PC1b', { text: 'start' }); await pcw.sync.joinPassword('correct horse battery staple');
+  const pc3 = pc('PC3', { text: 'x' }); await pc3.sync.joinPassword('correct horse battery staple');
   pcw.box.data = { text: 'v1' }; await pcw.sync.run('manual'); await pc3.sync.run('manual');
   const oldFile = fs.readFileSync(F, 'utf8');
   pcw.box.data = { text: 'v2 newer' }; await pcw.sync.run('manual'); await pc3.sync.run('manual');
@@ -90,15 +88,15 @@ const lastErr = (p) => p.sync.view().lastError;
   console.log('ok  header tampering does not change data');
   // cost parameter in key.json is bounded
   const bad = JSON.parse(keep); const sb = Buffer.from(bad.salt, 'base64'); sb[16] = 30; bad.salt = sb.toString('base64'); fs.writeFileSync(kj, JSON.stringify(bad));
-  const pc4 = pc('PC4', {}); await assert.rejects(pc4.sync.joinPassword('correct horse battery staple', r.secretKey));
+  const pc4 = pc('PC4', {}); await assert.rejects(pc4.sync.joinPassword('correct horse battery staple'));
   console.log('ok  absurd scrypt cost in key.json refused');
   fs.writeFileSync(kj, keep); fs.rmSync(path.join(dir, 'HadiBrowser-Sync', 'notes.hsync'), { force: true });
   // a stale computer (did not see the newest file) writing: its counter still beats the file that is there
   const F2 = path.join(dir, 'HadiBrowser-Sync', 'notes.hsync');
   const cOf = () => { const sealed = rf(); return sealed; };
-  const stale = pc('PC5', { text: 's0' }); await stale.sync.joinPassword('correct horse battery staple', r.secretKey); await stale.sync.run('manual');
+  const stale = pc('PC5', { text: 's0' }); await stale.sync.joinPassword('correct horse battery staple'); await stale.sync.run('manual');
   for (let i = 0; i < 3; i++) { stale.box.data = { text: 's' + (i + 1) }; await stale.sync.run('manual'); }
-  const other = pc('PC6', { text: 'o' }); await other.sync.joinPassword('correct horse battery staple', r.secretKey); await other.sync.run('manual');
+  const other = pc('PC6', { text: 'o' }); await other.sync.joinPassword('correct horse battery staple'); await other.sync.run('manual');
   for (let i = 0; i < 3; i++) { other.box.data = { text: 'o' + i }; await other.sync.run('manual'); }
   stale.box.data = { text: 'stale edit' }; await stale.sync.run('manual'); // "stale" never saw the newest counter
   await other.sync.run('manual');

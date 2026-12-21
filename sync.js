@@ -4,7 +4,7 @@
 // the browser only reads / writes files in <folder>/HadiBrowser-Sync/<part>.hsync, the cloud program moves them.
 //
 // Every part (settings, passwords, bookmarks, cookies ...) is its own file: gzip(JSON) -> AES-256-GCM.
-// v57: the key now comes from a password that YOU choose (+ an optional Secret Key): scrypt 128 MB -> AES-256-GCM. The key is NOT in the
+// v57: the key now comes from a password that YOU choose (no Secret Key): scrypt 128 MB -> AES-256-GCM. The key is NOT in the
 // program any more (the program is public on GitHub, so an in-program key protects nothing). Without the password the files are unreadable.
 // v70: until the password is set NOTHING is sent or read (the old built-in key is public, so it protected nothing).
 // A file <folder>/HadiBrowser-Sync/key.json holds the salt and a check value; a computer that sees it will never go back to the old key.
@@ -52,7 +52,7 @@ let detail = {}; // v91: what the last syncCat saw (for the technical log)
 let loopWarn = {}; // v91: part id -> text, when an old-format file keeps coming back
 const legacyHits = {};
 const lastLoopLog = {};
-let loadCreds = () => null; // v58: () => { password, secretKey } | null  (main.js keeps them encrypted by Windows, on this computer only)
+let loadCreds = () => null; // () => { password } | null  (main.js keeps it encrypted by Windows, on this computer only)
 
 // ---- v91: a detailed technical log of every run (what was read, what was decided and why), to find sync problems.
 // It goes to <userData>/logs/sync-debug.log (1 MB, one older file kept); the last lines are also kept in memory.
@@ -214,7 +214,7 @@ function writeRemote(id, data, hash) {
 }
 
 
-// ---- the password: <folder>/HadiBrowser-Sync/key.json = { salt (+cost, +Secret Key flag), check (a sealed word) }
+// ---- the password: <folder>/HadiBrowser-Sync/key.json = { salt (+cost), check (a sealed word) }
 const keyFile = () => path.join(remoteDir(), 'key.json');
 function sealCheck(k) {
   const iv = crypto.randomBytes(12);
@@ -250,9 +250,9 @@ function protection() {
   if (!keyV2) keyV2 = loadKey() || null;
   const ki = readKeyInfo();
   if (ki) {
-    if (!keyV2) return { mode: 'locked', reason: 'needs-password', secretKey: !!(strong.parseSalt(Buffer.from(ki.salt, 'base64')).flags & 1) };
-    if (!checkOk(ki, keyV2)) return { mode: 'locked', reason: 'key-changed', secretKey: !!(strong.parseSalt(Buffer.from(ki.salt, 'base64')).flags & 1) };
-    return { mode: 'protected', secretKey: !!(strong.parseSalt(Buffer.from(ki.salt, 'base64')).flags & 1) };
+    if (!keyV2) return { mode: 'locked', reason: 'needs-password' };
+    if (!checkOk(ki, keyV2)) return { mode: 'locked', reason: 'key-changed' };
+    return { mode: 'protected' };
   }
   if (keyV2) return { mode: 'locked', reason: 'key-missing' }; // never go back to the old built-in key
   return { mode: 'legacy' };
@@ -274,8 +274,8 @@ function writeKeyInfo(saltBuf, k) {
     try { fs.rmSync(f + '.tmp', { force: true }); } catch { /* ignore */ }
   }
 }
-// first time (or a new password): makes the key and the key file. Returns the Secret Key once, to be written down.
-async function setPassword(password, useSecretKey) {
+// first time (or a new password): makes the key and the key file
+async function setPassword(password) {
   const bad = strong.checkPassword(password);
   if (bad) throw new Error(bad);
   const cfg = getCfg();
@@ -284,9 +284,8 @@ async function setPassword(password, useSecretKey) {
   try { await pullHook(); } catch (e) { throw new Error('سرور در دسترس نیست: ' + String((e && e.message) || e)); }
   const cur = protection();
   if (cur.mode === 'locked') throw new Error('اول پسورد فعلی را وارد کن (یا کلید را فراموش کن)');
-  const sk = useSecretKey === false ? null : strong.newSecretKey();
-  const salt = strong.makeSalt(strong.LOGN, sk ? 1 : 0);
-  const k = await strong.derive(password, salt, sk);
+  const salt = strong.makeSalt(strong.LOGN);
+  const k = await strong.derive(password, salt);
   fs.mkdirSync(remoteDir(), { recursive: true });
   writeKeyInfo(salt, k);
   keyV2 = k;
@@ -295,10 +294,10 @@ async function setPassword(password, useSecretKey) {
   state.lastError = '';
   saveState();
   schedule(1500); // everything is sent again, sealed with the new key
-  return { secretKey: sk };
+  return { ok: true };
 }
-// another computer: the same password (+ Secret Key)
-async function joinPassword(password, secretKey) {
+// another computer: the same password
+async function joinPassword(password) {
   const cfg = getCfg();
   if (!cfg.dir || !fs.existsSync(cfg.dir)) throw new Error('پوشهٔ همگام‌سازی پیدا نشد');
   try { await pullHook(); } catch (e) { throw new Error('سرور در دسترس نیست: ' + String((e && e.message) || e)); }
@@ -306,12 +305,12 @@ async function joinPassword(password, secretKey) {
   if (!ki) throw new Error('در این پوشه هنوز رمزی تنظیم نشده؛ اول در کامپیوتر اول «تنظیم رمز» را بزن');
   let k;
   try {
-    k = await strong.derive(password, Buffer.from(ki.salt, 'base64'), secretKey);
+    k = await strong.derive(password, Buffer.from(ki.salt, 'base64'));
   } catch (e) {
     if (e.code) throw e;
-    throw new Error('پسورد یا Secret Key درست نیست');
+    throw new Error('پسورد درست نیست');
   }
-  if (!checkOk(ki, k)) throw new Error('پسورد یا Secret Key درست نیست');
+  if (!checkOk(ki, k)) throw new Error('پسورد درست نیست');
   keyV2 = k;
   storeKey(k);
   prot = { mode: 'protected' };
@@ -329,7 +328,7 @@ function forgetKey() {
 function protectionView() {
   try {
     const p = protection();
-    return { mode: p.mode, reason: p.reason || '', secretKey: !!p.secretKey, keyHere: !!keyV2 };
+    return { mode: p.mode, reason: p.reason || '', keyHere: !!keyV2 };
   } catch (e) {
     return { mode: 'error', reason: String((e && e.message) || e), keyHere: !!keyV2 };
   }
@@ -527,8 +526,8 @@ async function syncCat(id, phase) {
   return 'merge';
 }
 
-// v58: the password + Secret Key typed once on this computer are kept (encrypted by Windows). If the key itself is not known right now
-// (first start after an update, key.bin lost) it is made again from them: nothing is asked twice.
+// the password typed once on this computer is kept (encrypted by Windows). If the key itself is not known right now
+// (first start after an update, key.bin lost) it is made again from it: nothing is asked twice.
 async function autoUnlock() {
   if (keyV2) return;
   let ki;
@@ -537,10 +536,10 @@ async function autoUnlock() {
   let c = null;
   try { c = loadCreds(); } catch { c = null; }
   if (!c || !c.password) return;
-  const sig = crypto.createHash('sha256').update(ki.salt + '\0' + c.password + '\0' + (c.secretKey || '')).digest('hex');
+  const sig = crypto.createHash('sha256').update(ki.salt + '\0' + c.password).digest('hex');
   if (sig === autoBad) return; // these exact words were already tried and were wrong: do not burn 128 MB of scrypt again every few seconds
   try {
-    const k = await strong.derive(c.password, Buffer.from(ki.salt, 'base64'), c.secretKey);
+    const k = await strong.derive(c.password, Buffer.from(ki.salt, 'base64'));
     if (!checkOk(ki, k)) { autoBad = sig; return; }
     keyV2 = k;
     storeKey(k);
@@ -765,7 +764,7 @@ async function runLocked(reason, opts, cfg) {
     return { ok: false, error: state.lastError, locked: true };
   }
   const phase = opts.phase || reason;
-  dlog('info', 'run #' + rid + ' protection', { mode: prot.mode, keyHere: !!keyV2, secretKey: !!prot.secretKey });
+  dlog('info', 'run #' + rid + ' protection', { mode: prot.mode, keyHere: !!keyV2 });
   let errors = 0;
   const done = { send: 0, receive: 0, merge: 0, none: 0, skip: 0 };
   try {
@@ -824,12 +823,12 @@ async function runLocked(reason, opts, cfg) {
   return { ok: !errors, ...done, errors };
 }
 
-// v74: RESET of this computer from the cloud. For a computer that is in a bad state (stuck errors, wrong data): after the password + Secret Key are
+// v74: RESET of this computer from the cloud. For a computer that is in a bad state (stuck errors, wrong data): after the password is
 // typed (and after `checkLatest` has confirmed that this program is the newest one on GitHub), every enabled part that exists in the cloud folder REPLACES
 // what this computer has (apply() of every part is "take this", the same call that is used when a file is received), and the memory of the sync
 // (hashes, counters) starts from zero. A safety copy of each replaced part goes to sync-backup (last 3). A part that is NOT in the cloud keeps what
 // this computer has (nothing is wiped when there is nothing to read back) and is sent by the normal run that follows.
-async function resetFromCloud(password, secretKey, checkLatest) {
+async function resetFromCloud(password, checkLatest) {
   const cfg = getCfg();
   if (!cfg.dir || !fs.existsSync(cfg.dir)) throw new Error(cfg.provider === 'usb' ? 'پوشهٔ همگام‌سازی پیدا نشد؛ فلش وصل است؟' : 'پوشهٔ همگام‌سازی پیدا نشد؛ pCloud باز و وصل است؟');
   if (running) throw new Error('همگام‌سازی در حال اجراست؛ چند لحظه بعد دوباره امتحان کن');
@@ -842,12 +841,12 @@ async function resetFromCloud(password, secretKey, checkLatest) {
     if (!ki) throw new Error('در این پوشه رمزی تنظیم نشده؛ چیزی برای خواندن نیست');
     let k;
     try {
-      k = await strong.derive(password, Buffer.from(ki.salt, 'base64'), secretKey);
+      k = await strong.derive(password, Buffer.from(ki.salt, 'base64'));
     } catch (e) {
       if (e.code) throw e;
-      throw new Error('پسورد یا Secret Key درست نیست');
+      throw new Error('پسورد درست نیست');
     }
-    if (!checkOk(ki, k)) throw new Error('پسورد یا Secret Key درست نیست');
+    if (!checkOk(ki, k)) throw new Error('پسورد درست نیست');
     keyV2 = k;
     storeKey(k);
     prot = { mode: 'protected' };

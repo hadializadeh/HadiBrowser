@@ -115,3 +115,16 @@
 - **تگ‌ها** داخل `player-prefs.json` (بخش sync `playerprefs`): `tags: {id:{n,t,x}}` (x=1 حذف‌شده، برای رسیدن حذف به کامپیوترهای دیگر) و `songs[id].g` (آرایهٔ idها) + `gt` (زمان آخرین تغییر تگ). `mergePrefs` لایک (`r,t`) و تگ (`g,gt`) هر آهنگ را جدا و «تازه‌تر برنده» ادغام می‌کند. IPC: `prefs:tag {op:add|ren|del,id,name}`، `prefs:songTags {id,tags,name,artist}` (preload: `hprefs.tag/songTags`). برنامهٔ قدیمی‌تر از ۹۲٫۶ فیلدهای تازه را نمی‌شناسد و موقع ذخیره دور می‌ریزد، پس همهٔ کامپیوترها را بروز کن.
 - **UI پلیر** (`apps/HadiPlayer/index.html`): `S.mode` = `sort|shuffle|least|tag` (+`S.tags`, `S.tagRand`)؛ `S.shuf/S.least` از روی mode ساخته می‌شوند (`syncMode`). دکمهٔ `#pm` جای شافل، شیت `#pms`؛ آیکن تگ `#tgb` + شیت `#tgs`؛ آیکن متن آهنگ `#lyb` در `.fh`. `render()` لیست موزیک را بر اساس mode می‌چیند/فیلتر می‌کند، `pool_` و `go()` هم همین‌طور. حذف شد: `#lpb`، `#qb`، `#qs`. ساخت/تغییر نام/حذف تگ فقط در تنظیمات.
 - **تاریخچه:** `history.add/replaceAll` سقف ندارند (`cfg.history.max` نادیده است).
+
+
+## v92.7: Secret Key و کد بازیابی کلاً حذف؛ درایو با رمز sync
+- `strongkey.derive(pw, salt)`، `sync.setPassword(pw)`، `joinPassword(pw)`، `resetFromCloud(pw, checkLatest)` بدون Secret Key. `hadidrive/src/crypto.js`: `deriveMaster(pw, salt)` فقط scrypt؛ `newSecretKey/recovery*` برداشته شد (بایت flags در salt همیشه ۰ است). کاربر از صفر شروع کرد، پس سازگاری با داده/قفل قدیمی نیست.
+- رمز درایو = رمز sync: `master-cred.bin` فقط `{pw}`؛ `drive-cred.bin` و IPCهای `hdrive:saveCred/forgetCred` و `sy:masterShow` برداشته شد. `drivemgr` با `credentials: masterLoad` باز می‌کند. صفحهٔ درایو: ساخت درایو با `host.master()`؛ اگر رمز sync نیست پیام «اول در تنظیمات رمز را بزن»؛ اگر درایو با رمز دیگری بود، «یکی کردن رمز» (`toMaster`). دکمهٔ «عوض کردن پسورد» از تنظیمات درایو برداشته شد (رمز همان رمز sync است).
+- قفل تاپیک: `lockPrepare(folder, pw)`، `lockCommit(pid)`، `lockOpen(folder,{path,password,remember})`؛ `locks[id] = {id, v:2, kid, created}`؛ `remember` فقط رمز را در `vault.lockPw` نگه می‌دارد.
+- تست‌ها اجرا شدند: `hadidrive/test/test.js` (۴۷ گروه) و `test-delete.js`، `tools/test-sync*.js`.
+
+
+## v92.8: زبان پیش‌فرض انگلیسی
+- `cfg.language` و `uiLang` پیش‌فرض `'en'`؛ هر مقدار غیر `'fa'` انگلیسی حساب می‌شود. ترجمه همچنان لایهٔ «کلید فارسی ← انگلیسی» در `i18n/en.js` است (متن فارسی در کد می‌ماند).
+- کلیدهایی که با `~` شروع می‌شوند «تکه‌متن»‌اند (مثل `'خطا: '` که کد به متن پویا می‌چسباند)؛ `i18n/core.js` فقط وقتی هیچ تطبیق کامل یا الگوی `{0}` پیدا نشد، تکه‌ها را داخل متن جایگزین می‌کند. متن جدید فارسی در کد = یک کلید جدید در en.js (یا تکه با `~`).
+- پیام‌های ترجمه‌شده توسط عامل‌ها زمینه‌شان را در کد ندیده‌اند؛ اگر جایی عجیب خواند، همان کلید را در en.js درست کن.

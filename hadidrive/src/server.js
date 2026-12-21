@@ -139,9 +139,9 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
     'GET /api/lock/drives': async () => (engine.need(), { drives: await engine.lockDrives() }),
     'GET /api/lock/settings': () => (engine.need(), engine.lockCfg()),
     'POST /api/lock/settings': (_q, b) => engine.lockCfgSet(b || {}),
-    'POST /api/lock/prepare': (_q, b) => engine.lockPrepare(b.folder, b.password, { legacy: !!b.legacy }),
+    'POST /api/lock/prepare': (_q, b) => engine.lockPrepare(b.folder, b.password),
     'POST /api/lock/keyfile': (_q, b) => engine.lockKeyfileSave(b.pending, b.target),
-    'POST /api/lock/commit': (_q, b) => engine.lockCommit(b.pending, b.recovery),
+    'POST /api/lock/commit': (_q, b) => engine.lockCommit(b.pending),
     'POST /api/lock/cancel': (_q, b) => engine.lockCancel(b.pending),
     'POST /api/lock/open': (_q, b) => engine.lockOpen(b.folder, b),
     'POST /api/lock/close': (_q, b) => engine.lockClose(b && b.folder),
@@ -151,16 +151,15 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
     'GET /api/list': (q) => engine.list(q.get('folder')),
     'GET /api/tree': () => ({ folders: engine.tree(), rootN: engine.rootCount() }),
     'GET /api/search': (q) => engine.search(q.get('q')),
-    'POST /api/unlock': (_q, b) => engine.unlock(b.password, b.newPassword, b.totp, b.secretKey),
+    'POST /api/unlock': (_q, b) => engine.unlock(b.password, b.newPassword, b.totp),
     'POST /api/lock': () => engine.lock(),
     'POST /api/reload': async () => (await engine.reload(), engine.list('root')),
     'POST /api/reconnect': () => engine.goOnline(),
-    'POST /api/password': (_q, b) => engine.changePassword(b.old, b.new, b.totp, b.secretKey, !!b.dropSecretKey),
-    'POST /api/secret/show': (_q, b) => engine.showSecretKey(b.password, b.totp),
+    'POST /api/password': (_q, b) => engine.changePassword(b.old, b.new, b.totp),
     'POST /api/2fa/start': () => engine.totpStart(),
     'POST /api/2fa/enable': (_q, b) => engine.totpEnable(b.code),
     'POST /api/2fa/disable': (_q, b) => engine.totpDisable(b.password, b.totp),
-    'POST /api/setup/local': (_q, b) => engine.setupLocal(b.dir, b.password, { secretKey: b.secretKey, useSecretKey: b.useSecretKey }),
+    'POST /api/setup/local': (_q, b) => engine.setupLocal(b.dir, b.password),
     'POST /api/setup/telegram': (_q, b) => engine.tgStart(b),
     'POST /api/setup/submit': (_q, b) => engine.tgSubmit(b.kind, b.value),
     'GET /api/setup/channels': async () => ({ channels: await engine.tgChannels() }),
@@ -207,7 +206,7 @@ function createServer({ engine, token, port, onQuit, onParent, devOrigin }) {
     } catch (e) {
       try { req.resume(); } catch { /* the body is not needed (e.g. an upload refused because the drive is offline) */ }
       const code = e.code && /^[a-z-]+$/.test(e.code) ? e.code : 'error';
-      const status = code === 'locked' ? 423 : code === 'offline' ? 503 : ['wrong-password', 'password-changed', 'totp-required', 'totp-wrong', 'need-secret-key', 'too-fast', 'lock-wrong', 'lock-need-sk', 'lock-recovery', 'lock-nokey', 'lock-drive', 'lock-closed', 'lock-nested', 'lock-pending', 'lock-nofile', 'lock-pin', 'lock-damaged', 'not-locked'].includes(code) ? 403 : 400;
+      const status = code === 'locked' ? 423 : code === 'offline' ? 503 : ['wrong-password', 'password-changed', 'totp-required', 'totp-wrong', 'too-fast', 'lock-wrong', 'lock-nokey', 'lock-drive', 'lock-closed', 'lock-nested', 'lock-pending', 'lock-nofile', 'lock-pin', 'lock-damaged', 'not-locked'].includes(code) ? 403 : 400;
       return json(res, status, { error: code, message: e.message || String(e) }, cors);
     }
   });

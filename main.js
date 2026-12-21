@@ -29,7 +29,7 @@ const vault = require('./vault');
 const datejalali = require('./datejalali');
 const pwlib = require('./passwords');
 const translateEn = require('./i18n/core').make(require('./i18n/en.js'));
-let uiLang = 'fa'; // 'fa' (default) | 'en'; mirrors cfg.language
+let uiLang = 'en'; // 'en' (default) | 'fa'; mirrors cfg.language
 const T = (s) => (uiLang === 'en' ? translateEn(s) : s);
 let menuBuildRaw = null; // v23: Menu.buildFromTemplate without the automatic translation
 let menuTranslate = (t) => t;
@@ -178,7 +178,7 @@ const DEFAULTS = {
   // v55: the cloud program of this computer (pCloud): started when the browser opens if it is not running (exe '' = find it automatically)
   cloudApps: { pcloud: { auto: true, exe: '' } },
   // v56: Hadi Drive. auto = start the engine together with the browser (otherwise it starts when the blue icon is opened);
-  // exe = HadiDrive.exe chosen by hand; proxy = 'auto' (the browser's SOCKS server) | 'off' | 'socks5://host:port'; (v58: the drive has no password of its own to remember: the password + Secret Key of this computer open it)
+  // exe = HadiDrive.exe chosen by hand; proxy = 'auto' (the browser's SOCKS server) | 'off' | 'socks5://host:port'; (the sync password of this computer opens the drive)
   drive: { auto: false, exe: '', proxy: 'auto' },
   // v54: speed dials belong to the COMPUTER (not to a Space): the other computers' lists are only a copy kept here, own = when this computer's list last changed
   sdOwn: { hash: '', t: 0 },
@@ -207,7 +207,7 @@ const DEFAULTS = {
   blocker: { enabled: true, rules: {} }, // "block this element": { 'example.com': [{ sel, note, added }] }
   crash: { lastUnclean: 0, count: 0 }, // closed without a normal exit (power loss, crash, shutdown)
   theme: 'dark', // dark | light | system
-  language: 'fa', // fa | en (Persian is the default)
+  language: 'en', // fa | en (English is the default since v92.8)
   contextMenuLang: 'follow', // v23: language of the right-click menu of pages: follow (as the browser) | fa | en
   translateTo: 'fa', // v23: target language of the "Translate" item (Google Translate)
   // v75: the "Network" check (icon next to the work bag): the country that some sites need the VPN exit to be in, and which sites those are
@@ -6101,7 +6101,7 @@ async function syncAfterCfg(proxyToo) {
   cfg = mergeCfg(cfg);
   writeCfg();
   for (const p of cfg.profiles) await ensureSession(p.id);
-  uiLang = cfg.language === 'en' ? 'en' : 'fa';
+  uiLang = cfg.language === 'fa' ? 'fa' : 'en';
   applyTheme();
   if (proxyToo) await applyProxy();
   broadcast();
@@ -6618,41 +6618,23 @@ function syncCandidates() {
   return cloudApps.pcloudFolders(app.getPath('home')).map((p) => ({ provider: 'pcloud', path: p }));
 }
 
-// ---- v58: ONE password + Secret Key per computer. Typed once in Settings -> Sync, kept here (encrypted by Windows, this user, this computer only)
-// and used for everything: the sync files and Hadi Drive. Nothing is asked again after it was accepted.
+// ---- ONE password per computer (no Secret Key). Typed once in Settings -> Sync, kept here (encrypted by Windows, this user, this computer only)
+// and used for everything: the sync files and Hadi Drive (the drive opens by itself when this password is set).
 const masterFile = () => path.join(app.getPath('userData'), 'master-cred.bin');
 function masterLoad() {
   try {
     if (!safeStorage.isEncryptionAvailable()) return null;
     const j = JSON.parse(safeStorage.decryptString(fs.readFileSync(masterFile())));
-    return j && typeof j.pw === 'string' && j.pw ? { pw: j.pw, sk: typeof j.sk === 'string' ? j.sk : '' } : null;
+    return j && typeof j.pw === 'string' && j.pw ? { pw: j.pw } : null;
   } catch { return null; }
 }
-function masterSave(pw, sk) {
+function masterSave(pw) {
   try {
-    if (!safeStorage.isEncryptionAvailable()) { logger.log('warn', 'master credentials: Windows encryption is not available, not saved'); return false; }
-    fs.writeFileSync(masterFile(), safeStorage.encryptString(JSON.stringify({ pw: String(pw), sk: String(sk || '') })));
+    if (!safeStorage.isEncryptionAvailable()) { logger.log('warn', 'master password: Windows encryption is not available, not saved'); return false; }
+    fs.writeFileSync(masterFile(), safeStorage.encryptString(JSON.stringify({ pw: String(pw) })));
     return true;
-  } catch (e) { logger.log('warn', 'master credentials not saved: ' + e.message); return false; }
+  } catch (e) { logger.log('warn', 'master password not saved: ' + e.message); return false; }
 }
-// v92.5: Hadi Drive keeps its OWN password (typed once, kept here encrypted by Windows). Changing or forgetting the sync password no longer touches the drive.
-// Drives that still follow the sync password keep working: the first time the sync one opens the drive it is copied here.
-const driveCredFile = () => path.join(app.getPath('userData'), 'drive-cred.bin');
-function driveCredLoad() {
-  try {
-    if (!safeStorage.isEncryptionAvailable()) return null;
-    const j = JSON.parse(safeStorage.decryptString(fs.readFileSync(driveCredFile())));
-    return j && typeof j.pw === 'string' && j.pw ? { pw: j.pw, sk: typeof j.sk === 'string' ? j.sk : '' } : null;
-  } catch { return null; }
-}
-function driveCredSave(pw, sk) {
-  try {
-    if (!safeStorage.isEncryptionAvailable()) { logger.log('warn', 'drive password: Windows encryption is not available, not saved'); return false; }
-    fs.writeFileSync(driveCredFile(), safeStorage.encryptString(JSON.stringify({ pw: String(pw), sk: String(sk || '') })));
-    return true;
-  } catch (e) { logger.log('warn', 'drive password not saved: ' + e.message); return false; }
-}
-function driveCredClear() { try { fs.rmSync(driveCredFile(), { force: true }); } catch { /* gone */ } }
 const syncMirrorDir = () => path.join(app.getPath('userData'), 'server-mirror');
 function serverToken() {
   try { return cfg.sync.server.tokenEnc && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(cfg.sync.server.tokenEnc, 'base64')) : ''; } catch { return ''; }
@@ -6706,8 +6688,7 @@ const driveMgr = new Proxy({}, {
         dataDir: app.getPath('userData'),
         log: (lvl, msg) => logger.log(lvl, msg),
         notify: (st) => { for (const wc of allWebContents.getAllWebContents()) { try { if (!wc.isDestroyed() && DRIVE_RE.test(wc.getURL())) wc.send('hdrive:engine', st); } catch { /* closing */ } } },
-        credentials: () => driveCredLoad() || masterLoad(), // v92.5: the drive's own password first; the old shared one only if the drive has none yet
-        onUnlocked: (cr) => { if (cr && cr.pw && !driveCredLoad()) driveCredSave(cr.pw, cr.sk); }
+        credentials: () => masterLoad() // the sync password opens the drive
       });
     }
     return driveReal[k];
@@ -6804,11 +6785,9 @@ ipcMain.handle('hdrive:pickExe', async (e) => {
   writeCfg();
   return r[0];
 });
-// v58: the password + Secret Key of this computer. The drive page asks for them to make or re-key a drive; they go no further than the local engine.
+// the sync password of this computer. The drive page uses it to make or re-key a drive; it goes no further than the local engine.
 ipcMain.handle('hdrive:master', (e) => { if (!fromDrive(e)) return null; return masterLoad(); });
-ipcMain.handle('hdrive:hasSaved', (e) => fromDrive(e) && !!(driveCredLoad() || masterLoad()));
-ipcMain.handle('hdrive:saveCred', (e, pw, sk) => fromDrive(e) && typeof pw === 'string' && !!pw && driveCredSave(pw, typeof sk === 'string' ? sk.trim() : ''));
-ipcMain.handle('hdrive:forgetCred', (e) => { if (!fromDrive(e)) return false; driveCredClear(); return true; });
+ipcMain.handle('hdrive:hasSaved', (e) => fromDrive(e) && !!masterLoad());
 ipcMain.handle('hdrive:unlockSaved', async (e, code) => (fromDrive(e) ? driveMgr.unlockSaved(String(code || '')) : { error: 'not allowed' }));
 ipcMain.handle('hdrive:engine', async (e, action) => {
   if (!fromDrive(e)) return false;
@@ -6819,7 +6798,7 @@ ipcMain.handle('hdrive:engine', async (e, action) => {
 // settings page
 ipcMain.handle('dr:state', async (e) => {
   if (!fromSettings(e)) return null;
-  return { cfg: { auto: !!cfg.drive.auto, exe: cfg.drive.exe, proxy: cfg.drive.proxy, master: !!(driveCredLoad() || masterLoad()) }, status: await driveMgr.status() };
+  return { cfg: { auto: !!cfg.drive.auto, exe: cfg.drive.exe, proxy: cfg.drive.proxy, master: !!masterLoad() }, status: await driveMgr.status() };
 });
 ipcMain.handle('dr:save', (e, d) => {
   if (!fromSettings(e) || !d || typeof d !== 'object') return false;
@@ -6924,16 +6903,16 @@ ipcMain.handle('sy:run', async (e) => {
 ipcMain.handle('sy:protSet', async (e, d) => {
   if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
   try {
-    const r = await syncLib.setPassword(String(d.password || ''), true); // v58: a Secret Key is always made
-    masterSave(String(d.password || ''), r.secretKey || '');
-    return { ok: true, secretKey: r.secretKey || '' };
+    await syncLib.setPassword(String(d.password || ''));
+    masterSave(String(d.password || ''));
+    return { ok: true };
   } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
 ipcMain.handle('sy:protJoin', async (e, d) => {
   if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
   try {
-    await syncLib.joinPassword(String(d.password || ''), String(d.secretKey || ''));
-    masterSave(String(d.password || ''), String(d.secretKey || '').trim());
+    await syncLib.joinPassword(String(d.password || ''));
+    masterSave(String(d.password || ''));
     return { ok: true };
   } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
@@ -6942,12 +6921,6 @@ ipcMain.handle('sy:protForget', (e) => {
   syncLib.forgetKey();
   masterClear();
   return true;
-});
-// v58: show the Secret Key kept on this computer (needed to connect another computer)
-ipcMain.handle('sy:masterShow', (e) => {
-  if (!fromSettings(e)) return null;
-  const m = masterLoad();
-  return m ? { secretKey: m.sk } : null;
 });
 // v74: the reset of this computer from the cloud needs the newest program (the one on GitHub is the reference): old code is exactly what makes a
 // computer wrong. Nothing is reset when GitHub can not be asked.
@@ -8194,7 +8167,7 @@ app.whenReady().then(async () => {
         else if (safeStorage.isEncryptionAvailable()) fs.writeFileSync(f, safeStorage.encryptString(Buffer.from(k).toString('base64')));
       } catch (e) { logger.log('warn', 'sync key not saved: ' + e.message); }
     },
-    loadCreds: () => { const m = masterLoad(); return m ? { password: m.pw, secretKey: m.sk } : null; },
+    loadCreds: () => { const m = masterLoad(); return m ? { password: m.pw } : null; },
     // v55: the sync folder is missing: start pCloud and wait for the folder (ms = how long to wait)
     ensureDir: async (dir, ms) => {
       if (cfg.sync.provider !== 'pcloud' || !cfg.cloudApps.pcloud.auto) return false; // v85: a flash drive has no program to start
@@ -8207,7 +8180,7 @@ app.whenReady().then(async () => {
     if (cfg.cloudApps[k].auto && cfg.sync.provider === 'pcloud') cloudApps.ensure(k, cfg.cloudApps[k].exe).then((r) => { if (r.launched) logger.log('info', 'cloud program started: ' + k); }).catch(() => {});
   }
   syncReady = true;
-  uiLang = cfg.language === 'en' ? 'en' : 'fa';
+  uiLang = cfg.language === 'fa' ? 'fa' : 'en';
   registerMediaKeys();
   downloads.init({ cfg: () => cfg, win: () => win, onChange: () => (hdl ? hdlChanged() : onDownloadsChange()), profileName, takeOver: (o) => hdlTakeOver(o) });
   hdlStart(); // v46: the Downloader
