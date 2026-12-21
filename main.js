@@ -20,6 +20,8 @@ const dns = require('dns');
 const netcheck = require('./netcheck');
 const updater = require('./updater'); // v42: updates from GitHub Releases
 const { Engine: HdlEngine } = require('./hdl'); // v46: the Downloader (built-in app)
+const noteLib = require('./notemgr');
+let noteMgr = null;
 const driveMgrLib = require('./drivemgr'); // v56: Hadi Drive (encrypted cloud drive on Telegram): starts / watches HadiDrive.exe
 const { EventEmitter } = require('events');
 const { execFile } = require('child_process');
@@ -29,7 +31,7 @@ const vault = require('./vault');
 const datejalali = require('./datejalali');
 const pwlib = require('./passwords');
 const translateEn = require('./i18n/core').make(require('./i18n/en.js'));
-let uiLang = 'fa'; // 'fa' (default) | 'en'; mirrors cfg.language
+let uiLang = 'en'; // 'en' (default) | 'fa'; mirrors cfg.language
 const T = (s) => (uiLang === 'en' ? translateEn(s) : s);
 let menuBuildRaw = null; // v23: Menu.buildFromTemplate without the automatic translation
 let menuTranslate = (t) => t;
@@ -108,11 +110,13 @@ const EDITION = (() => {
 const PLAYER_URL = 'hadiplayer://app/';
 const DOWNLOADER_URL = 'hadidl://app/'; // v46: the Downloader page, also served from inside the browser
 const JSON_URL = 'hadijson://app/'; // v86: Json Parser (checks JSON on this computer only)
+const NOTE_URL = 'hadinote://app/'; // v92.9: local notes and documents
 const DRIVE_URL = 'hadidrive://app/'; // v56: the Hadi Drive page (file explorer); the engine is the separate HadiDrive.exe
 protocol.registerSchemesAsPrivileged([
   { scheme: 'hadiplayer', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true, allowServiceWorkers: true } },
   { scheme: 'hadidl', privileges: { standard: true, secure: true, supportFetchAPI: true } },
   { scheme: 'hadidrive', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: 'hadinote', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
   { scheme: 'hadijson', privileges: { standard: true, secure: true, supportFetchAPI: true } }
 ]);
 
@@ -123,6 +127,7 @@ const DEFAULT_TOP_APPS = [
   { id: 'player', name: 'پلیر', url: PLAYER_URL, icon: 'App/HadiPlayer.png', mini: true },
   { id: 'downloader', name: 'Downloader', url: DOWNLOADER_URL, icon: 'App/Downloader.png', mini: true },
   { id: 'drive', name: 'Hadi Drive', url: DRIVE_URL, icon: 'App/HadiDrive.png', mini: true, size: 'large' }, // v56
+  { id: 'note', name: 'Note', url: NOTE_URL, icon: 'App/Note.png', mini: true, size: 'large' }, // v92.9
   { id: 'jsonparser', name: 'Json Parser', url: JSON_URL, icon: 'App/JsonParser.png', mini: true, size: 'large' }, // v86
   { id: 'telegram', name: 'تلگرام', url: 'https://web.telegram.org/k/', icon: 'App/Telegram.png', mini: true, size: 'large', notify: true, hidden: EDITION !== 'friend' }
 ];
@@ -178,7 +183,7 @@ const DEFAULTS = {
   // v55: the cloud program of this computer (pCloud): started when the browser opens if it is not running (exe '' = find it automatically)
   cloudApps: { pcloud: { auto: true, exe: '' } },
   // v56: Hadi Drive. auto = start the engine together with the browser (otherwise it starts when the blue icon is opened);
-  // exe = HadiDrive.exe chosen by hand; proxy = 'auto' (the browser's SOCKS server) | 'off' | 'socks5://host:port'; (v58: the drive has no password of its own to remember: the password + Secret Key of this computer open it)
+  // exe = HadiDrive.exe chosen by hand; proxy = 'auto' (the browser's SOCKS server) | 'off' | 'socks5://host:port'; (the sync password of this computer opens the drive)
   drive: { auto: false, exe: '', proxy: 'auto' },
   // v54: speed dials belong to the COMPUTER (not to a Space): the other computers' lists are only a copy kept here, own = when this computer's list last changed
   sdOwn: { hash: '', t: 0 },
@@ -207,7 +212,7 @@ const DEFAULTS = {
   blocker: { enabled: true, rules: {} }, // "block this element": { 'example.com': [{ sel, note, added }] }
   crash: { lastUnclean: 0, count: 0 }, // closed without a normal exit (power loss, crash, shutdown)
   theme: 'dark', // dark | light | system
-  language: 'fa', // fa | en (Persian is the default)
+  language: 'en', // fa | en (English is the default since v92.8)
   contextMenuLang: 'follow', // v23: language of the right-click menu of pages: follow (as the browser) | fa | en
   translateTo: 'fa', // v23: target language of the "Translate" item (Google Translate)
   // v75: the "Network" check (icon next to the work bag): the country that some sites need the VPN exit to be in, and which sites those are
@@ -487,6 +492,7 @@ function mergeCfg(saved) {
     if (a.id === 'player') { a.hidden = false; a.url = PLAYER_URL; } // v40: always the built-in address
     if (a.id === 'downloader') { a.hidden = false; a.url = DOWNLOADER_URL; a.name = 'Downloader'; a.mini = true; } // v46
     if (a.id === 'jsonparser') { a.hidden = false; a.url = JSON_URL; a.name = 'Json Parser'; a.mini = true; a.size = 'large'; a.icon = 'App/JsonParser.png'; } // v86
+    if (a.id === 'note') { a.hidden = false; a.url = NOTE_URL; a.name = 'Note'; a.mini = true; a.size = 'large'; a.icon = 'App/Note.png'; }
     if (a.id === 'drive') { a.hidden = false; a.url = DRIVE_URL; a.name = 'Hadi Drive'; a.mini = true; a.size = 'large'; a.icon = 'App/HadiDrive.png'; } // v56
     if (a.private) {
       a.mini = false;
@@ -509,6 +515,10 @@ function mergeCfg(saved) {
     // v86: Json Parser is built in: older settings get it right after Hadi Drive
     const at = Math.max(0, c.topApps.findIndex((a) => a.id === 'drive') + 1);
     c.topApps.splice(at, 0, clone(DEFAULT_TOP_APPS.find((d) => d.id === 'jsonparser')));
+  }
+  if (!c.topApps.some((a) => a.id === 'note')) {
+    const at = Math.max(0, c.topApps.findIndex((a) => a.id === 'drive') + 1);
+    c.topApps.splice(at, 0, clone(DEFAULT_TOP_APPS.find((d) => d.id === 'note')));
   }
   for (const p of c.profiles || []) if (!Array.isArray(p.startUrls)) p.startUrls = [];
   ensureBuiltinServers(c);
@@ -1262,8 +1272,17 @@ function makeView(profileId, opts = {}) {
       sandbox: true,
       nodeIntegration: false,
       ...(opts.noThrottle ? { backgroundThrottling: false } : {}),
+      ...(opts.noteViewer ? { plugins: true } : {}),
       ...(opts.player ? { additionalArguments: ['--hadi-player'] } : {}),
       ...(profileId ? { partition: partitionOf(profileId) } : {})
+    }
+  });
+  // The browser's global Ctrl+S accelerator must not steal Note's Save shortcut.
+  view.webContents.on('before-input-event', (e, input) => {
+    const wc = view.webContents;
+    if (noteLib.isOwn(wc.getURL()) && input.type === 'keyDown' && (input.control || input.meta) && !input.alt && !input.shift && String(input.key).toLowerCase() === 's') {
+      e.preventDefault();
+      wc.executeJavaScript("document.body.classList.contains('editing') && document.getElementById('btn-save')?.click()").catch(() => {});
     }
   });
   // the User-Agent header AND navigator.userAgent must say the same thing (sites like claude.ai / Cloudflare
@@ -1406,6 +1425,25 @@ ipcMain.handle('ne:vpnSettings', (e) => {
   return true;
 });
 
+function routeNoteLink(wc, url, newWindow = false) {
+  if (!noteLib.isOwn(wc.getURL())) return false;
+  if (/^https?:/i.test(url)) {
+    createTab(url, true, { profile: null, source: 'link' });
+    return true;
+  }
+  if (noteLib.isOwn(url)) {
+    const p = new URL(url).pathname;
+    if (p.startsWith('/File/')) {
+      if (/\.(png|jpe?g|gif|webp|ico|pdf|txt|mp4|mp3)$/i.test(p)) {
+        createTab(url, true, { profile: null, direct: true });
+      } else wc.downloadURL(url);
+      return true;
+    }
+    if (newWindow) { createTab(url, true, { profile: null, direct: true }); return true; }
+    return false;
+  }
+  return true;
+}
 function wireViewInner(tab) {
   const wc = tab.view.webContents;
   wc.on('did-fail-load', (_e, code, desc, url, isMain) => {
@@ -1521,6 +1559,7 @@ function wireViewInner(tab) {
   });
   // a link that leads to a "profile site" from a tab that has no suitable profile -> ask first
   wc.on('will-navigate', (e, url) => {
+    if (noteLib.isOwn(wc.getURL())) { if (routeNoteLink(wc, url)) e.preventDefault(); return; }
     if (!/^https?:/i.test(url)) return;
     if (isGoogleLoginUrl(url)) { e.preventDefault(); openInRealChrome(url); return; }
     {
@@ -1546,6 +1585,7 @@ function wireViewInner(tab) {
     }
   });
   wc.setWindowOpenHandler(({ url, disposition, features }) => {
+    if (routeNoteLink(wc, url, true)) return { action: 'deny' };
     // v77: the Google sign-in pop-up itself (the url this pop-up opens WITH) is sent straight to real Chrome;
     // see GOOGLE_LOGIN_HOST above for why no amount of header/UA matching makes Electron's embedded Chromium
     // acceptable to Google here.
@@ -1630,7 +1670,7 @@ function createTab(input, activate = true, opts = {}) {
   const id = nextId++;
   const wanted = Object.prototype.hasOwnProperty.call(opts, 'profile') ? opts.profile : activeSpace; // new tabs open in the Space on screen
   const profile = opts.app ? null : profileById(wanted) ? wanted : null;
-  const tab = { id, view: makeView(profile, { noThrottle: !!opts.app }), favicon: '', profile };
+  const tab = { id, view: makeView(profile, { noThrottle: !!opts.app, noteViewer: noteLib.isOwn(input) && /\/File\//.test(String(input)) }), favicon: '', profile };
   if (opts.app) {
     tab.app = true;
     tab.appKey = opts.app;
@@ -2317,6 +2357,11 @@ async function saveRawFile(wc, u, mime) {
   }
 }
 async function savePage() {
+  const focused = allWebContents.getFocusedWebContents();
+  if (focused && noteLib.isOwn(focused.getURL())) {
+    await focused.executeJavaScript("document.body.classList.contains('editing') && document.getElementById('btn-save')?.click()").catch(() => {});
+    return;
+  }
   const wc = activeWC();
   if (!wc || !win) return;
   let u = wc.getURL();
@@ -2526,7 +2571,9 @@ function openPopup(url, profileId, opts = {}) {
     T.push({ label: 'بارگذاری دوباره', click: () => wc.reload() }, { label: 'تبدیل به تب', click: () => popupToTab(rec) });
     Menu.buildFromTemplate(T).popup({ window: pop });
   });
+  on('will-navigate', (e, url) => { if (routeNoteLink(wc, url)) e.preventDefault(); });
   wc.setWindowOpenHandler(({ url: u, disposition, features }) => {
+    if (routeNoteLink(wc, u, true)) return { action: 'deny' };
     // sign-in popups keep window.opener; every other new window becomes a tab of the main window
     if (disposition === 'new-window' && features) {
       return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } } };
@@ -3069,7 +3116,7 @@ function spaceMenuFor(key) {
 const appKey = (u) => normalizeAppUrl(u).replace(/\/+$/, '').toLowerCase();
 const appTabOf = (a) => [...tabs.values()].find((t) => t.app && t.appKey === appKey(a.url));
 const isPlayer = (a) => !!a && a.id === 'player';
-const isBuiltinApp = (a) => !!a && (a.id === 'player' || a.id === 'downloader' || a.id === 'drive' || a.id === 'jsonparser'); // v46: built into the browser: cannot be hidden, renamed, moved or removed
+const isBuiltinApp = (a) => !!a && (a.id === 'player' || a.id === 'downloader' || a.id === 'drive' || a.id === 'jsonparser' || a.id === 'note'); // v46: built into the browser: cannot be hidden, renamed, moved or removed
 const playerApp = () => cfg.topApps.find(isPlayer);
 
 // A popup app (HadiPlayer, Telegram ...) lives in a panel inside the main window (like a Chrome extension popup).
@@ -3126,7 +3173,9 @@ function ensureMini(a) {
   const wc = view.webContents;
   const m = { view, app: a, visible: false, timer: null, focusedOnce: false, hiddenAt: 0, unread: 0, unreadAck: 0, notif: false, favUnread: false };
   minis.set(appKey(a.url), m);
+  if (a.id === 'note') wc.on('will-navigate', (e, url) => { if (routeNoteLink(wc, url)) e.preventDefault(); });
   wc.setWindowOpenHandler(({ url }) => {
+    if (a.id === 'note' && routeNoteLink(wc, url, true)) return { action: 'deny' };
     if (/^https?:/i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
@@ -3261,7 +3310,7 @@ function closeMini(a) {
   broadcast();
 }
 
-const TOGGLE_APPS = ['jsonparser', 'drive']; // built-in apps that can be switched off per computer
+const TOGGLE_APPS = ['jsonparser', 'drive', 'note']; // built-in apps that can be switched off per computer
 const appHidden = (a) => !!a.hidden || (TOGGLE_APPS.includes(a.id) && Array.isArray(cfg.hiddenApps) && cfg.hiddenApps.includes(a.id));
 function topAppsState() {
   const out = [];
@@ -6101,7 +6150,7 @@ async function syncAfterCfg(proxyToo) {
   cfg = mergeCfg(cfg);
   writeCfg();
   for (const p of cfg.profiles) await ensureSession(p.id);
-  uiLang = cfg.language === 'en' ? 'en' : 'fa';
+  uiLang = cfg.language === 'fa' ? 'fa' : 'en';
   applyTheme();
   if (proxyToo) await applyProxy();
   broadcast();
@@ -6618,41 +6667,23 @@ function syncCandidates() {
   return cloudApps.pcloudFolders(app.getPath('home')).map((p) => ({ provider: 'pcloud', path: p }));
 }
 
-// ---- v58: ONE password + Secret Key per computer. Typed once in Settings -> Sync, kept here (encrypted by Windows, this user, this computer only)
-// and used for everything: the sync files and Hadi Drive. Nothing is asked again after it was accepted.
+// ---- ONE password per computer (no Secret Key). Typed once in Settings -> Sync, kept here (encrypted by Windows, this user, this computer only)
+// and used for everything: the sync files and Hadi Drive (the drive opens by itself when this password is set).
 const masterFile = () => path.join(app.getPath('userData'), 'master-cred.bin');
 function masterLoad() {
   try {
     if (!safeStorage.isEncryptionAvailable()) return null;
     const j = JSON.parse(safeStorage.decryptString(fs.readFileSync(masterFile())));
-    return j && typeof j.pw === 'string' && j.pw ? { pw: j.pw, sk: typeof j.sk === 'string' ? j.sk : '' } : null;
+    return j && typeof j.pw === 'string' && j.pw ? { pw: j.pw } : null;
   } catch { return null; }
 }
-function masterSave(pw, sk) {
+function masterSave(pw) {
   try {
-    if (!safeStorage.isEncryptionAvailable()) { logger.log('warn', 'master credentials: Windows encryption is not available, not saved'); return false; }
-    fs.writeFileSync(masterFile(), safeStorage.encryptString(JSON.stringify({ pw: String(pw), sk: String(sk || '') })));
+    if (!safeStorage.isEncryptionAvailable()) { logger.log('warn', 'master password: Windows encryption is not available, not saved'); return false; }
+    fs.writeFileSync(masterFile(), safeStorage.encryptString(JSON.stringify({ pw: String(pw) })));
     return true;
-  } catch (e) { logger.log('warn', 'master credentials not saved: ' + e.message); return false; }
+  } catch (e) { logger.log('warn', 'master password not saved: ' + e.message); return false; }
 }
-// v92.5: Hadi Drive keeps its OWN password (typed once, kept here encrypted by Windows). Changing or forgetting the sync password no longer touches the drive.
-// Drives that still follow the sync password keep working: the first time the sync one opens the drive it is copied here.
-const driveCredFile = () => path.join(app.getPath('userData'), 'drive-cred.bin');
-function driveCredLoad() {
-  try {
-    if (!safeStorage.isEncryptionAvailable()) return null;
-    const j = JSON.parse(safeStorage.decryptString(fs.readFileSync(driveCredFile())));
-    return j && typeof j.pw === 'string' && j.pw ? { pw: j.pw, sk: typeof j.sk === 'string' ? j.sk : '' } : null;
-  } catch { return null; }
-}
-function driveCredSave(pw, sk) {
-  try {
-    if (!safeStorage.isEncryptionAvailable()) { logger.log('warn', 'drive password: Windows encryption is not available, not saved'); return false; }
-    fs.writeFileSync(driveCredFile(), safeStorage.encryptString(JSON.stringify({ pw: String(pw), sk: String(sk || '') })));
-    return true;
-  } catch (e) { logger.log('warn', 'drive password not saved: ' + e.message); return false; }
-}
-function driveCredClear() { try { fs.rmSync(driveCredFile(), { force: true }); } catch { /* gone */ } }
 const syncMirrorDir = () => path.join(app.getPath('userData'), 'server-mirror');
 function serverToken() {
   try { return cfg.sync.server.tokenEnc && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(cfg.sync.server.tokenEnc, 'base64')) : ''; } catch { return ''; }
@@ -6706,8 +6737,7 @@ const driveMgr = new Proxy({}, {
         dataDir: app.getPath('userData'),
         log: (lvl, msg) => logger.log(lvl, msg),
         notify: (st) => { for (const wc of allWebContents.getAllWebContents()) { try { if (!wc.isDestroyed() && DRIVE_RE.test(wc.getURL())) wc.send('hdrive:engine', st); } catch { /* closing */ } } },
-        credentials: () => driveCredLoad() || masterLoad(), // v92.5: the drive's own password first; the old shared one only if the drive has none yet
-        onUnlocked: (cr) => { if (cr && cr.pw && !driveCredLoad()) driveCredSave(cr.pw, cr.sk); }
+        credentials: () => masterLoad() // the sync password opens the drive
       });
     }
     return driveReal[k];
@@ -6804,11 +6834,9 @@ ipcMain.handle('hdrive:pickExe', async (e) => {
   writeCfg();
   return r[0];
 });
-// v58: the password + Secret Key of this computer. The drive page asks for them to make or re-key a drive; they go no further than the local engine.
+// the sync password of this computer. The drive page uses it to make or re-key a drive; it goes no further than the local engine.
 ipcMain.handle('hdrive:master', (e) => { if (!fromDrive(e)) return null; return masterLoad(); });
-ipcMain.handle('hdrive:hasSaved', (e) => fromDrive(e) && !!(driveCredLoad() || masterLoad()));
-ipcMain.handle('hdrive:saveCred', (e, pw, sk) => fromDrive(e) && typeof pw === 'string' && !!pw && driveCredSave(pw, typeof sk === 'string' ? sk.trim() : ''));
-ipcMain.handle('hdrive:forgetCred', (e) => { if (!fromDrive(e)) return false; driveCredClear(); return true; });
+ipcMain.handle('hdrive:hasSaved', (e) => fromDrive(e) && !!masterLoad());
 ipcMain.handle('hdrive:unlockSaved', async (e, code) => (fromDrive(e) ? driveMgr.unlockSaved(String(code || '')) : { error: 'not allowed' }));
 ipcMain.handle('hdrive:engine', async (e, action) => {
   if (!fromDrive(e)) return false;
@@ -6819,7 +6847,7 @@ ipcMain.handle('hdrive:engine', async (e, action) => {
 // settings page
 ipcMain.handle('dr:state', async (e) => {
   if (!fromSettings(e)) return null;
-  return { cfg: { auto: !!cfg.drive.auto, exe: cfg.drive.exe, proxy: cfg.drive.proxy, master: !!(driveCredLoad() || masterLoad()) }, status: await driveMgr.status() };
+  return { cfg: { auto: !!cfg.drive.auto, exe: cfg.drive.exe, proxy: cfg.drive.proxy, master: !!masterLoad() }, status: await driveMgr.status() };
 });
 ipcMain.handle('dr:save', (e, d) => {
   if (!fromSettings(e) || !d || typeof d !== 'object') return false;
@@ -6924,16 +6952,16 @@ ipcMain.handle('sy:run', async (e) => {
 ipcMain.handle('sy:protSet', async (e, d) => {
   if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
   try {
-    const r = await syncLib.setPassword(String(d.password || ''), true); // v58: a Secret Key is always made
-    masterSave(String(d.password || ''), r.secretKey || '');
-    return { ok: true, secretKey: r.secretKey || '' };
+    await syncLib.setPassword(String(d.password || ''));
+    masterSave(String(d.password || ''));
+    return { ok: true };
   } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
 ipcMain.handle('sy:protJoin', async (e, d) => {
   if (!fromSettings(e) || !d) return { ok: false, error: 'نامعتبر' };
   try {
-    await syncLib.joinPassword(String(d.password || ''), String(d.secretKey || ''));
-    masterSave(String(d.password || ''), String(d.secretKey || '').trim());
+    await syncLib.joinPassword(String(d.password || ''));
+    masterSave(String(d.password || ''));
     return { ok: true };
   } catch (err) { return { ok: false, error: err.message || String(err) }; }
 });
@@ -6942,12 +6970,6 @@ ipcMain.handle('sy:protForget', (e) => {
   syncLib.forgetKey();
   masterClear();
   return true;
-});
-// v58: show the Secret Key kept on this computer (needed to connect another computer)
-ipcMain.handle('sy:masterShow', (e) => {
-  if (!fromSettings(e)) return null;
-  const m = masterLoad();
-  return m ? { secretKey: m.sk } : null;
 });
 // v74: the reset of this computer from the cloud needs the newest program (the one on GitHub is the reference): old code is exactly what makes a
 // computer wrong. Nothing is reset when GitHub can not be asked.
@@ -8159,6 +8181,13 @@ app.whenReady().then(async () => {
   updater.init({ win: () => win, log: (lv, m2) => logger.log(lv, m2), lang: () => uiLang, onChange: () => broadcastUpdate() });
   installBuiltinApps();
   registerPlayerProtocol(session.defaultSession); // the Player runs in the general space
+  noteMgr = noteLib.createManager({
+    userData: app.getPath('userData'), version: app.getVersion(), documents: app.getPath('documents'),
+    dialog, shell, window: () => win, openUpdates: () => openSettingsAt('#about'),
+    openLink: url => createTab(url, true, { profile: null, source: 'link' })
+  });
+  noteMgr.registerIPC(ipcMain);
+  session.defaultSession.protocol.handle('hadinote', request => noteMgr.handle(request));
   history.init(app.getPath('userData'));
   pwlib.init(app.getPath('userData'), safeStorage); // v27: no master password; the key is protected by Windows
   try { pwlib.adoptOrphans((id) => !!profileById(id)); } catch { /* the next start tries again */ } // v91.2
@@ -8194,7 +8223,7 @@ app.whenReady().then(async () => {
         else if (safeStorage.isEncryptionAvailable()) fs.writeFileSync(f, safeStorage.encryptString(Buffer.from(k).toString('base64')));
       } catch (e) { logger.log('warn', 'sync key not saved: ' + e.message); }
     },
-    loadCreds: () => { const m = masterLoad(); return m ? { password: m.pw, secretKey: m.sk } : null; },
+    loadCreds: () => { const m = masterLoad(); return m ? { password: m.pw } : null; },
     // v55: the sync folder is missing: start pCloud and wait for the folder (ms = how long to wait)
     ensureDir: async (dir, ms) => {
       if (cfg.sync.provider !== 'pcloud' || !cfg.cloudApps.pcloud.auto) return false; // v85: a flash drive has no program to start
@@ -8207,7 +8236,7 @@ app.whenReady().then(async () => {
     if (cfg.cloudApps[k].auto && cfg.sync.provider === 'pcloud') cloudApps.ensure(k, cfg.cloudApps[k].exe).then((r) => { if (r.launched) logger.log('info', 'cloud program started: ' + k); }).catch(() => {});
   }
   syncReady = true;
-  uiLang = cfg.language === 'en' ? 'en' : 'fa';
+  uiLang = cfg.language === 'fa' ? 'fa' : 'en';
   registerMediaKeys();
   downloads.init({ cfg: () => cfg, win: () => win, onChange: () => (hdl ? hdlChanged() : onDownloadsChange()), profileName, takeOver: (o) => hdlTakeOver(o) });
   hdlStart(); // v46: the Downloader
@@ -8291,7 +8320,7 @@ app.on('before-quit', (e) => {
   if (hdl) hdl.shutdown(); // v46: running downloads are saved as paused
   driveMgr.detach(); // v56: the engine finishes its transfers and closes itself
   history.flush();
-  Promise.allSettled([flushAll(), localServers.stopAll(), syncReady ? syncLib.withTimeout(syncLib.run('quit'), 20000) : null]).finally(() => {
+  Promise.allSettled([flushAll(), localServers.stopAll(), noteMgr ? noteMgr.shutdown() : null, syncReady ? syncLib.withTimeout(syncLib.run('quit'), 20000) : null]).finally(() => {
     try {
       fs.rmSync(runFlag(), { force: true }); // normal exit: remove the flag
     } catch {

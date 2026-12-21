@@ -17,7 +17,7 @@ const rf = (n) => JSON.parse(fs.readFileSync(path.join(dir, 'HadiBrowser-Sync', 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   const a = pc('PCA', { text: 'one' }, { v: '73', b: '2026-12-09' });
-  const sk = (await a.sync.setPassword(PW, true)).secretKey;
+  await a.sync.setPassword(PW);
   await a.sync.run('manual');
   assert.deepStrictEqual(rf('notes.hsync').app, { v: '73', b: '2026-12-09' });
   assert.ok(a.sync.view().log.every((e) => e.ver === '73'));
@@ -25,7 +25,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   console.log('ok  the file header and every history line carry the version of the writer');
 
   const b = pc('PCB', { text: 'two' }, { v: '72', b: '2026-12-07' });
-  await b.sync.joinPassword(PW, sk);
+  await b.sync.joinPassword(PW);
   await b.sync.run('manual');
   const rec = b.sync.view().log.find((e) => e.action === 'receive' || e.action === 'merge');
   assert.ok(rec && rec.rver === '73' && rec.ver === '72' && rec.rbuild === '2026-12-09', 'receive line shows both versions');
@@ -50,7 +50,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // a file with no version (written before v73) is shown as unknown, not as a mismatch of numbers
   const old = pc('PCC', { text: 'x' }, { v: '73', b: '' });
-  await old.sync.joinPassword(PW, sk);
+  await old.sync.joinPassword(PW);
   const h = rf('notes.hsync'); delete h.app; h.enc = 2; fs.writeFileSync(path.join(dir, 'HadiBrowser-Sync', 'notes.hsync'), JSON.stringify(h));
   await old.sync.run('manual');
   assert.ok(old.sync.view().log.some((e) => e.rver === '' ), 'no-version file gives rver empty string');

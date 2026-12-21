@@ -1,7 +1,7 @@
 {
   "name": "hadibrowser",
   "productName": "HadiBrowser",
-  "version": "92.6.0",
+  "version": "92.9.0",
   "description": "HadiBrowser",
   "main": "main.js",
   "scripts": {
@@ -30,6 +30,7 @@
       "history/**",
       "downloader/**",
       "drive/**",
+      "note/**",
       "jsonparser/**",
       "suggest/**",
       "bookmarks/**",
@@ -80,6 +81,8 @@
   },
   "author": "Hadi",
   "dependencies": {
-    "electron-updater": "^6.6.2"
+    "electron-updater": "^6.6.2",
+    "yauzl": "^3.3.0",
+    "yazl": "^3.3.1"
   }
 }

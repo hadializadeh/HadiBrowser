@@ -21,14 +21,14 @@ const mock = require('./mock-server');
   const A = pc('A', { text: 'from A' });
   const r0 = await A.sync.run('manual'); assert.ok(r0.locked && files.size === 0); console.log('ok  no password: nothing reaches the server');
   const pw = 'correct horse battery staple';
-  const { secretKey } = await A.sync.setPassword(pw, true);
+  await A.sync.setPassword(pw);
   await A.sync.run('manual');
   assert.ok(files.has('key.json') && files.has('notes.hsync')); console.log('ok  A: key.json + notes.hsync uploaded');
   assert.ok(![...files.values()].some((b) => b.includes('from A'))); console.log('ok  server holds no readable data');
 
   const Bc = pc('B', { text: 'old B' });
-  await Bc.sync.joinPassword(pw, secretKey); await Bc.sync.run('manual');
-  assert.strictEqual(Bc.box.data.text, 'from A'); console.log('ok  B joins with password+SecretKey and receives A\'s data');
+  await Bc.sync.joinPassword(pw); await Bc.sync.run('manual');
+  assert.strictEqual(Bc.box.data.text, 'from A'); console.log('ok  B joins with the password and receives A\'s data');
   A.box.data = { text: 'A edit' }; await A.sync.run('manual'); await Bc.sync.run('manual');
   assert.strictEqual(Bc.box.data.text, 'A edit'); console.log('ok  change A -> B');
   Bc.box.data = { text: 'B edit' }; await Bc.sync.run('manual'); await A.sync.run('manual');

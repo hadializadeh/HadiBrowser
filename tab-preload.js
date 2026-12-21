@@ -242,6 +242,21 @@ if (location.protocol === 'hadiplayer:' && window.top === window) {
   contextBridge.exposeInMainWorld('hprefs', { get: call('prefs:get'), song: call('prefs:song'), set: call('prefs:set'), tag: call('prefs:tag'), songTags: call('prefs:songTags'), onChange: (cb) => ipcRenderer.on('prefs:changed', () => cb()) });
 }
 
+// v92.9: Note has a small scoped native settings bridge. No file-system or database access on ordinary sites.
+if (location.protocol === 'hadinote:' && location.hostname === 'app' && window.top === window) {
+  contextBridge.exposeInMainWorld('hnote', {
+    getSettings: call('note:settings'),
+    choosePath: call('note:choosePath'),
+    resetPath: call('note:resetPath'),
+    openPath: call('note:openPath'),
+    exportZip: call('note:export'),
+    importZip: call('note:import'),
+    openUpdates: call('note:updates'),
+    openLink: call('note:link'),
+    onProgress: cb => ipcRenderer.on('note:progress', (_e, v) => cb(v))
+  });
+}
+
 // v56: the Hadi Drive page (hadidrive://app/): the engine's address and secret token, file dialogs, the password of this computer.
 // The main process checks the page address again on every call.
 if (location.protocol === 'hadidrive:' && window.top === window) {
@@ -255,11 +270,9 @@ if (location.protocol === 'hadidrive:' && window.top === window) {
     tempDiscard: call('hdrive:tempDiscard'),
     pickKey: call('hdrive:pickKey'), // v68
     pickExe: call('hdrive:pickExe'),
-    master: call('hdrive:master'), // v58: the password + Secret Key of this computer
+    master: call('hdrive:master'), // the sync password of this computer
     hasSaved: call('hdrive:hasSaved'),
     unlockSaved: call('hdrive:unlockSaved'),
-    saveCred: call('hdrive:saveCred'), // v92.5: the drive's own password (+ Secret Key of an old drive), kept encrypted by Windows
-    forgetCred: call('hdrive:forgetCred'),
     engine: call('hdrive:engine'),
     pathsOf: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } }, // dropped files -> their path on disk
     onEngine: (cb) => ipcRenderer.on('hdrive:engine', (_e, st) => cb(st))
@@ -307,7 +320,6 @@ if (location.protocol === 'file:') {
     syProtSet: call('sy:protSet'),
     syProtJoin: call('sy:protJoin'),
     syProtForget: call('sy:protForget'),
-    syMasterShow: call('sy:masterShow'),
     caState: call('ca:state'),
     caSave: call('ca:save'),
     caPickExe: call('ca:pickExe'),
